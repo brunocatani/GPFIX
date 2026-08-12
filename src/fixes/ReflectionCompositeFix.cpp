@@ -27,20 +27,20 @@ namespace gpfix::fixes
             static_cast<const std::byte*>(bytecode),
             bytecodeLength,
         };
-        if (patchStockReflectionCompositeRawCubemap(
+        if (patchStockReflectionCompositeFixedDirectionCubemap(
                 stockBytes,
                 patchStorage)) {
             return {
                 patchStorage.data(),
                 patchStorage.size(),
-                ReflectionCompositeReplacement::rawCubemapDiagnostic,
+                ReflectionCompositeReplacement::fixedDirectionCubemapDiagnostic,
                 true,
             };
         }
         return {
             bytecode,
             bytecodeLength,
-            ReflectionCompositeReplacement::rawCubemapDiagnostic,
+            ReflectionCompositeReplacement::fixedDirectionCubemapDiagnostic,
             false,
         };
     }

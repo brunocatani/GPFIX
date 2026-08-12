@@ -1308,7 +1308,7 @@ namespace gpfix::render
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::warn(
-                "RAW CUBEMAP OUTPUT DIAGNOSTIC IS ACTIVE: four exact live cube-plus-SSLR DFComposite permutations write processed t8 cube RGB directly to final output, with SSLR and later material/lighting output modulation excluded.");
+                "FIXED-DIRECTION CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations sample stock cube slice and LOD at constant +Z, then write processed cube RGB directly with SSLR and later output modulation excluded.");
             return true;
         }
 

@@ -7,10 +7,10 @@
 namespace gpfix::fixes
 {
     // Diagnostic transformation for the exact active FO4VR DFComposite PS.
-    // It preserves the stock cube-array sample and color processing, removes
-    // the SSLR blend, then writes the processed cubemap color directly to o0
-    // so SSLR and later material/lighting disagreement are excluded.
-    [[nodiscard]] bool patchStockReflectionCompositeRawCubemap(
+    // It fixes only the cube lookup direction at +Z while preserving the stock
+    // array slice, LOD, sample, and color processing. It removes SSLR and later
+    // output modulation so direction can be isolated from slice/LOD ownership.
+    [[nodiscard]] bool patchStockReflectionCompositeFixedDirectionCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept;
 }

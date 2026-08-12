@@ -37,6 +37,20 @@ namespace gpfix::fixes
             0x00000000u,
         };
 
+        // mov r5.xyz, l(0, 0, 1, 0). Preserve r5.w, the stock cube-array
+        // slice, while making lookup direction independent of eye and pose.
+        constexpr std::array<std::uint32_t, 8>
+            kFixedRegularCubemapDirection{
+                0x08000036u,
+                0x00100072u,
+                0x00000005u,
+                0x00004002u,
+                0x00000000u,
+                0x00000000u,
+                0x3F800000u,
+                0x00000000u,
+            };
+
         // Stock instructions immediately after the t14 sample:
         // alpha = min(t14.a * cb0[2].z, 1)
         // r4 = lerp(r4, t14.rgb * cb0[1].x, alpha)
@@ -92,6 +106,20 @@ namespace gpfix::fixes
                 0x00106000u,
                 0x00000008u,
                 0x0010003Au,
+                0x00000000u,
+            };
+
+        // mov r7.xyz, l(0, 0, 1, 0). Preserve r7.w, the stock cube-array
+        // slice, while matching the fixed direction in the regular layout.
+        constexpr std::array<std::uint32_t, 8>
+            kFixedConditionalCubemapDirection{
+                0x08000036u,
+                0x00100072u,
+                0x00000007u,
+                0x00004002u,
+                0x00000000u,
+                0x00000000u,
+                0x3F800000u,
                 0x00000000u,
             };
 
@@ -277,7 +305,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeRawCubemap(
+    bool patchStockReflectionCompositeFixedDirectionCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -356,6 +384,10 @@ namespace gpfix::fixes
                     words.begin() + *blendPosition,
                     words.begin() + *blendPosition +
                         kStockSslrAlphaBlend.size());
+                words.insert(
+                    words.begin() + *samplePosition,
+                    kFixedRegularCubemapDirection.begin(),
+                    kFixedRegularCubemapDirection.end());
             } else {
                 words.erase(
                     words.begin() + *conditionalOutputPosition,
@@ -373,6 +405,10 @@ namespace gpfix::fixes
                     words.begin() + *conditionalSamplePosition,
                     kConditionalCubemapStage.begin(),
                     kConditionalCubemapStage.end());
+                words.insert(
+                    words.begin() + *conditionalCubemapPosition,
+                    kFixedConditionalCubemapDirection.begin(),
+                    kFixedConditionalCubemapDirection.end());
             }
             if (words.size() >
                 (std::numeric_limits<std::uint32_t>::max)()) {
