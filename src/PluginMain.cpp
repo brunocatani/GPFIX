@@ -7,7 +7,7 @@ extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData
     F4SEPlugin_Version = []() noexcept {
         F4SE::PluginVersionData version{};
         version.PluginName("GPFIX");
-        version.PluginVersion(REL::Version(0, 3, 0));
+        version.PluginVersion(REL::Version(0, 3, 1));
         version.AuthorName("GPFIX");
         return version;
     }();
@@ -72,11 +72,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.3.0 query ===");
+        gpfix::logging::info("=== GPFIX v0.3.1 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";
-        a_info->version = 300;
+        a_info->version = 301;
 
         if (a_f4se->IsEditor()) {
             gpfix::logging::critical("Editor runtime is unsupported.");
@@ -140,7 +140,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; exact stock SAOBlurHCS identity replacement and diagnostics are active.");
+            "GPFIX load complete; exact stock SAO replacements and bounded SSLR identity diagnostics are active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());

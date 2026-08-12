@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 using gpfix::diagnostics::ShaderCatalog;
+using gpfix::diagnostics::ShaderSemantic;
 using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
 using gpfix::fixes::isStockSaoBlurH;
@@ -62,6 +63,8 @@ namespace
         require(pixel != nullptr);
         require(catalog->find(pointer) == pixel);
         require(pixel->stage == ShaderStage::pixel);
+        require(pixel->semantic.load() == ShaderSemantic::unknown);
+        require(pixel->semanticProbeState.load() == 0);
 
         auto computeCode = pixelCode;
         computeCode[0] = std::byte{ 9 };

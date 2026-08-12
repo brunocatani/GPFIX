@@ -123,6 +123,40 @@ namespace gpfix::render
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
 
+        struct FunctionRange
+        {
+            std::uintptr_t firstRva{};
+            std::uintptr_t lastRva{};
+            diagnostics::ShaderSemantic semantic{
+                diagnostics::ShaderSemantic::unknown
+            };
+        };
+
+        // Fallout4VR.exe 1.2.72.0 Ghidra authority. These are the complete
+        // vfunction5 bodies for the four SSLR shader classes. vfunction5 calls
+        // the engine's technique lookup/bind before configuring resources, so
+        // one of these frames remains live when ID3D11DeviceContext::PSSetShader
+        // is reached. PluginMain's executable-version gate runs before this
+        // diagnostic can be installed.
+        constexpr std::array kSslrBindingFrames{
+            FunctionRange{
+                0x027DE930,
+                0x027DEC05,
+                diagnostics::ShaderSemantic::sslrBlurH },
+            FunctionRange{
+                0x027DEC10,
+                0x027DEDBF,
+                diagnostics::ShaderSemantic::sslrBlurV },
+            FunctionRange{
+                0x027DEDC0,
+                0x027DF2A9,
+                diagnostics::ShaderSemantic::sslrPrepass },
+            FunctionRange{
+                0x027DF2B0,
+                0x027DF780,
+                diagnostics::ShaderSemantic::sslrRaytracing },
+        };
+
         struct SaoReplacementCounters
         {
             std::atomic_uint64_t* attempts{};
@@ -149,6 +183,71 @@ namespace gpfix::render
             case fixes::SaoShaderReplacement::none:
             default:
                 return {};
+            }
+        }
+
+        [[nodiscard]] diagnostics::ShaderSemantic classifySslrBindingStack()
+            noexcept
+        {
+            std::array<void*, 32> frames{};
+            const auto frameCount = RtlCaptureStackBackTrace(
+                0,
+                static_cast<DWORD>(frames.size()),
+                frames.data(),
+                nullptr);
+            const auto imageBase = reinterpret_cast<std::uintptr_t>(
+                GetModuleHandleW(nullptr));
+            if (!imageBase) {
+                return diagnostics::ShaderSemantic::unknown;
+            }
+            for (USHORT frameIndex = 0; frameIndex < frameCount;
+                 ++frameIndex) {
+                const auto address = reinterpret_cast<std::uintptr_t>(
+                    frames[frameIndex]);
+                if (address < imageBase) {
+                    continue;
+                }
+                const auto rva = address - imageBase;
+                for (const auto& range : kSslrBindingFrames) {
+                    if (rva >= range.firstRva && rva <= range.lastRva) {
+                        return range.semantic;
+                    }
+                }
+            }
+            return diagnostics::ShaderSemantic::unknown;
+        }
+
+        void classifyPixelShaderBinding(
+            diagnostics::ShaderRecord& record) noexcept
+        {
+            std::uint8_t expected{};
+            if (!record.semanticProbeState.compare_exchange_strong(
+                    expected,
+                    1,
+                    std::memory_order_acq_rel)) {
+                return;
+            }
+            record.semantic.store(
+                classifySslrBindingStack(),
+                std::memory_order_release);
+            record.semanticProbeState.store(2, std::memory_order_release);
+        }
+
+        [[nodiscard]] const char* shaderSemanticName(
+            diagnostics::ShaderSemantic semantic) noexcept
+        {
+            switch (semantic) {
+            case diagnostics::ShaderSemantic::sslrBlurH:
+                return "SSLRBlurH";
+            case diagnostics::ShaderSemantic::sslrBlurV:
+                return "SSLRBlurV";
+            case diagnostics::ShaderSemantic::sslrPrepass:
+                return "SSLRPrepass";
+            case diagnostics::ShaderSemantic::sslrRaytracing:
+                return "SSLRRaytracing";
+            case diagnostics::ShaderSemantic::unknown:
+            default:
+                return "unknown";
             }
         }
 
@@ -752,6 +851,7 @@ namespace gpfix::render
         {
             activePixelShader = shaderCatalog.find(shader);
             if (activePixelShader) {
+                classifyPixelShaderBinding(*activePixelShader);
                 activePixelShader->binds.fetch_add(1, std::memory_order_relaxed);
             }
             if (originalPSSetShader) {
@@ -1122,9 +1222,12 @@ namespace gpfix::render
             const auto& checksum = record.identity.dxbcChecksum;
             const auto& color = record.contract.colorTarget;
             const auto& depth = record.contract.depthTarget;
+            const auto semantic = record.semantic.load(
+                std::memory_order_acquire);
             logging::info(
-                "SHADER stage={} hash={:016X} bytes={} dxbc={} checksum={:08X}{:08X}{:08X}{:08X} binds={} executions={} viewport=({:.1f},{:.1f} {:.1f}x{:.1f} count={} sideBySide={}) dispatch={}x{}x{} color=vf{}/rf{} {}x{} a{} s{} depth=vf{}/rf{} {}x{} a{} s{} srvs=[{}] uavs=[{}]",
+                "SHADER stage={} semantic={} hash={:016X} bytes={} dxbc={} checksum={:08X}{:08X}{:08X}{:08X} binds={} executions={} viewport=({:.1f},{:.1f} {:.1f}x{:.1f} count={} sideBySide={}) dispatch={}x{}x{} color=vf{}/rf{} {}x{} a{} s{} depth=vf{}/rf{} {}x{} a{} s{} srvs=[{}] uavs=[{}]",
                 record.stage == diagnostics::ShaderStage::pixel ? "PS" : "CS",
+                shaderSemanticName(semantic),
                 record.identity.hash,
                 record.identity.bytecodeSize,
                 record.identity.hasDxbcHeader,

@@ -12,6 +12,10 @@ function(gpfix_verify_probe_contract source_path)
       "fixes::selectSaoComputeShader"
       "saoRawAoStockFallbacks"
       "saoBlurStockFallbacks"
+      "classifySslrBindingStack"
+      "RtlCaptureStackBackTrace"
+      "0x027DE930"
+      "0x027DF780"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)

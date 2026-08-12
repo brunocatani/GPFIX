@@ -14,6 +14,15 @@ namespace gpfix::diagnostics
         compute,
     };
 
+    enum class ShaderSemantic : std::uint8_t
+    {
+        unknown,
+        sslrBlurH,
+        sslrBlurV,
+        sslrPrepass,
+        sslrRaytracing,
+    };
+
     struct ShaderIdentity
     {
         std::uint64_t hash{};
@@ -65,6 +74,8 @@ namespace gpfix::diagnostics
         std::atomic_uint64_t binds{};
         std::atomic_uint64_t executions{};
         std::atomic_uint8_t captureState{};
+        std::atomic_uint8_t semanticProbeState{};
+        std::atomic<ShaderSemantic> semantic{ ShaderSemantic::unknown };
         std::atomic_bool published{};
         std::atomic_bool contractReported{};
     };
