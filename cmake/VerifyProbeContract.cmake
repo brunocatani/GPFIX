@@ -9,7 +9,8 @@ function(gpfix_verify_probe_contract source_path)
       "*import != exported"
       "addressBelongsToModule"
       "captureMinHookPatchIdentity"
-      "fixes::selectSaoBlurH"
+      "fixes::selectSaoComputeShader"
+      "saoRawAoStockFallbacks"
       "saoBlurStockFallbacks"
       "recordPixelExecution"
       "recordComputeExecution")

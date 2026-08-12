@@ -3,7 +3,7 @@
 #include "render/D3D11Probe.h"
 
 #include "diagnostics/ShaderCatalog.h"
-#include "fixes/SaoBlurFix.h"
+#include "fixes/SaoFix.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -111,6 +111,9 @@ namespace gpfix::render
         std::atomic_bool methodHooksInstalled{};
         std::atomic_bool reporterStarted{};
         std::atomic_uint64_t deviceCreationCalls{};
+        std::atomic_uint64_t saoRawAoReplacementAttempts{};
+        std::atomic_uint64_t saoRawAoReplacementAccepted{};
+        std::atomic_uint64_t saoRawAoStockFallbacks{};
         std::atomic_uint64_t saoBlurReplacementAttempts{};
         std::atomic_uint64_t saoBlurReplacementAccepted{};
         std::atomic_uint64_t saoBlurStockFallbacks{};
@@ -119,6 +122,35 @@ namespace gpfix::render
         std::array<MethodDetour, 9> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
+
+        struct SaoReplacementCounters
+        {
+            std::atomic_uint64_t* attempts{};
+            std::atomic_uint64_t* accepted{};
+            std::atomic_uint64_t* fallbacks{};
+        };
+
+        [[nodiscard]] SaoReplacementCounters saoReplacementCounters(
+            fixes::SaoShaderReplacement replacement) noexcept
+        {
+            switch (replacement) {
+            case fixes::SaoShaderReplacement::rawAo:
+                return {
+                    &saoRawAoReplacementAttempts,
+                    &saoRawAoReplacementAccepted,
+                    &saoRawAoStockFallbacks,
+                };
+            case fixes::SaoShaderReplacement::horizontalBlur:
+                return {
+                    &saoBlurReplacementAttempts,
+                    &saoBlurReplacementAccepted,
+                    &saoBlurStockFallbacks,
+                };
+            case fixes::SaoShaderReplacement::none:
+            default:
+                return {};
+            }
+        }
 
         [[nodiscard]] bool isReadableRange(
             const void* address,
@@ -668,13 +700,14 @@ namespace gpfix::render
             if (!originalCreateComputeShader) {
                 return E_UNEXPECTED;
             }
-            const auto selection = fixes::selectSaoBlurH(
+            const auto selection = fixes::selectSaoComputeShader(
                 bytecode,
                 bytecodeLength);
-            if (selection.replaced) {
-                saoBlurReplacementAttempts.fetch_add(
-                    1,
-                    std::memory_order_relaxed);
+            const auto replacementCounters =
+                saoReplacementCounters(selection.replacement);
+            if (replacementCounters.attempts) {
+                replacementCounters.attempts->fetch_add(
+                    1, std::memory_order_relaxed);
             }
             auto selectedBytecode = selection.data;
             auto selectedBytecodeLength = selection.size;
@@ -684,15 +717,13 @@ namespace gpfix::render
                 selectedBytecodeLength,
                 linkage,
                 shader);
-            if (selection.replaced) {
+            if (selection.replaced()) {
                 if (SUCCEEDED(result)) {
-                    saoBlurReplacementAccepted.fetch_add(
-                        1,
-                        std::memory_order_relaxed);
+                    replacementCounters.accepted->fetch_add(
+                        1, std::memory_order_relaxed);
                 } else {
-                    saoBlurStockFallbacks.fetch_add(
-                        1,
-                        std::memory_order_relaxed);
+                    replacementCounters.fallbacks->fetch_add(
+                        1, std::memory_order_relaxed);
                     selectedBytecode = bytecode;
                     selectedBytecodeLength = bytecodeLength;
                     result = originalCreateComputeShader(
@@ -1257,6 +1288,12 @@ namespace gpfix::render
                 deviceCreationCalls.load(std::memory_order_relaxed),
             .shaderCount = shaderCatalog.publishedCount(),
             .droppedShaderCount = shaderCatalog.droppedCount(),
+            .saoRawAoReplacementAttempts =
+                saoRawAoReplacementAttempts.load(std::memory_order_relaxed),
+            .saoRawAoReplacementAccepted =
+                saoRawAoReplacementAccepted.load(std::memory_order_relaxed),
+            .saoRawAoStockFallbacks =
+                saoRawAoStockFallbacks.load(std::memory_order_relaxed),
             .saoBlurReplacementAttempts =
                 saoBlurReplacementAttempts.load(std::memory_order_relaxed),
             .saoBlurReplacementAccepted =

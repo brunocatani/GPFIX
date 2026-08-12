@@ -1,5 +1,5 @@
 #include "diagnostics/ShaderCatalog.h"
-#include "fixes/SaoBlurFix.h"
+#include "fixes/SaoFix.h"
 
 #include <array>
 #include <cstddef>
@@ -11,6 +11,7 @@ using gpfix::diagnostics::ShaderCatalog;
 using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
 using gpfix::fixes::isStockSaoBlurH;
+using gpfix::fixes::isStockSaoRawAo;
 
 namespace
 {
@@ -98,7 +99,31 @@ namespace
         require(catalog->droppedCount() == 1);
     }
 
-    void testSaoReplacementRequiresTheCompleteStockIdentity()
+    template <class Predicate>
+    void requireCompleteIdentity(
+        const gpfix::diagnostics::ShaderIdentity& identity,
+        Predicate predicate)
+    {
+        require(predicate(identity));
+
+        auto changed = identity;
+        ++changed.bytecodeSize;
+        require(!predicate(changed));
+        changed = identity;
+        changed.hash ^= 1;
+        require(!predicate(changed));
+        for (std::size_t index = 0; index < identity.dxbcChecksum.size();
+             ++index) {
+            changed = identity;
+            changed.dxbcChecksum[index] ^= 1;
+            require(!predicate(changed));
+        }
+        changed = identity;
+        changed.hasDxbcHeader = false;
+        require(!predicate(changed));
+    }
+
+    void testSaoBlurReplacementRequiresTheCompleteStockIdentity()
     {
         gpfix::diagnostics::ShaderIdentity identity{
             .hash = 0x5186B7FAB41E51CEull,
@@ -111,20 +136,23 @@ namespace
             },
             .hasDxbcHeader = true,
         };
-        require(isStockSaoBlurH(identity));
+        requireCompleteIdentity(identity, isStockSaoBlurH);
+    }
 
-        auto changed = identity;
-        ++changed.bytecodeSize;
-        require(!isStockSaoBlurH(changed));
-        changed = identity;
-        changed.hash ^= 1;
-        require(!isStockSaoBlurH(changed));
-        changed = identity;
-        changed.dxbcChecksum[3] ^= 1;
-        require(!isStockSaoBlurH(changed));
-        changed = identity;
-        changed.hasDxbcHeader = false;
-        require(!isStockSaoBlurH(changed));
+    void testSaoRawAoReplacementRequiresTheCompleteStockIdentity()
+    {
+        gpfix::diagnostics::ShaderIdentity identity{
+            .hash = 0x4A8B8CB64AC24499ull,
+            .bytecodeSize = 3892,
+            .dxbcChecksum = {
+                0xE73D9A26u,
+                0x0C9AFE98u,
+                0xF628F975u,
+                0x0E5F8AEFu,
+            },
+            .hasDxbcHeader = true,
+        };
+        requireCompleteIdentity(identity, isStockSaoRawAo);
     }
 }
 
@@ -133,6 +161,7 @@ int main()
     testIdentityIsStableAndIncludesDxbcChecksum();
     testCatalogRegistrationLookupAndPointerReuse();
     testCatalogFailsClosedAtFixedCapacity();
-    testSaoReplacementRequiresTheCompleteStockIdentity();
+    testSaoBlurReplacementRequiresTheCompleteStockIdentity();
+    testSaoRawAoReplacementRequiresTheCompleteStockIdentity();
     return 0;
 }

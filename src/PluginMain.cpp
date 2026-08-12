@@ -7,7 +7,7 @@ extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData
     F4SEPlugin_Version = []() noexcept {
         F4SE::PluginVersionData version{};
         version.PluginName("GPFIX");
-        version.PluginVersion(REL::Version(0, 2, 0));
+        version.PluginVersion(REL::Version(0, 3, 0));
         version.AuthorName("GPFIX");
         return version;
     }();
@@ -46,13 +46,16 @@ namespace
         if (message->type == F4SE::MessagingInterface::kGameDataReady) {
             const auto snapshot = gpfix::render::probeSnapshot();
             gpfix::logging::info(
-                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}.",
+                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}.",
                 snapshot.importInstalled,
                 snapshot.deviceCaptured,
                 snapshot.methodHooksInstalled,
                 snapshot.deviceCreationCalls,
                 snapshot.shaderCount,
                 snapshot.droppedShaderCount,
+                snapshot.saoRawAoReplacementAttempts,
+                snapshot.saoRawAoReplacementAccepted,
+                snapshot.saoRawAoStockFallbacks,
                 snapshot.saoBlurReplacementAttempts,
                 snapshot.saoBlurReplacementAccepted,
                 snapshot.saoBlurStockFallbacks);
@@ -69,11 +72,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.2.0 query ===");
+        gpfix::logging::info("=== GPFIX v0.3.0 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";
-        a_info->version = 200;
+        a_info->version = 300;
 
         if (a_f4se->IsEditor()) {
             gpfix::logging::critical("Editor runtime is unsupported.");
