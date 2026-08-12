@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "custom-fast",
+      "inherits": "fast",
+      "cacheVariables": {
+        "POST_BUILD_COPY_PLUGIN": true,
+        "COPY_PLUGIN_BASE_PATH": "D:/FO4/mods/GPFIX",
+        "COMMON_LIB_F4VR_PATH": "F:/fo4dev/PROJECT_ROCK_V2/libraries_and_tools/CommonLibF4VR"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "custom-fast",
+      "configurePreset": "custom-fast",
+      "configuration": "Release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "custom-fast",
+      "configurePreset": "custom-fast",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

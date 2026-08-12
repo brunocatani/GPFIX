@@ -1,0 +1,106 @@
+#include "diagnostics/ShaderCatalog.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+
+using gpfix::diagnostics::ShaderCatalog;
+using gpfix::diagnostics::ShaderStage;
+using gpfix::diagnostics::identifyShader;
+
+namespace
+{
+    void require(bool condition)
+    {
+        if (!condition) {
+            throw std::runtime_error("ShaderCatalog regression failed");
+        }
+    }
+
+    void testIdentityIsStableAndIncludesDxbcChecksum()
+    {
+        std::array<std::byte, 32> bytecode{};
+        bytecode[0] = std::byte{ 'D' };
+        bytecode[1] = std::byte{ 'X' };
+        bytecode[2] = std::byte{ 'B' };
+        bytecode[3] = std::byte{ 'C' };
+        for (std::size_t index = 4; index < bytecode.size(); ++index) {
+            bytecode[index] = static_cast<std::byte>(index);
+        }
+        const auto first = identifyShader(bytecode.data(), bytecode.size());
+        const auto second = identifyShader(bytecode.data(), bytecode.size());
+        require(first.hash != 0);
+        require(first.hash == second.hash);
+        require(first.bytecodeSize == bytecode.size());
+        require(first.hasDxbcHeader);
+        require(first.dxbcChecksum[0] == 0x07060504u);
+
+        bytecode.back() = std::byte{ 0xFF };
+        const auto changed = identifyShader(bytecode.data(), bytecode.size());
+        require(changed.hash != first.hash);
+        require(changed.dxbcChecksum == first.dxbcChecksum);
+    }
+
+    void testCatalogRegistrationLookupAndPointerReuse()
+    {
+        auto catalog = std::make_unique<ShaderCatalog>();
+        const std::array<std::byte, 8> pixelCode{
+            std::byte{ 1 }, std::byte{ 2 }, std::byte{ 3 }, std::byte{ 4 },
+            std::byte{ 5 }, std::byte{ 6 }, std::byte{ 7 }, std::byte{ 8 }
+        };
+        auto* pointer = reinterpret_cast<void*>(0x1000);
+        auto* pixel = catalog->registerShader(
+            pointer,
+            ShaderStage::pixel,
+            pixelCode.data(),
+            pixelCode.size());
+        require(pixel != nullptr);
+        require(catalog->find(pointer) == pixel);
+        require(pixel->stage == ShaderStage::pixel);
+
+        auto computeCode = pixelCode;
+        computeCode[0] = std::byte{ 9 };
+        auto* compute = catalog->registerShader(
+            pointer,
+            ShaderStage::compute,
+            computeCode.data(),
+            computeCode.size());
+        require(compute != nullptr);
+        require(compute != pixel);
+        require(catalog->find(pointer) == compute);
+        require(compute->stage == ShaderStage::compute);
+        require(catalog->publishedCount() == 2);
+    }
+
+    void testCatalogFailsClosedAtFixedCapacity()
+    {
+        auto catalog = std::make_unique<ShaderCatalog>();
+        const std::array<std::byte, 1> code{ std::byte{ 1 } };
+        for (std::size_t index = 0; index < ShaderCatalog::kMaxShaders;
+             ++index) {
+            const auto address = static_cast<std::uintptr_t>(0x1000 + index * 16);
+            require(catalog->registerShader(
+                reinterpret_cast<void*>(address),
+                ShaderStage::pixel,
+                code.data(),
+                code.size()) != nullptr);
+        }
+        require(!catalog->registerShader(
+            reinterpret_cast<void*>(0x1000000),
+            ShaderStage::pixel,
+            code.data(),
+            code.size()));
+        require(catalog->publishedCount() == ShaderCatalog::kMaxShaders);
+        require(catalog->droppedCount() == 1);
+    }
+}
+
+int main()
+{
+    testIdentityIsStableAndIncludesDxbcChecksum();
+    testCatalogRegistrationLookupAndPointerReuse();
+    testCatalogFailsClosedAtFixedCapacity();
+    return 0;
+}

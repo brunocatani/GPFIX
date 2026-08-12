@@ -1,0 +1,8 @@
+/build-fast/
+/package/
+/.vs/
+/.vscode/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb

@@ -1,0 +1,20 @@
+#pragma once
+
+#include <cstdint>
+
+namespace gpfix::render
+{
+    struct ProbeSnapshot
+    {
+        bool importInstalled{};
+        bool deviceCaptured{};
+        bool methodHooksInstalled{};
+        std::uint64_t deviceCreationCalls{};
+        std::uint64_t shaderCount{};
+        std::uint64_t droppedShaderCount{};
+    };
+
+    [[nodiscard]] bool installEarlyD3D11Probe() noexcept;
+    [[nodiscard]] bool startProbeReporter() noexcept;
+    [[nodiscard]] ProbeSnapshot probeSnapshot() noexcept;
+}

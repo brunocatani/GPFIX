@@ -1,0 +1,165 @@
+cmake_minimum_required(VERSION 4.2)
+
+set(NAME "GPFIX")
+set(VERSION 0.1.0)
+set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+set(SOURCE_DIR "${ROOT_DIR}/src")
+get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
+
+if(PROJECT_SOURCE_DIR STREQUAL PROJECT_BINARY_DIR)
+  message(FATAL_ERROR "In-source builds are not allowed")
+endif()
+
+if(NOT DEFINED VCPKG_ROOT AND DEFINED ENV{VCPKG_ROOT})
+  set(VCPKG_ROOT "$ENV{VCPKG_ROOT}")
+endif()
+if(DEFINED VCPKG_ROOT)
+  set(CMAKE_TOOLCHAIN_FILE
+    "${VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake" CACHE STRING "")
+  set(VCPKG_TARGET_TRIPLET "x64-windows-static" CACHE STRING "")
+  set(CMAKE_MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "")
+else()
+  message(FATAL_ERROR "VCPKG_ROOT is not set")
+endif()
+
+if(DEFINED COMMON_LIB_F4VR_PATH AND NOT COMMON_LIB_F4VR_PATH STREQUAL "")
+  set(COMMON_LIB_F4VR_PATH_SELECTED
+    "${COMMON_LIB_F4VR_PATH}" CACHE PATH "" FORCE)
+else()
+  set(COMMON_LIB_F4VR_PATH_SELECTED
+    "${WORKSPACE_ROOT}/libraries_and_tools/CommonLibF4VR"
+    CACHE PATH "" FORCE)
+endif()
+if(NOT EXISTS
+    "${COMMON_LIB_F4VR_PATH_SELECTED}/CommonLibF4/include/REL/Relocation.h")
+  message(FATAL_ERROR
+    "CommonLibF4VR path not found in '${COMMON_LIB_F4VR_PATH_SELECTED}'")
+endif()
+
+project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
+
+set(PLUGIN_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
+set(PROBE_SOURCE "${SOURCE_DIR}/render/D3D11Probe.cpp")
+set(CATALOG_SOURCE "${SOURCE_DIR}/diagnostics/ShaderCatalog.cpp")
+
+include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
+gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
+gpfix_verify_probe_contract("${PROBE_SOURCE}")
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${PLUGIN_SOURCE}"
+  "${PROBE_SOURCE}"
+  "${CATALOG_SOURCE}"
+  "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
+  "${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
+
+add_custom_target(VerifyFo4VrLoader ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DLOADER_SOURCE=${PLUGIN_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
+  COMMENT "Verifying FO4VR F4SE loader compatibility contract"
+  VERBATIM)
+add_custom_target(VerifyProbeContract ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPROBE_SOURCE=${PROBE_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyProbeContract.cmake"
+  COMMENT "Verifying stock-preserving D3D11 probe contract"
+  VERBATIM)
+
+add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
+set(F4SE_SUPPORT_XBYAK ON CACHE BOOL "" FORCE)
+set(ENABLE_FALLOUT_NG OFF CACHE BOOL "" FORCE)
+set(ENABLE_FALLOUT_F4 OFF CACHE BOOL "" FORCE)
+set(ENABLE_FALLOUT_VR ON CACHE BOOL "" FORCE)
+
+add_subdirectory(
+  "${COMMON_LIB_F4VR_PATH_SELECTED}"
+  "CommonLibF4"
+  EXCLUDE_FROM_ALL)
+
+find_package(minhook CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+
+add_library(${PROJECT_NAME} SHARED
+  "${SOURCE_DIR}/PCH.h"
+  "${PLUGIN_SOURCE}"
+  "${SOURCE_DIR}/exports.def"
+  "${CATALOG_SOURCE}"
+  "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
+  "${PROBE_SOURCE}"
+  "${SOURCE_DIR}/render/D3D11Probe.h"
+  "${SOURCE_DIR}/support/Logger.cpp"
+  "${SOURCE_DIR}/support/Logger.h")
+add_dependencies(${PROJECT_NAME} VerifyFo4VrLoader VerifyProbeContract)
+target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+  UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
+target_include_directories(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}")
+target_link_libraries(${PROJECT_NAME} PRIVATE
+  CommonLibF4::CommonLibF4
+  minhook::minhook
+  spdlog::spdlog
+  d3d11.lib
+  dxgi.lib
+  ole32.lib
+  shell32.lib)
+target_precompile_headers(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}/PCH.h")
+target_compile_options(${PROJECT_NAME} PRIVATE
+  /sdl /utf-8 /Zi /permissive- /Zc:__cplusplus /Zc:preprocessor /W4
+  "$<$<CONFIG:RELEASE>:/Zc:inline;/JMC-;/Ob3>")
+target_link_options(${PROJECT_NAME} PRIVATE
+  "/DEF:${SOURCE_DIR}/exports.def"
+  "$<$<CONFIG:DEBUG>:/INCREMENTAL;/OPT:NOREF;/OPT:NOICF>"
+  "$<$<CONFIG:RELEASE>:/INCREMENTAL:NO;/OPT:REF;/OPT:ICF;/DEBUG:FULL>")
+string(REPLACE "/Ob2" "/Ob3" CMAKE_CXX_FLAGS_RELEASE
+  "${CMAKE_CXX_FLAGS_RELEASE}")
+
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E make_directory
+    "${ROOT_DIR}/package/F4SE/Plugins"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+    "$<TARGET_FILE:${PROJECT_NAME}>"
+    "${ROOT_DIR}/package/F4SE/Plugins/"
+  COMMAND "${CMAKE_COMMAND}" -E copy
+    "$<TARGET_PDB_FILE:${PROJECT_NAME}>"
+    "${ROOT_DIR}/package/F4SE/Plugins/"
+  COMMENT "Staging GPFIX in the local package")
+
+option(POST_BUILD_COPY_PLUGIN "Copy GPFIX to a mod root." OFF)
+set(COPY_PLUGIN_BASE_PATH "" CACHE STRING
+  "Semicolon-separated GPFIX mod roots.")
+if(POST_BUILD_COPY_PLUGIN)
+  if(COPY_PLUGIN_BASE_PATH STREQUAL "")
+    message(FATAL_ERROR
+      "COPY_PLUGIN_BASE_PATH is required when deployment is enabled")
+  endif()
+  foreach(copy_path IN LISTS COPY_PLUGIN_BASE_PATH)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E make_directory
+        "${copy_path}/F4SE/Plugins"
+      COMMAND "${CMAKE_COMMAND}" -E copy
+        "$<TARGET_FILE:${PROJECT_NAME}>"
+        "${copy_path}/F4SE/Plugins/"
+      COMMAND "${CMAKE_COMMAND}" -E copy
+        "$<TARGET_PDB_FILE:${PROJECT_NAME}>"
+        "${copy_path}/F4SE/Plugins/"
+      COMMENT "Deploying GPFIX to '${copy_path}'")
+  endforeach()
+endif()
+
+option(BUILD_GPFIX_TESTS "Build focused GPFIX regression tests." ON)
+if(BUILD_GPFIX_TESTS)
+  enable_testing()
+  add_executable(GPFIXShaderCatalogTests
+    "${ROOT_DIR}/tests/ShaderCatalogTests.cpp"
+    "${CATALOG_SOURCE}")
+  target_compile_features(GPFIXShaderCatalogTests PRIVATE cxx_std_23)
+  target_include_directories(GPFIXShaderCatalogTests PRIVATE "${SOURCE_DIR}")
+  target_compile_options(GPFIXShaderCatalogTests PRIVATE
+    /sdl /utf-8 /permissive- /W4)
+  add_test(NAME GPFIXShaderCatalogTests COMMAND GPFIXShaderCatalogTests)
+endif()

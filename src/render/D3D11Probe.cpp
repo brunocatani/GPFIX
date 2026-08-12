@@ -1,0 +1,1229 @@
+#include "PCH.h"
+
+#include "render/D3D11Probe.h"
+
+#include "diagnostics/ShaderCatalog.h"
+#include "support/Logger.h"
+
+#include <d3d11.h>
+#include <dxgi.h>
+#include <fmt/format.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <limits>
+#include <string>
+
+namespace gpfix::render
+{
+    namespace
+    {
+        using D3D11CreateDeviceAndSwapChainFunction = HRESULT(WINAPI*)(
+            IDXGIAdapter*,
+            D3D_DRIVER_TYPE,
+            HMODULE,
+            UINT,
+            const D3D_FEATURE_LEVEL*,
+            UINT,
+            UINT,
+            const DXGI_SWAP_CHAIN_DESC*,
+            IDXGISwapChain**,
+            ID3D11Device**,
+            D3D_FEATURE_LEVEL*,
+            ID3D11DeviceContext**);
+        using CreatePixelShaderFunction = HRESULT(STDMETHODCALLTYPE*)(
+            ID3D11Device*,
+            const void*,
+            SIZE_T,
+            ID3D11ClassLinkage*,
+            ID3D11PixelShader**);
+        using CreateComputeShaderFunction = HRESULT(STDMETHODCALLTYPE*)(
+            ID3D11Device*,
+            const void*,
+            SIZE_T,
+            ID3D11ClassLinkage*,
+            ID3D11ComputeShader**);
+        using PSSetShaderFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*,
+            ID3D11PixelShader*,
+            ID3D11ClassInstance* const*,
+            UINT);
+        using CSSetShaderFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*,
+            ID3D11ComputeShader*,
+            ID3D11ClassInstance* const*,
+            UINT);
+        using DrawIndexedFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*, UINT, UINT, INT);
+        using DrawFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*, UINT, UINT);
+        using DrawIndexedInstancedFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT);
+        using DrawInstancedFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
+        using DispatchFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*, UINT, UINT, UINT);
+
+        // ID3D11Device and ID3D11DeviceContext ABI indices, verified against
+        // the local Windows SDK d3d11.h declarations used by this build.
+        constexpr std::size_t kCreatePixelShaderVtableIndex = 15;
+        constexpr std::size_t kCreateComputeShaderVtableIndex = 18;
+        constexpr std::size_t kPSSetShaderVtableIndex = 9;
+        constexpr std::size_t kDrawIndexedVtableIndex = 12;
+        constexpr std::size_t kDrawVtableIndex = 13;
+        constexpr std::size_t kDrawIndexedInstancedVtableIndex = 20;
+        constexpr std::size_t kDrawInstancedVtableIndex = 21;
+        constexpr std::size_t kDispatchVtableIndex = 41;
+        constexpr std::size_t kCSSetShaderVtableIndex = 69;
+
+        struct DetourPatchIdentity
+        {
+            const std::byte* patchAddress{};
+            const void* destination{};
+        };
+
+        struct MethodDetour
+        {
+            const char* name{};
+            void* target{};
+            void* hook{};
+            void* trampoline{};
+            DetourPatchIdentity patch{};
+            bool created{};
+        };
+
+        diagnostics::ShaderCatalog shaderCatalog;
+        D3D11CreateDeviceAndSwapChainFunction
+            originalCreateDeviceAndSwapChain{};
+        CreatePixelShaderFunction originalCreatePixelShader{};
+        CreateComputeShaderFunction originalCreateComputeShader{};
+        PSSetShaderFunction originalPSSetShader{};
+        CSSetShaderFunction originalCSSetShader{};
+        DrawIndexedFunction originalDrawIndexed{};
+        DrawFunction originalDraw{};
+        DrawIndexedInstancedFunction originalDrawIndexedInstanced{};
+        DrawInstancedFunction originalDrawInstanced{};
+        DispatchFunction originalDispatch{};
+        std::atomic_bool importInstalled{};
+        std::atomic_bool deviceCaptured{};
+        std::atomic_bool methodHooksInstalled{};
+        std::atomic_bool reporterStarted{};
+        std::atomic_uint64_t deviceCreationCalls{};
+        void** deviceCreationImportCell{};
+        void* deviceCreationImportReplacement{};
+        std::array<MethodDetour, 9> methodDetours{};
+        thread_local diagnostics::ShaderRecord* activePixelShader{};
+        thread_local diagnostics::ShaderRecord* activeComputeShader{};
+
+        [[nodiscard]] bool isReadableRange(
+            const void* address,
+            std::size_t size) noexcept
+        {
+            if (!address || !size) {
+                return false;
+            }
+            MEMORY_BASIC_INFORMATION information{};
+            if (VirtualQuery(address, &information, sizeof(information)) !=
+                sizeof(information) ||
+                information.State != MEM_COMMIT ||
+                (information.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) {
+                return false;
+            }
+            const auto begin = reinterpret_cast<std::uintptr_t>(address);
+            const auto regionBegin =
+                reinterpret_cast<std::uintptr_t>(information.BaseAddress);
+            return begin >= regionBegin && size <= UINTPTR_MAX - begin &&
+                information.RegionSize <= UINTPTR_MAX - regionBegin &&
+                begin + size <= regionBegin + information.RegionSize;
+        }
+
+        [[nodiscard]] bool isExecutableAddress(const void* address) noexcept
+        {
+            if (!address) {
+                return false;
+            }
+            MEMORY_BASIC_INFORMATION information{};
+            if (VirtualQuery(address, &information, sizeof(information)) !=
+                sizeof(information) ||
+                information.State != MEM_COMMIT ||
+                (information.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) {
+                return false;
+            }
+            constexpr DWORD executableProtection =
+                PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                PAGE_EXECUTE_WRITECOPY;
+            return (information.Protect & executableProtection) != 0;
+        }
+
+        [[nodiscard]] HMODULE moduleForAddress(const void* address) noexcept
+        {
+            HMODULE module{};
+            if (!address || !GetModuleHandleExA(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCSTR>(address),
+                    &module)) {
+                return nullptr;
+            }
+            return module;
+        }
+
+        [[nodiscard]] bool addressBelongsToModule(
+            const void* address,
+            HMODULE expectedModule) noexcept
+        {
+            return expectedModule && moduleForAddress(address) == expectedModule;
+        }
+
+        [[nodiscard]] bool patchPointer(
+            void** target,
+            void* expected,
+            void* replacement) noexcept
+        {
+            if (!target || !expected || !replacement || *target != expected) {
+                return false;
+            }
+            DWORD oldProtection{};
+            if (!VirtualProtect(
+                    target,
+                    sizeof(*target),
+                    PAGE_READWRITE,
+                    &oldProtection)) {
+                return false;
+            }
+            const auto* observed = InterlockedCompareExchangePointer(
+                target,
+                replacement,
+                expected);
+            auto installed = observed == expected;
+            DWORD restoredProtection{};
+            auto restored = VirtualProtect(
+                target,
+                sizeof(*target),
+                oldProtection,
+                &restoredProtection);
+            if (installed && !restored) {
+                (void)InterlockedCompareExchangePointer(
+                    target,
+                    expected,
+                    replacement);
+                installed = false;
+                restored = VirtualProtect(
+                    target,
+                    sizeof(*target),
+                    oldProtection,
+                    &restoredProtection);
+            }
+            FlushInstructionCache(GetCurrentProcess(), target, sizeof(*target));
+            return installed && restored != FALSE;
+        }
+
+        [[nodiscard]] bool addRelativeDisplacement(
+            std::uintptr_t nextInstruction,
+            std::int32_t displacement,
+            std::uintptr_t& destination) noexcept
+        {
+            if (displacement >= 0) {
+                const auto positive = static_cast<std::uintptr_t>(displacement);
+                if (positive > UINTPTR_MAX - nextInstruction) {
+                    return false;
+                }
+                destination = nextInstruction + positive;
+                return true;
+            }
+            const auto magnitude = static_cast<std::uintptr_t>(
+                -static_cast<std::int64_t>(displacement));
+            if (magnitude > nextInstruction) {
+                return false;
+            }
+            destination = nextInstruction - magnitude;
+            return true;
+        }
+
+        [[nodiscard]] bool captureMinHookPatchIdentity(
+            const void* target,
+            DetourPatchIdentity& identity) noexcept;
+
+        [[nodiscard]] bool detourPatchOwned(
+            const MethodDetour& detour) noexcept
+        {
+            DetourPatchIdentity current{};
+            return detour.created && detour.patch.patchAddress &&
+                detour.patch.destination &&
+                captureMinHookPatchIdentity(detour.target, current) &&
+                current.patchAddress == detour.patch.patchAddress &&
+                current.destination == detour.patch.destination;
+        }
+
+        [[nodiscard]] bool captureMinHookPatchIdentity(
+            const void* target,
+            DetourPatchIdentity& identity) noexcept
+        {
+            identity = {};
+            if (!isReadableRange(target, 5)) {
+                return false;
+            }
+            auto* entry = static_cast<const std::byte*>(target);
+            const std::byte* patch = entry;
+            if (entry[0] == std::byte{ 0xEB }) {
+                std::int8_t displacement{};
+                std::memcpy(&displacement, entry + 1, sizeof(displacement));
+                if (displacement != -7 ||
+                    reinterpret_cast<std::uintptr_t>(entry) < 5) {
+                    return false;
+                }
+                patch = entry - 5;
+                if (!isReadableRange(patch, 5)) {
+                    return false;
+                }
+            }
+            if (patch[0] != std::byte{ 0xE9 }) {
+                return false;
+            }
+            std::int32_t displacement{};
+            std::memcpy(&displacement, patch + 1, sizeof(displacement));
+            const auto patchAddress =
+                reinterpret_cast<std::uintptr_t>(patch);
+            std::uintptr_t destination{};
+            if (patchAddress > UINTPTR_MAX - 5 ||
+                !addRelativeDisplacement(
+                    patchAddress + 5,
+                    displacement,
+                    destination) ||
+                !isExecutableAddress(reinterpret_cast<const void*>(destination))) {
+                return false;
+            }
+            identity = {
+                .patchAddress = patch,
+                .destination = reinterpret_cast<const void*>(destination),
+            };
+            return true;
+        }
+
+        [[nodiscard]] void** findMainModuleImport(
+            const char* importedModule,
+            const char* importedFunction) noexcept
+        {
+            auto* image = reinterpret_cast<std::byte*>(GetModuleHandleW(nullptr));
+            if (!isReadableRange(image, sizeof(IMAGE_DOS_HEADER))) {
+                return nullptr;
+            }
+            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
+            if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0) {
+                return nullptr;
+            }
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
+                image + dos->e_lfanew);
+            if (!isReadableRange(nt, sizeof(*nt)) ||
+                nt->Signature != IMAGE_NT_SIGNATURE ||
+                nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+                return nullptr;
+            }
+            const auto imageSize = nt->OptionalHeader.SizeOfImage;
+            const auto& directory =
+                nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+            if (!directory.VirtualAddress ||
+                directory.Size < sizeof(IMAGE_IMPORT_DESCRIPTOR) ||
+                directory.VirtualAddress > imageSize ||
+                directory.Size > imageSize - directory.VirtualAddress) {
+                return nullptr;
+            }
+            auto rvaInImage = [imageSize](std::uint64_t rva,
+                                      std::size_t size) noexcept {
+                return rva != 0 && rva <= imageSize && size <= imageSize - rva;
+            };
+
+            auto* descriptors = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(
+                image + directory.VirtualAddress);
+            const auto descriptorCount =
+                directory.Size / sizeof(IMAGE_IMPORT_DESCRIPTOR);
+            for (std::size_t descriptorIndex = 0;
+                 descriptorIndex < descriptorCount;
+                 ++descriptorIndex) {
+                const auto& descriptor = descriptors[descriptorIndex];
+                if (!descriptor.Name) {
+                    break;
+                }
+                if (!rvaInImage(descriptor.Name, 1) ||
+                    !descriptor.OriginalFirstThunk ||
+                    !descriptor.FirstThunk) {
+                    continue;
+                }
+                const auto* moduleName = reinterpret_cast<const char*>(
+                    image + descriptor.Name);
+                if (_stricmp(moduleName, importedModule) != 0) {
+                    continue;
+                }
+                for (std::size_t thunkIndex = 0; thunkIndex < 65536;
+                     ++thunkIndex) {
+                    const auto thunkOffset =
+                        thunkIndex * sizeof(IMAGE_THUNK_DATA64);
+                    const auto nameRva = static_cast<std::uint64_t>(
+                        descriptor.OriginalFirstThunk) + thunkOffset;
+                    const auto addressRva = static_cast<std::uint64_t>(
+                        descriptor.FirstThunk) + thunkOffset;
+                    if (!rvaInImage(nameRva, sizeof(IMAGE_THUNK_DATA64)) ||
+                        !rvaInImage(addressRva, sizeof(IMAGE_THUNK_DATA64))) {
+                        return nullptr;
+                    }
+                    auto* nameThunk = reinterpret_cast<IMAGE_THUNK_DATA64*>(
+                        image + nameRva);
+                    auto* addressThunk = reinterpret_cast<IMAGE_THUNK_DATA64*>(
+                        image + addressRva);
+                    if (!nameThunk->u1.AddressOfData) {
+                        break;
+                    }
+                    if (IMAGE_SNAP_BY_ORDINAL64(nameThunk->u1.Ordinal) ||
+                        !rvaInImage(
+                            nameThunk->u1.AddressOfData,
+                            sizeof(IMAGE_IMPORT_BY_NAME))) {
+                        continue;
+                    }
+                    const auto* imported =
+                        reinterpret_cast<const IMAGE_IMPORT_BY_NAME*>(
+                            image + nameThunk->u1.AddressOfData);
+                    if (std::strcmp(
+                            reinterpret_cast<const char*>(imported->Name),
+                            importedFunction) == 0) {
+                        return reinterpret_cast<void**>(
+                            &addressThunk->u1.Function);
+                    }
+                }
+            }
+            return nullptr;
+        }
+
+        [[nodiscard]] diagnostics::ResourceDescription describeView(
+            ID3D11View* view,
+            std::uint32_t slot,
+            DXGI_FORMAT viewFormat,
+            std::uint32_t viewDimension) noexcept
+        {
+            diagnostics::ResourceDescription description{
+                .slot = slot,
+                .viewFormat = static_cast<std::uint32_t>(viewFormat),
+                .viewDimension = viewDimension,
+                .present = view != nullptr,
+            };
+            if (!view) {
+                return description;
+            }
+            ID3D11Resource* resource = nullptr;
+            view->GetResource(&resource);
+            if (!resource) {
+                return description;
+            }
+            D3D11_RESOURCE_DIMENSION dimension{};
+            resource->GetType(&dimension);
+            if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+                ID3D11Texture2D* texture = nullptr;
+                if (SUCCEEDED(resource->QueryInterface(
+                        __uuidof(ID3D11Texture2D),
+                        reinterpret_cast<void**>(&texture))) &&
+                    texture) {
+                    D3D11_TEXTURE2D_DESC textureDescription{};
+                    texture->GetDesc(&textureDescription);
+                    description.resourceFormat = static_cast<std::uint32_t>(
+                        textureDescription.Format);
+                    description.width = textureDescription.Width;
+                    description.height = textureDescription.Height;
+                    description.arraySize = textureDescription.ArraySize;
+                    description.sampleCount =
+                        textureDescription.SampleDesc.Count;
+                    texture->Release();
+                }
+            }
+            resource->Release();
+            return description;
+        }
+
+        [[nodiscard]] diagnostics::ResourceDescription describe(
+            ID3D11ShaderResourceView* view,
+            std::uint32_t slot) noexcept
+        {
+            if (!view) {
+                return { .slot = slot };
+            }
+            D3D11_SHADER_RESOURCE_VIEW_DESC description{};
+            view->GetDesc(&description);
+            return describeView(
+                view,
+                slot,
+                description.Format,
+                static_cast<std::uint32_t>(description.ViewDimension));
+        }
+
+        [[nodiscard]] diagnostics::ResourceDescription describe(
+            ID3D11UnorderedAccessView* view,
+            std::uint32_t slot) noexcept
+        {
+            if (!view) {
+                return { .slot = slot };
+            }
+            D3D11_UNORDERED_ACCESS_VIEW_DESC description{};
+            view->GetDesc(&description);
+            return describeView(
+                view,
+                slot,
+                description.Format,
+                static_cast<std::uint32_t>(description.ViewDimension));
+        }
+
+        [[nodiscard]] diagnostics::ResourceDescription describe(
+            ID3D11RenderTargetView* view) noexcept
+        {
+            if (!view) {
+                return {};
+            }
+            D3D11_RENDER_TARGET_VIEW_DESC description{};
+            view->GetDesc(&description);
+            return describeView(
+                view,
+                0,
+                description.Format,
+                static_cast<std::uint32_t>(description.ViewDimension));
+        }
+
+        [[nodiscard]] diagnostics::ResourceDescription describe(
+            ID3D11DepthStencilView* view) noexcept
+        {
+            if (!view) {
+                return {};
+            }
+            D3D11_DEPTH_STENCIL_VIEW_DESC description{};
+            view->GetDesc(&description);
+            return describeView(
+                view,
+                0,
+                description.Format,
+                static_cast<std::uint32_t>(description.ViewDimension));
+        }
+
+        void capturePixelContract(
+            ID3D11DeviceContext* context,
+            diagnostics::ExecutionContract& contract) noexcept
+        {
+            std::array<D3D11_VIEWPORT, D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE>
+                viewports{};
+            UINT viewportCount = static_cast<UINT>(viewports.size());
+            context->RSGetViewports(&viewportCount, viewports.data());
+            contract.viewportCount = viewportCount;
+            if (viewportCount > 0) {
+                const auto& viewport = viewports[0];
+                contract.viewportX = viewport.TopLeftX;
+                contract.viewportY = viewport.TopLeftY;
+                contract.viewportWidth = viewport.Width;
+                contract.viewportHeight = viewport.Height;
+                contract.sideBySideViewport = viewport.Width >
+                    viewport.Height * 1.5F;
+            }
+
+            ID3D11RenderTargetView* color = nullptr;
+            ID3D11DepthStencilView* depth = nullptr;
+            context->OMGetRenderTargets(1, &color, &depth);
+            contract.colorTarget = describe(color);
+            contract.depthTarget = describe(depth);
+            if (color) {
+                color->Release();
+            }
+            if (depth) {
+                depth->Release();
+            }
+
+            std::array<ID3D11ShaderResourceView*,
+                diagnostics::ExecutionContract::kMaxShaderResources>
+                resources{};
+            context->PSGetShaderResources(
+                0,
+                static_cast<UINT>(resources.size()),
+                resources.data());
+            for (std::size_t index = 0; index < resources.size(); ++index) {
+                contract.shaderResources[index] = describe(
+                    resources[index],
+                    static_cast<std::uint32_t>(index));
+                if (resources[index]) {
+                    resources[index]->Release();
+                }
+            }
+        }
+
+        void captureComputeContract(
+            ID3D11DeviceContext* context,
+            diagnostics::ExecutionContract& contract,
+            UINT x,
+            UINT y,
+            UINT z) noexcept
+        {
+            contract.dispatchX = x;
+            contract.dispatchY = y;
+            contract.dispatchZ = z;
+            std::array<ID3D11ShaderResourceView*,
+                diagnostics::ExecutionContract::kMaxShaderResources>
+                resources{};
+            context->CSGetShaderResources(
+                0,
+                static_cast<UINT>(resources.size()),
+                resources.data());
+            for (std::size_t index = 0; index < resources.size(); ++index) {
+                contract.shaderResources[index] = describe(
+                    resources[index],
+                    static_cast<std::uint32_t>(index));
+                if (resources[index]) {
+                    resources[index]->Release();
+                }
+            }
+            std::array<ID3D11UnorderedAccessView*,
+                diagnostics::ExecutionContract::kMaxUnorderedAccessResources>
+                unorderedAccess{};
+            context->CSGetUnorderedAccessViews(
+                0,
+                static_cast<UINT>(unorderedAccess.size()),
+                unorderedAccess.data());
+            for (std::size_t index = 0; index < unorderedAccess.size(); ++index) {
+                contract.unorderedAccessResources[index] = describe(
+                    unorderedAccess[index],
+                    static_cast<std::uint32_t>(index));
+                if (unorderedAccess[index]) {
+                    unorderedAccess[index]->Release();
+                }
+            }
+        }
+
+        void recordPixelExecution(ID3D11DeviceContext* context) noexcept
+        {
+            auto* record = activePixelShader;
+            if (!record || !context) {
+                return;
+            }
+            record->executions.fetch_add(1, std::memory_order_relaxed);
+            std::uint8_t expected{};
+            if (record->captureState.compare_exchange_strong(
+                    expected,
+                    1,
+                    std::memory_order_acq_rel)) {
+                capturePixelContract(context, record->contract);
+                record->captureState.store(2, std::memory_order_release);
+            }
+        }
+
+        void recordComputeExecution(
+            ID3D11DeviceContext* context,
+            UINT x,
+            UINT y,
+            UINT z) noexcept
+        {
+            auto* record = activeComputeShader;
+            if (!record || !context) {
+                return;
+            }
+            record->executions.fetch_add(1, std::memory_order_relaxed);
+            std::uint8_t expected{};
+            if (record->captureState.compare_exchange_strong(
+                    expected,
+                    1,
+                    std::memory_order_acq_rel)) {
+                captureComputeContract(context, record->contract, x, y, z);
+                record->captureState.store(2, std::memory_order_release);
+            }
+        }
+
+        HRESULT STDMETHODCALLTYPE hookCreatePixelShader(
+            ID3D11Device* device,
+            const void* bytecode,
+            SIZE_T bytecodeLength,
+            ID3D11ClassLinkage* linkage,
+            ID3D11PixelShader** shader) noexcept
+        {
+            if (!originalCreatePixelShader) {
+                return E_UNEXPECTED;
+            }
+            const auto result = originalCreatePixelShader(
+                device,
+                bytecode,
+                bytecodeLength,
+                linkage,
+                shader);
+            if (SUCCEEDED(result) && shader && *shader) {
+                (void)shaderCatalog.registerShader(
+                    *shader,
+                    diagnostics::ShaderStage::pixel,
+                    bytecode,
+                    bytecodeLength);
+            }
+            return result;
+        }
+
+        HRESULT STDMETHODCALLTYPE hookCreateComputeShader(
+            ID3D11Device* device,
+            const void* bytecode,
+            SIZE_T bytecodeLength,
+            ID3D11ClassLinkage* linkage,
+            ID3D11ComputeShader** shader) noexcept
+        {
+            if (!originalCreateComputeShader) {
+                return E_UNEXPECTED;
+            }
+            const auto result = originalCreateComputeShader(
+                device,
+                bytecode,
+                bytecodeLength,
+                linkage,
+                shader);
+            if (SUCCEEDED(result) && shader && *shader) {
+                (void)shaderCatalog.registerShader(
+                    *shader,
+                    diagnostics::ShaderStage::compute,
+                    bytecode,
+                    bytecodeLength);
+            }
+            return result;
+        }
+
+        void STDMETHODCALLTYPE hookPSSetShader(
+            ID3D11DeviceContext* context,
+            ID3D11PixelShader* shader,
+            ID3D11ClassInstance* const* instances,
+            UINT count) noexcept
+        {
+            activePixelShader = shaderCatalog.find(shader);
+            if (activePixelShader) {
+                activePixelShader->binds.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (originalPSSetShader) {
+                originalPSSetShader(context, shader, instances, count);
+            }
+        }
+
+        void STDMETHODCALLTYPE hookCSSetShader(
+            ID3D11DeviceContext* context,
+            ID3D11ComputeShader* shader,
+            ID3D11ClassInstance* const* instances,
+            UINT count) noexcept
+        {
+            activeComputeShader = shaderCatalog.find(shader);
+            if (activeComputeShader) {
+                activeComputeShader->binds.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (originalCSSetShader) {
+                originalCSSetShader(context, shader, instances, count);
+            }
+        }
+
+        void STDMETHODCALLTYPE hookDrawIndexed(
+            ID3D11DeviceContext* context,
+            UINT indexCount,
+            UINT startIndex,
+            INT baseVertex) noexcept
+        {
+            recordPixelExecution(context);
+            if (originalDrawIndexed) {
+                originalDrawIndexed(context, indexCount, startIndex, baseVertex);
+            }
+        }
+
+        void STDMETHODCALLTYPE hookDraw(
+            ID3D11DeviceContext* context,
+            UINT vertexCount,
+            UINT startVertex) noexcept
+        {
+            recordPixelExecution(context);
+            if (originalDraw) {
+                originalDraw(context, vertexCount, startVertex);
+            }
+        }
+
+        void STDMETHODCALLTYPE hookDrawIndexedInstanced(
+            ID3D11DeviceContext* context,
+            UINT indexCount,
+            UINT instanceCount,
+            UINT startIndex,
+            INT baseVertex,
+            UINT startInstance) noexcept
+        {
+            recordPixelExecution(context);
+            if (originalDrawIndexedInstanced) {
+                originalDrawIndexedInstanced(
+                    context,
+                    indexCount,
+                    instanceCount,
+                    startIndex,
+                    baseVertex,
+                    startInstance);
+            }
+        }
+
+        void STDMETHODCALLTYPE hookDrawInstanced(
+            ID3D11DeviceContext* context,
+            UINT vertexCount,
+            UINT instanceCount,
+            UINT startVertex,
+            UINT startInstance) noexcept
+        {
+            recordPixelExecution(context);
+            if (originalDrawInstanced) {
+                originalDrawInstanced(
+                    context,
+                    vertexCount,
+                    instanceCount,
+                    startVertex,
+                    startInstance);
+            }
+        }
+
+        void STDMETHODCALLTYPE hookDispatch(
+            ID3D11DeviceContext* context,
+            UINT x,
+            UINT y,
+            UINT z) noexcept
+        {
+            recordComputeExecution(context, x, y, z);
+            if (originalDispatch) {
+                originalDispatch(context, x, y, z);
+            }
+        }
+
+        [[nodiscard]] const char* minHookStatusName(MH_STATUS status) noexcept
+        {
+            const auto* text = MH_StatusToString(status);
+            return text ? text : "MH_UNKNOWN_STATUS";
+        }
+
+        void rollbackDetours(std::array<MethodDetour, 9>& detours) noexcept
+        {
+            methodHooksInstalled.store(false, std::memory_order_release);
+            for (auto& detour : detours) {
+                if (!detour.created) {
+                    continue;
+                }
+                (void)MH_DisableHook(detour.target);
+                (void)MH_RemoveHook(detour.target);
+                detour.created = false;
+            }
+            (void)MH_Uninitialize();
+            originalCreatePixelShader = nullptr;
+            originalCreateComputeShader = nullptr;
+            originalPSSetShader = nullptr;
+            originalCSSetShader = nullptr;
+            originalDrawIndexed = nullptr;
+            originalDraw = nullptr;
+            originalDrawIndexedInstanced = nullptr;
+            originalDrawInstanced = nullptr;
+            originalDispatch = nullptr;
+        }
+
+        [[nodiscard]] bool installMethodDetours(
+            ID3D11Device* device,
+            ID3D11DeviceContext* context) noexcept
+        {
+            auto** deviceVtable = *reinterpret_cast<void***>(device);
+            auto** contextVtable = *reinterpret_cast<void***>(context);
+            if (!isReadableRange(
+                    deviceVtable,
+                    (kCreateComputeShaderVtableIndex + 1) * sizeof(void*)) ||
+                !isReadableRange(
+                    contextVtable,
+                    (kCSSetShaderVtableIndex + 1) * sizeof(void*))) {
+                logging::critical(
+                    "D3D11 method-table readable-range gate failed.");
+                return false;
+            }
+
+            methodDetours = {
+                MethodDetour{
+                    "CreatePixelShader",
+                    deviceVtable[kCreatePixelShaderVtableIndex],
+                    reinterpret_cast<void*>(&hookCreatePixelShader) },
+                MethodDetour{
+                    "CreateComputeShader",
+                    deviceVtable[kCreateComputeShaderVtableIndex],
+                    reinterpret_cast<void*>(&hookCreateComputeShader) },
+                MethodDetour{
+                    "PSSetShader",
+                    contextVtable[kPSSetShaderVtableIndex],
+                    reinterpret_cast<void*>(&hookPSSetShader) },
+                MethodDetour{
+                    "CSSetShader",
+                    contextVtable[kCSSetShaderVtableIndex],
+                    reinterpret_cast<void*>(&hookCSSetShader) },
+                MethodDetour{
+                    "DrawIndexed",
+                    contextVtable[kDrawIndexedVtableIndex],
+                    reinterpret_cast<void*>(&hookDrawIndexed) },
+                MethodDetour{
+                    "Draw",
+                    contextVtable[kDrawVtableIndex],
+                    reinterpret_cast<void*>(&hookDraw) },
+                MethodDetour{
+                    "DrawIndexedInstanced",
+                    contextVtable[kDrawIndexedInstancedVtableIndex],
+                    reinterpret_cast<void*>(&hookDrawIndexedInstanced) },
+                MethodDetour{
+                    "DrawInstanced",
+                    contextVtable[kDrawInstancedVtableIndex],
+                    reinterpret_cast<void*>(&hookDrawInstanced) },
+                MethodDetour{
+                    "Dispatch",
+                    contextVtable[kDispatchVtableIndex],
+                    reinterpret_cast<void*>(&hookDispatch) },
+            };
+
+            auto& detours = methodDetours;
+            const auto d3d11 = GetModuleHandleW(L"d3d11.dll");
+            for (const auto& detour : detours) {
+                DetourPatchIdentity existingPatch{};
+                if (!isExecutableAddress(detour.target) ||
+                    !addressBelongsToModule(detour.target, d3d11) ||
+                    captureMinHookPatchIdentity(
+                        detour.target,
+                        existingPatch)) {
+                    logging::critical(
+                        "Independent ownership gate rejected {} target={}; another renderer hook may already own it.",
+                        detour.name,
+                        detour.target);
+                    return false;
+                }
+            }
+
+            const auto initializeStatus = MH_Initialize();
+            if (initializeStatus != MH_OK) {
+                logging::critical(
+                    "MinHook initialization failed: {} ({}).",
+                    minHookStatusName(initializeStatus),
+                    static_cast<int>(initializeStatus));
+                return false;
+            }
+            for (auto& detour : detours) {
+                void* trampoline = nullptr;
+                const auto status = MH_CreateHook(
+                    detour.target,
+                    detour.hook,
+                    &trampoline);
+                if (status != MH_OK || !isExecutableAddress(trampoline)) {
+                    logging::critical(
+                        "{} detour creation/prologue gate failed: {} ({}), trampoline={}.",
+                        detour.name,
+                        minHookStatusName(status),
+                        static_cast<int>(status),
+                        trampoline);
+                    rollbackDetours(detours);
+                    return false;
+                }
+                detour.trampoline = trampoline;
+                detour.created = true;
+            }
+            originalCreatePixelShader =
+                reinterpret_cast<CreatePixelShaderFunction>(
+                    detours[0].trampoline);
+            originalCreateComputeShader =
+                reinterpret_cast<CreateComputeShaderFunction>(
+                    detours[1].trampoline);
+            originalPSSetShader =
+                reinterpret_cast<PSSetShaderFunction>(detours[2].trampoline);
+            originalCSSetShader =
+                reinterpret_cast<CSSetShaderFunction>(detours[3].trampoline);
+            originalDrawIndexed =
+                reinterpret_cast<DrawIndexedFunction>(detours[4].trampoline);
+            originalDraw =
+                reinterpret_cast<DrawFunction>(detours[5].trampoline);
+            originalDrawIndexedInstanced =
+                reinterpret_cast<DrawIndexedInstancedFunction>(
+                    detours[6].trampoline);
+            originalDrawInstanced =
+                reinterpret_cast<DrawInstancedFunction>(
+                    detours[7].trampoline);
+            originalDispatch =
+                reinterpret_cast<DispatchFunction>(detours[8].trampoline);
+            for (const auto& detour : detours) {
+                const auto status = MH_QueueEnableHook(detour.target);
+                if (status != MH_OK) {
+                    logging::critical(
+                        "{} detour queue failed: {} ({}).",
+                        detour.name,
+                        minHookStatusName(status),
+                        static_cast<int>(status));
+                    rollbackDetours(detours);
+                    return false;
+                }
+            }
+            const auto applyStatus = MH_ApplyQueued();
+            if (applyStatus != MH_OK) {
+                logging::critical(
+                    "D3D11 detour activation failed: {} ({}).",
+                    minHookStatusName(applyStatus),
+                    static_cast<int>(applyStatus));
+                rollbackDetours(detours);
+                return false;
+            }
+            for (auto& detour : detours) {
+                if (!captureMinHookPatchIdentity(detour.target, detour.patch)) {
+                    logging::critical(
+                        "{} activated but ownership could not be proven.",
+                        detour.name);
+                    rollbackDetours(detours);
+                    return false;
+                }
+            }
+            methodHooksInstalled.store(true, std::memory_order_release);
+            logging::info(
+                "Installed and ownership-verified nine-method D3D11 observation boundary; all calls remain pass-through.");
+            return true;
+        }
+
+        HRESULT WINAPI hookCreateDeviceAndSwapChain(
+            IDXGIAdapter* adapter,
+            D3D_DRIVER_TYPE driverType,
+            HMODULE software,
+            UINT flags,
+            const D3D_FEATURE_LEVEL* levels,
+            UINT levelCount,
+            UINT sdkVersion,
+            const DXGI_SWAP_CHAIN_DESC* swapChainDescription,
+            IDXGISwapChain** swapChain,
+            ID3D11Device** device,
+            D3D_FEATURE_LEVEL* selectedLevel,
+            ID3D11DeviceContext** immediateContext) noexcept
+        {
+            deviceCreationCalls.fetch_add(1, std::memory_order_relaxed);
+            if (!originalCreateDeviceAndSwapChain) {
+                return E_UNEXPECTED;
+            }
+            const auto result = originalCreateDeviceAndSwapChain(
+                adapter,
+                driverType,
+                software,
+                flags,
+                levels,
+                levelCount,
+                sdkVersion,
+                swapChainDescription,
+                swapChain,
+                device,
+                selectedLevel,
+                immediateContext);
+            if (FAILED(result) || !device || !*device ||
+                !immediateContext || !*immediateContext) {
+                return result;
+            }
+            auto expected = false;
+            if (!deviceCaptured.compare_exchange_strong(
+                    expected,
+                    true,
+                    std::memory_order_acq_rel)) {
+                return result;
+            }
+            if (!installMethodDetours(*device, *immediateContext)) {
+                logging::critical(
+                    "D3D11 device captured but method ownership failed; GPFIX remains pass-through.");
+                return result;
+            }
+            logging::info(
+                "Fallout4VR D3D11 device captured; shader/resource census is active.");
+            return result;
+        }
+
+        void appendResource(
+            std::string& output,
+            const diagnostics::ResourceDescription& resource)
+        {
+            if (!resource.present) {
+                return;
+            }
+            fmt::format_to(
+                std::back_inserter(output),
+                "{}:vf{}/rf{} {}x{} a{} s{} vd{};",
+                resource.slot,
+                resource.viewFormat,
+                resource.resourceFormat,
+                resource.width,
+                resource.height,
+                resource.arraySize,
+                resource.sampleCount,
+                resource.viewDimension);
+        }
+
+        void reportRecord(const diagnostics::ShaderRecord& record)
+        {
+            std::string resources;
+            resources.reserve(1024);
+            for (const auto& resource : record.contract.shaderResources) {
+                appendResource(resources, resource);
+            }
+            std::string unorderedAccess;
+            unorderedAccess.reserve(512);
+            for (const auto& resource :
+                 record.contract.unorderedAccessResources) {
+                appendResource(unorderedAccess, resource);
+            }
+            const auto& checksum = record.identity.dxbcChecksum;
+            const auto& color = record.contract.colorTarget;
+            const auto& depth = record.contract.depthTarget;
+            logging::info(
+                "SHADER stage={} hash={:016X} bytes={} dxbc={} checksum={:08X}{:08X}{:08X}{:08X} binds={} executions={} viewport=({:.1f},{:.1f} {:.1f}x{:.1f} count={} sideBySide={}) dispatch={}x{}x{} color=vf{}/rf{} {}x{} a{} s{} depth=vf{}/rf{} {}x{} a{} s{} srvs=[{}] uavs=[{}]",
+                record.stage == diagnostics::ShaderStage::pixel ? "PS" : "CS",
+                record.identity.hash,
+                record.identity.bytecodeSize,
+                record.identity.hasDxbcHeader,
+                checksum[0],
+                checksum[1],
+                checksum[2],
+                checksum[3],
+                record.binds.load(std::memory_order_relaxed),
+                record.executions.load(std::memory_order_relaxed),
+                record.contract.viewportX,
+                record.contract.viewportY,
+                record.contract.viewportWidth,
+                record.contract.viewportHeight,
+                record.contract.viewportCount,
+                record.contract.sideBySideViewport,
+                record.contract.dispatchX,
+                record.contract.dispatchY,
+                record.contract.dispatchZ,
+                color.viewFormat,
+                color.resourceFormat,
+                color.width,
+                color.height,
+                color.arraySize,
+                color.sampleCount,
+                depth.viewFormat,
+                depth.resourceFormat,
+                depth.width,
+                depth.height,
+                depth.arraySize,
+                depth.sampleCount,
+                resources,
+                unorderedAccess);
+        }
+
+        void reporterMain() noexcept
+        {
+            // F4SE plugins are process-lifetime modules. This bounded reporter
+            // is deliberately retained until ExitProcess and performs all file
+            // logging outside D3D callbacks.
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(5));
+                try {
+                    const auto count = shaderCatalog.publishedCount();
+                    for (std::size_t index = 0; index < count; ++index) {
+                        auto* record = shaderCatalog.recordAt(index);
+                        if (!record ||
+                            record->captureState.load(
+                                std::memory_order_acquire) != 2) {
+                            continue;
+                        }
+                        auto expected = false;
+                        if (!record->contractReported.compare_exchange_strong(
+                                expected,
+                                true,
+                                std::memory_order_acq_rel)) {
+                            continue;
+                        }
+                        reportRecord(*record);
+                    }
+                } catch (const std::exception& error) {
+                    logging::warn("Reporter cycle failed: {}", error.what());
+                } catch (...) {
+                    logging::warn("Reporter cycle failed unexpectedly.");
+                }
+            }
+        }
+    }
+
+    bool installEarlyD3D11Probe() noexcept
+    {
+        try {
+            if (importInstalled.load(std::memory_order_acquire)) {
+                return true;
+            }
+            auto** import = findMainModuleImport(
+                "d3d11.dll",
+                "D3D11CreateDeviceAndSwapChain");
+            const auto d3d11 = GetModuleHandleW(L"d3d11.dll");
+            const auto exported = d3d11 ? GetProcAddress(
+                d3d11,
+                "D3D11CreateDeviceAndSwapChain") : nullptr;
+            if (!import || !exported || *import != exported ||
+                !isExecutableAddress(exported) ||
+                !addressBelongsToModule(exported, d3d11)) {
+                logging::critical(
+                    "Fallout4VR D3D11 import identity/independence gate failed; another renderer may already own it.");
+                return false;
+            }
+            originalCreateDeviceAndSwapChain =
+                reinterpret_cast<D3D11CreateDeviceAndSwapChainFunction>(
+                    exported);
+            if (!patchPointer(
+                    import,
+                    exported,
+                    reinterpret_cast<void*>(&hookCreateDeviceAndSwapChain))) {
+                originalCreateDeviceAndSwapChain = nullptr;
+                logging::critical(
+                    "Fallout4VR D3D11 creation import patch failed.");
+                return false;
+            }
+            deviceCreationImportCell = import;
+            deviceCreationImportReplacement =
+                reinterpret_cast<void*>(&hookCreateDeviceAndSwapChain);
+            importInstalled.store(true, std::memory_order_release);
+            logging::info(
+                "Installed exact Fallout4VR D3D11 creation import observation hook.");
+            return true;
+        } catch (const std::exception& error) {
+            logging::critical("D3D11 probe bootstrap failed: {}", error.what());
+        } catch (...) {
+            logging::critical("D3D11 probe bootstrap failed unexpectedly.");
+        }
+        return false;
+    }
+
+    bool startProbeReporter() noexcept
+    {
+        try {
+            auto expected = false;
+            if (!reporterStarted.compare_exchange_strong(
+                    expected,
+                    true,
+                    std::memory_order_acq_rel)) {
+                return true;
+            }
+            static auto* reporter = new std::jthread(reporterMain);
+            if (!reporter->joinable()) {
+                reporterStarted.store(false, std::memory_order_release);
+                return false;
+            }
+            logging::info(
+                "Started five-second out-of-band shader contract reporter.");
+            return true;
+        } catch (const std::exception& error) {
+            reporterStarted.store(false, std::memory_order_release);
+            logging::warn("Reporter startup failed: {}", error.what());
+        } catch (...) {
+            reporterStarted.store(false, std::memory_order_release);
+            logging::warn("Reporter startup failed unexpectedly.");
+        }
+        return false;
+    }
+
+    ProbeSnapshot probeSnapshot() noexcept
+    {
+        const auto importOwned =
+            importInstalled.load(std::memory_order_acquire) &&
+            deviceCreationImportCell &&
+            *deviceCreationImportCell == deviceCreationImportReplacement;
+        const auto methodsOwned =
+            methodHooksInstalled.load(std::memory_order_acquire) &&
+            std::all_of(
+                methodDetours.begin(),
+                methodDetours.end(),
+                detourPatchOwned);
+        return {
+            .importInstalled = importOwned,
+            .deviceCaptured = deviceCaptured.load(std::memory_order_acquire),
+            .methodHooksInstalled = methodsOwned,
+            .deviceCreationCalls =
+                deviceCreationCalls.load(std::memory_order_relaxed),
+            .shaderCount = shaderCatalog.publishedCount(),
+            .droppedShaderCount = shaderCatalog.droppedCount(),
+        };
+    }
+}
