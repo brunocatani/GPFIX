@@ -16,6 +16,7 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "kBlackCubemapSample"
       "kStockSslrAlphaBlend"
       "kSslrColorOnlyBlend"
+      "0x00000041u"
       "0x8D000048u"
       "0x08000036u"
       "patchStockReflectionCompositeSslrColorOnly"
