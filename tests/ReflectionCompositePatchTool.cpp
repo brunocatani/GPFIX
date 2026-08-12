@@ -25,7 +25,7 @@ int main(int argc, char** argv)
         raw.size(),
     };
     std::vector<std::byte> patched;
-    if (!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
+    if (!gpfix::fixes::patchStockReflectionCompositeCyclopeanCubemap(
             bytes,
             patched)) {
         return 4;

@@ -19,6 +19,34 @@ namespace gpfix::fixes
         constexpr std::uint32_t kShexTag = 0x58454853u;
         constexpr std::uint32_t kShdrTag = 0x52444853u;
 
+        // The regular DFComposite permutations originally declare only rows
+        // 0..50 even though the live camera buffer also contains both current
+        // eye origins at rows 59 and 60. Expand the declaration without
+        // changing the bound buffer or any resource signature.
+        constexpr std::array<std::uint32_t, 4>
+            kStockRegularCameraDeclaration{
+                0x04000859u,
+                0x00208E46u,
+                0x0000000Cu,
+                0x00000033u,
+            };
+        constexpr std::array<std::uint32_t, 4>
+            kCyclopeanRegularCameraDeclaration{
+                0x04000859u,
+                0x00208E46u,
+                0x0000000Cu,
+                0x0000003Du,
+            };
+
+        // Conditional siblings already expose all required camera rows.
+        constexpr std::array<std::uint32_t, 4>
+            kConditionalCameraDeclaration{
+                0x04000859u,
+                0x00208E46u,
+                0x0000000Cu,
+                0x0000004Du,
+            };
+
         // Exact stock instruction at SHEX word 693:
         // sample_l r4.xyz, r5.xyzw, t8.xyzw, s8, r0.z
         constexpr std::array<std::uint32_t, 13> kStockCubemapSample{
@@ -93,6 +121,83 @@ namespace gpfix::fixes
             0x00004001u,
             0x00000002u,
         };
+
+        // Exact stock position reconstruction immediately before the regular
+        // permutation normalizes the surface-to-eye vector.
+        constexpr std::array<std::uint32_t, 7>
+            kStockRegularPositionReconstruction{
+                0x0700000Eu,
+                0x00100072u,
+                0x00000004u,
+                0x00100246u,
+                0x00000005u,
+                0x00100AA6u,
+                0x00000000u,
+            };
+
+        // Restore the selected eye's origin relative to the midpoint before
+        // normalization. CB12[59]/[60] are the live current eye origins;
+        // CB12[0..2] rotate their world-space difference into the shared view
+        // basis. The existing immediate constants are +0.5/-0.5, selected by
+        // the packed-X-derived eye bit retained in r1.w.
+        constexpr std::array<std::uint32_t, 56>
+            kRegularCyclopeanOriginCorrection{
+                // ushr r0.z, r1.w, l(2)
+                0x07000055u, 0x00100042u, 0x00000000u, 0x0010003Au,
+                0x00000001u, 0x00004001u, 0x00000002u,
+                // add r5.xyz, cb12[59].xyzx, -cb12[60].xyzx
+                0x0A000000u, 0x00100072u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x0000003Bu, 0x80208246u, 0x00000041u,
+                0x0000000Cu, 0x0000003Cu,
+                // mul r5.xyz, r5.xyzx, icb[r0.z + 0].xxxx
+                0x08000038u, 0x00100072u, 0x00000005u, 0x00100246u,
+                0x00000005u, 0x00909006u, 0x0010002Au, 0x00000000u,
+                // dp3 r6.xyz, cb12[0..2].xyzx, r5.xyzx
+                0x08000010u, 0x00100012u, 0x00000006u, 0x00208246u,
+                0x0000000Cu, 0x00000000u, 0x00100246u, 0x00000005u,
+                0x08000010u, 0x00100022u, 0x00000006u, 0x00208246u,
+                0x0000000Cu, 0x00000001u, 0x00100246u, 0x00000005u,
+                0x08000010u, 0x00100042u, 0x00000006u, 0x00208246u,
+                0x0000000Cu, 0x00000002u, 0x00100246u, 0x00000005u,
+                // add r4.xyz, r4.xyzx, r6.xyzx
+                0x07000000u, 0x00100072u, 0x00000004u, 0x00100246u,
+                0x00000004u, 0x00100246u, 0x00000006u,
+            };
+
+        constexpr std::array<std::uint32_t, 7>
+            kStockConditionalPositionReconstruction{
+                0x0700000Eu,
+                0x00100072u,
+                0x00000003u,
+                0x00100246u,
+                0x00000004u,
+                0x00100FF6u,
+                0x00000000u,
+            };
+
+        constexpr std::array<std::uint32_t, 56>
+            kConditionalCyclopeanOriginCorrection{
+                // ushr r0.w, r1.w, l(2)
+                0x07000055u, 0x00100082u, 0x00000000u, 0x0010003Au,
+                0x00000001u, 0x00004001u, 0x00000002u,
+                // add r4.xyz, cb12[59].xyzx, -cb12[60].xyzx
+                0x0A000000u, 0x00100072u, 0x00000004u, 0x00208246u,
+                0x0000000Cu, 0x0000003Bu, 0x80208246u, 0x00000041u,
+                0x0000000Cu, 0x0000003Cu,
+                // mul r4.xyz, r4.xyzx, icb[r0.w + 0].xxxx
+                0x08000038u, 0x00100072u, 0x00000004u, 0x00100246u,
+                0x00000004u, 0x00909006u, 0x0010003Au, 0x00000000u,
+                // dp3 r5.xyz, cb12[0..2].xyzx, r4.xyzx
+                0x08000010u, 0x00100012u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x00000000u, 0x00100246u, 0x00000004u,
+                0x08000010u, 0x00100022u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x00000001u, 0x00100246u, 0x00000004u,
+                0x08000010u, 0x00100042u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x00000002u, 0x00100246u, 0x00000004u,
+                // add r3.xyz, r3.xyzx, r5.xyzx
+                0x07000000u, 0x00100072u, 0x00000003u, 0x00100246u,
+                0x00000003u, 0x00100246u, 0x00000005u,
+            };
 
         // Stock instructions immediately after the t14 sample:
         // alpha = min(t14.a * cb0[2].z, 1)
@@ -334,7 +439,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositePackedEyeCubemap(
+    bool patchStockReflectionCompositeCyclopeanCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -369,6 +474,13 @@ namespace gpfix::fixes
             const auto samplePosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockCubemapSample);
+            const auto regularCameraDeclarationPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockRegularCameraDeclaration);
+            const auto conditionalCameraDeclarationPosition =
+                findUniqueSequence(
+                    std::span<const std::uint32_t>{ words },
+                    kConditionalCameraDeclaration);
             const auto eyeMatrixPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockEyeMatrixOffset);
@@ -381,6 +493,9 @@ namespace gpfix::fixes
             const auto outputPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockFinalCompositeOutput);
+            const auto regularReconstructionPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockRegularPositionReconstruction);
             const auto conditionalSamplePosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kConditionalSslrSample);
@@ -390,22 +505,34 @@ namespace gpfix::fixes
             const auto conditionalOutputPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockConditionalFinalOutput);
-            const auto regularLayout = samplePosition && eyeMatrixPosition &&
-                eyeLocalPosition && blendPosition && outputPosition &&
+            const auto conditionalReconstructionPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockConditionalPositionReconstruction);
+            const auto regularLayout = samplePosition &&
+                regularCameraDeclarationPosition && eyeMatrixPosition &&
+                eyeLocalPosition && regularReconstructionPosition &&
+                blendPosition && outputPosition &&
                 *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
                     *eyeLocalPosition &&
                 *eyeLocalPosition + kStockEyeLocalIndex.size() <=
+                    *regularReconstructionPosition &&
+                *regularReconstructionPosition +
+                        kStockRegularPositionReconstruction.size() <=
                     *samplePosition &&
                 *samplePosition + kStockCubemapSample.size() <=
                     *blendPosition &&
                 *blendPosition + kStockSslrAlphaBlend.size() <=
                     *outputPosition;
             const auto conditionalLayout = conditionalCubemapPosition &&
-                eyeMatrixPosition && eyeLocalPosition &&
+                conditionalCameraDeclarationPosition && eyeMatrixPosition &&
+                eyeLocalPosition && conditionalReconstructionPosition &&
                 conditionalSamplePosition && conditionalOutputPosition &&
                 *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
                     *eyeLocalPosition &&
                 *eyeLocalPosition + kStockEyeLocalIndex.size() <=
+                    *conditionalReconstructionPosition &&
+                *conditionalReconstructionPosition +
+                        kStockConditionalPositionReconstruction.size() <=
                     *conditionalCubemapPosition &&
                 *conditionalCubemapPosition +
                         kConditionalCubemapSample.size() <=
@@ -428,6 +555,11 @@ namespace gpfix::fixes
                     words.begin() + *blendPosition,
                     words.begin() + *blendPosition +
                         kStockSslrAlphaBlend.size());
+                words.insert(
+                    words.begin() + *regularReconstructionPosition +
+                        kStockRegularPositionReconstruction.size(),
+                    kRegularCyclopeanOriginCorrection.begin(),
+                    kRegularCyclopeanOriginCorrection.end());
                 words.erase(
                     words.begin() + *eyeLocalPosition,
                     words.begin() + *eyeLocalPosition +
@@ -444,6 +576,14 @@ namespace gpfix::fixes
                     words.begin() + *eyeMatrixPosition,
                     kPackedEyeMatrixOffset.begin(),
                     kPackedEyeMatrixOffset.end());
+                words.erase(
+                    words.begin() + *regularCameraDeclarationPosition,
+                    words.begin() + *regularCameraDeclarationPosition +
+                        kStockRegularCameraDeclaration.size());
+                words.insert(
+                    words.begin() + *regularCameraDeclarationPosition,
+                    kCyclopeanRegularCameraDeclaration.begin(),
+                    kCyclopeanRegularCameraDeclaration.end());
             } else {
                 words.erase(
                     words.begin() + *conditionalOutputPosition,
@@ -461,6 +601,11 @@ namespace gpfix::fixes
                     words.begin() + *conditionalSamplePosition,
                     kConditionalCubemapStage.begin(),
                     kConditionalCubemapStage.end());
+                words.insert(
+                    words.begin() + *conditionalReconstructionPosition +
+                        kStockConditionalPositionReconstruction.size(),
+                    kConditionalCyclopeanOriginCorrection.begin(),
+                    kConditionalCyclopeanOriginCorrection.end());
                 words.erase(
                     words.begin() + *eyeLocalPosition,
                     words.begin() + *eyeLocalPosition +
@@ -485,16 +630,23 @@ namespace gpfix::fixes
             words[1] = static_cast<std::uint32_t>(words.size());
 
             const auto newShaderSize = words.size() * sizeof(std::uint32_t);
-            if (newShaderSize >= shaderChunk.size) {
+            const auto oldShaderSize = static_cast<std::size_t>(
+                shaderChunk.size);
+            const auto fixedContainerSize =
+                stockBytecode.size() - oldShaderSize;
+            if (newShaderSize >
+                (std::numeric_limits<std::size_t>::max)() -
+                    fixedContainerSize) {
                 return false;
             }
-            const auto shrink = shaderChunk.size - newShaderSize;
-            if (shrink > stockBytecode.size()) {
+            const auto newContainerSize = fixedContainerSize + newShaderSize;
+            if (newContainerSize >
+                (std::numeric_limits<std::uint32_t>::max)()) {
                 return false;
             }
             const auto oldShaderEnd = shaderPayloadOffset + shaderChunk.size;
             std::vector<std::byte> candidate;
-            candidate.reserve(stockBytecode.size() - shrink);
+            candidate.reserve(newContainerSize);
             candidate.insert(
                 candidate.end(),
                 stockBytecode.begin(),
@@ -510,8 +662,7 @@ namespace gpfix::fixes
                 stockBytecode.begin() + oldShaderEnd,
                 stockBytecode.end());
 
-            if (candidate.size() >
-                    (std::numeric_limits<std::uint32_t>::max)() ||
+            if (candidate.size() != newContainerSize ||
                 !writeU32(
                     candidate,
                     kDeclaredSizeOffset,
@@ -526,13 +677,26 @@ namespace gpfix::fixes
                 if (chunks[index].offset <= shaderChunk.offset) {
                     continue;
                 }
-                if (chunks[index].offset < shrink ||
-                    !writeU32(
+                std::size_t adjustedOffset{};
+                if (newShaderSize >= oldShaderSize) {
+                    const auto growth = newShaderSize - oldShaderSize;
+                    if (chunks[index].offset >
+                        (std::numeric_limits<std::uint32_t>::max)() - growth) {
+                        return false;
+                    }
+                    adjustedOffset = chunks[index].offset + growth;
+                } else {
+                    const auto shrink = oldShaderSize - newShaderSize;
+                    if (chunks[index].offset < shrink) {
+                        return false;
+                    }
+                    adjustedOffset = chunks[index].offset - shrink;
+                }
+                if (!writeU32(
                         candidate,
                         kChunkOffsetsOffset +
                             index * sizeof(std::uint32_t),
-                        chunks[index].offset -
-                            static_cast<std::uint32_t>(shrink))) {
+                        static_cast<std::uint32_t>(adjustedOffset))) {
                     return false;
                 }
             }
