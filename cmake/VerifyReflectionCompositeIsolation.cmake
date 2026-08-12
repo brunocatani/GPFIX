@@ -16,10 +16,14 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "kBlackCubemapSample"
       "kStockSslrAlphaBlend"
       "kSslrColorOnlyBlend"
+      "kStockFinalCompositeOutput"
+      "kRawSslrFinalOutput"
       "0x00000041u"
       "0x8D000048u"
       "0x08000036u"
-      "patchStockReflectionCompositeSslrColorOnly"
+      "0x05000036u"
+      "0x00102072u"
+      "patchStockReflectionCompositeRawSslr"
       "recomputeDxbcChecksum(candidate)"
       "patchedBytecode.clear()")
     string(FIND

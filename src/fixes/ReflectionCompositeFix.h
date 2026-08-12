@@ -12,7 +12,7 @@ namespace gpfix::fixes
     enum class ReflectionCompositeReplacement : std::uint8_t
     {
         none,
-        sslrColorOnlyDiagnostic,
+        rawSslrDiagnostic,
     };
 
     struct ReflectionCompositeBytecodeSelection

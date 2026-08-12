@@ -80,6 +80,28 @@ namespace gpfix::fixes
             0x00000001u,
         };
 
+        // Exact stock final RGB output:
+        // mul o0.xyz, r0.xxxx, r1.xyzx
+        constexpr std::array<std::uint32_t, 7> kStockFinalCompositeOutput{
+            0x07000038u,
+            0x00102072u,
+            0x00000000u,
+            0x00100006u,
+            0x00000000u,
+            0x00100246u,
+            0x00000001u,
+        };
+
+        // mov o0.xyz, r4.xyzx. After kSslrColorOnlyBlend, r4 contains only
+        // stock-scaled t14 RGB and is not written again before this output.
+        constexpr std::array<std::uint32_t, 5> kRawSslrFinalOutput{
+            0x05000036u,
+            0x00102072u,
+            0x00000000u,
+            0x00100246u,
+            0x00000004u,
+        };
+
         struct Chunk
         {
             std::uint32_t offset{};
@@ -209,7 +231,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeSslrColorOnly(
+    bool patchStockReflectionCompositeRawSslr(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -247,11 +269,24 @@ namespace gpfix::fixes
             const auto blendPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockSslrAlphaBlend);
-            if (!samplePosition || !blendPosition ||
+            const auto outputPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockFinalCompositeOutput);
+            if (!samplePosition || !blendPosition || !outputPosition ||
                 *samplePosition + kStockCubemapSample.size() >
-                    *blendPosition) {
+                    *blendPosition ||
+                *blendPosition + kStockSslrAlphaBlend.size() >
+                    *outputPosition) {
                 return false;
             }
+            words.erase(
+                words.begin() + *outputPosition,
+                words.begin() + *outputPosition +
+                    kStockFinalCompositeOutput.size());
+            words.insert(
+                words.begin() + *outputPosition,
+                kRawSslrFinalOutput.begin(),
+                kRawSslrFinalOutput.end());
             words.erase(
                 words.begin() + *blendPosition,
                 words.begin() + *blendPosition + kStockSslrAlphaBlend.size());
