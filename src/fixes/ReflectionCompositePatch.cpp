@@ -102,6 +102,51 @@ namespace gpfix::fixes
             0x00000004u,
         };
 
+        // Exact t14 sample in the conditional 11316-byte DFComposite sibling:
+        // sample r6.xyzw, r0.xyxx, t14.xyzw, s14
+        constexpr std::array<std::uint32_t, 11> kConditionalSslrSample{
+            0x8B000045u,
+            0x800000C2u,
+            0x00155543u,
+            0x001000F2u,
+            0x00000006u,
+            0x00100046u,
+            0x00000000u,
+            0x00107E46u,
+            0x0000000Eu,
+            0x00106000u,
+            0x0000000Eu,
+        };
+
+        // Exact final RGB instruction in that sibling:
+        // mad o0.xyz, r0.xxxx, r0.yzwy, r2.xyzx
+        constexpr std::array<std::uint32_t, 9>
+            kStockConditionalFinalOutput{
+                0x09000032u,
+                0x00102072u,
+                0x00000000u,
+                0x00100006u,
+                0x00000000u,
+                0x00100796u,
+                0x00000000u,
+                0x00100246u,
+                0x00000002u,
+            };
+
+        // mul o0.xyz, r6.xyzx, cb0[1].xxxx. r6 is sampled from t14 before
+        // the conditional and is not modified afterward in this exact shader.
+        constexpr std::array<std::uint32_t, 8>
+            kConditionalRawSslrFinalOutput{
+                0x08000038u,
+                0x00102072u,
+                0x00000000u,
+                0x00100246u,
+                0x00000006u,
+                0x00208006u,
+                0x00000000u,
+                0x00000001u,
+            };
+
         struct Chunk
         {
             std::uint32_t offset{};
@@ -272,35 +317,60 @@ namespace gpfix::fixes
             const auto outputPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockFinalCompositeOutput);
-            if (!samplePosition || !blendPosition || !outputPosition ||
-                *samplePosition + kStockCubemapSample.size() >
-                    *blendPosition ||
-                *blendPosition + kStockSslrAlphaBlend.size() >
-                    *outputPosition) {
+            const auto conditionalSamplePosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kConditionalSslrSample);
+            const auto conditionalOutputPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockConditionalFinalOutput);
+            const auto regularLayout = samplePosition && blendPosition &&
+                outputPosition &&
+                *samplePosition + kStockCubemapSample.size() <=
+                    *blendPosition &&
+                *blendPosition + kStockSslrAlphaBlend.size() <=
+                    *outputPosition;
+            const auto conditionalLayout = conditionalSamplePosition &&
+                conditionalOutputPosition &&
+                *conditionalSamplePosition + kConditionalSslrSample.size() <=
+                    *conditionalOutputPosition;
+            if (regularLayout == conditionalLayout) {
                 return false;
             }
-            words.erase(
-                words.begin() + *outputPosition,
-                words.begin() + *outputPosition +
-                    kStockFinalCompositeOutput.size());
-            words.insert(
-                words.begin() + *outputPosition,
-                kRawSslrFinalOutput.begin(),
-                kRawSslrFinalOutput.end());
-            words.erase(
-                words.begin() + *blendPosition,
-                words.begin() + *blendPosition + kStockSslrAlphaBlend.size());
-            words.insert(
-                words.begin() + *blendPosition,
-                kSslrColorOnlyBlend.begin(),
-                kSslrColorOnlyBlend.end());
-            words.erase(
-                words.begin() + *samplePosition,
-                words.begin() + *samplePosition + kStockCubemapSample.size());
-            words.insert(
-                words.begin() + *samplePosition,
-                kBlackCubemapSample.begin(),
-                kBlackCubemapSample.end());
+            if (regularLayout) {
+                words.erase(
+                    words.begin() + *outputPosition,
+                    words.begin() + *outputPosition +
+                        kStockFinalCompositeOutput.size());
+                words.insert(
+                    words.begin() + *outputPosition,
+                    kRawSslrFinalOutput.begin(),
+                    kRawSslrFinalOutput.end());
+                words.erase(
+                    words.begin() + *blendPosition,
+                    words.begin() + *blendPosition +
+                        kStockSslrAlphaBlend.size());
+                words.insert(
+                    words.begin() + *blendPosition,
+                    kSslrColorOnlyBlend.begin(),
+                    kSslrColorOnlyBlend.end());
+                words.erase(
+                    words.begin() + *samplePosition,
+                    words.begin() + *samplePosition +
+                        kStockCubemapSample.size());
+                words.insert(
+                    words.begin() + *samplePosition,
+                    kBlackCubemapSample.begin(),
+                    kBlackCubemapSample.end());
+            } else {
+                words.erase(
+                    words.begin() + *conditionalOutputPosition,
+                    words.begin() + *conditionalOutputPosition +
+                        kStockConditionalFinalOutput.size());
+                words.insert(
+                    words.begin() + *conditionalOutputPosition,
+                    kConditionalRawSslrFinalOutput.begin(),
+                    kConditionalRawSslrFinalOutput.end());
+            }
             if (words.size() >
                 (std::numeric_limits<std::uint32_t>::max)()) {
                 return false;

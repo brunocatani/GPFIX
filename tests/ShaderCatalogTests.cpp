@@ -547,6 +547,117 @@ namespace
             rejected));
         require(rejected.empty());
     }
+
+    [[nodiscard]] std::vector<std::byte>
+        makeConditionalReflectionCompositePatchFixture()
+    {
+        constexpr std::array<std::uint32_t, 11> conditionalSslrSample{
+            0x8B000045u,
+            0x800000C2u,
+            0x00155543u,
+            0x001000F2u,
+            0x00000006u,
+            0x00100046u,
+            0x00000000u,
+            0x00107E46u,
+            0x0000000Eu,
+            0x00106000u,
+            0x0000000Eu,
+        };
+        constexpr std::array<std::uint32_t, 9> stockConditionalFinalOutput{
+            0x09000032u,
+            0x00102072u,
+            0x00000000u,
+            0x00100006u,
+            0x00000000u,
+            0x00100796u,
+            0x00000000u,
+            0x00100246u,
+            0x00000002u,
+        };
+        std::vector<std::uint32_t> shaderWords{
+            0x00000050u,
+            0,
+        };
+        appendWords(shaderWords, conditionalSslrSample);
+        appendWords(shaderWords, stockConditionalFinalOutput);
+        shaderWords.push_back(0x0100003Eu);
+        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
+
+        constexpr std::size_t chunkCount = 2;
+        constexpr std::size_t headerSize = 32 + chunkCount * 4;
+        const auto shaderSize = shaderWords.size() * sizeof(std::uint32_t);
+        const auto shaderOffset = headerSize;
+        const auto statOffset = shaderOffset + 8 + shaderSize;
+        const auto totalSize = statOffset + 12;
+        std::vector<std::byte> fixture(totalSize);
+        fixture[0] = std::byte{ 'D' };
+        fixture[1] = std::byte{ 'X' };
+        fixture[2] = std::byte{ 'B' };
+        fixture[3] = std::byte{ 'C' };
+        writeU32(fixture, 20, 1);
+        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
+        writeU32(fixture, 28, chunkCount);
+        writeU32(fixture, 32, static_cast<std::uint32_t>(shaderOffset));
+        writeU32(fixture, 36, static_cast<std::uint32_t>(statOffset));
+        writeU32(fixture, shaderOffset, 0x58454853u);
+        writeU32(
+            fixture,
+            shaderOffset + 4,
+            static_cast<std::uint32_t>(shaderSize));
+        std::memcpy(
+            fixture.data() + shaderOffset + 8,
+            shaderWords.data(),
+            shaderSize);
+        writeU32(fixture, statOffset, 0x54415453u);
+        writeU32(fixture, statOffset + 4, 4);
+        writeU32(fixture, statOffset + 8, 0x13572468u);
+        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
+        return fixture;
+    }
+
+    void testReflectionCompositePatchOutputsConditionalRawSslrColor()
+    {
+        const auto fixture = makeConditionalReflectionCompositePatchFixture();
+        const auto oldShaderSize = readU32(fixture, 44);
+        const auto oldStatOffset = readU32(fixture, 36);
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            fixture,
+            patched));
+        require(patched.size() + 4 == fixture.size());
+        require(readU32(patched, 24) == patched.size());
+        require(readU32(patched, 44) + 4 == oldShaderSize);
+        require(readU32(patched, 36) + 4 == oldStatOffset);
+        require(readU32(patched, oldStatOffset - 4) == 0x54415453u);
+        require(readU32(patched, oldStatOffset + 4) == 0x13572468u);
+
+        constexpr std::size_t sampleOffset = 48 + 8;
+        constexpr std::size_t outputOffset =
+            sampleOffset + 11 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x08000038u);
+        require(readU32(patched, outputOffset + 4) == 0x00102072u);
+        require(readU32(patched, outputOffset + 16) == 6);
+        require(readU32(patched, outputOffset + 20) == 0x00208006u);
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            patched,
+            rejected));
+        require(rejected.empty());
+        auto corrupted = fixture;
+        corrupted[sampleOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+        corrupted = fixture;
+        corrupted[outputOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+    }
 }
 
 int main()
@@ -562,5 +673,6 @@ int main()
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchOutputsRawSslrColor();
+    testReflectionCompositePatchOutputsConditionalRawSslrColor();
     return 0;
 }

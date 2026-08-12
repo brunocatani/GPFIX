@@ -42,7 +42,7 @@ namespace gpfix::fixes
         std::array<std::uint32_t, 4> checksum{};
     };
 
-    inline constexpr std::array<ReflectionCompositeIdentity, 2>
+    inline constexpr std::array<ReflectionCompositeIdentity, 3>
         kStockReflectionCompositeIdentities{
             ReflectionCompositeIdentity{
                 9348,
@@ -62,6 +62,16 @@ namespace gpfix::fixes
                     0xE798547Du,
                     0x5F19B329u,
                     0x78F9CD7Du,
+                },
+            },
+            ReflectionCompositeIdentity{
+                11316,
+                0x29D9E8483ACB1988ull,
+                {
+                    0x7BDA24FCu,
+                    0x6003ADBDu,
+                    0x9EFC21E2u,
+                    0x9F2EAD45u,
                 },
             },
         };
