@@ -46,7 +46,7 @@ namespace
         if (message->type == F4SE::MessagingInterface::kGameDataReady) {
             const auto snapshot = gpfix::render::probeSnapshot();
             gpfix::logging::info(
-                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}.",
+                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}, cubemapProjectionAttempts={}, cubemapProjectionAccepted={}, cubemapProjectionFallbacks={}.",
                 snapshot.importInstalled,
                 snapshot.deviceCaptured,
                 snapshot.methodHooksInstalled,
@@ -67,7 +67,10 @@ namespace
                 snapshot.sslrPrepassStockFallbacks,
                 snapshot.sslrRaytraceReplacementAttempts,
                 snapshot.sslrRaytraceReplacementAccepted,
-                snapshot.sslrRaytraceStockFallbacks);
+                snapshot.sslrRaytraceStockFallbacks,
+                snapshot.cubemapProjectionReplacementAttempts,
+                snapshot.cubemapProjectionReplacementAccepted,
+                snapshot.cubemapProjectionStockFallbacks);
         }
     }
 }
@@ -81,11 +84,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.3.4 query ===");
+        gpfix::logging::info("=== GPFIX v0.3.6 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";
-        a_info->version = 304;
+        a_info->version = 306;
 
         if (a_f4se->IsEditor()) {
             gpfix::logging::critical("Editor runtime is unsupported.");
@@ -149,7 +152,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; exact stock SAO plus per-eye SSLR prepass, raytrace bounds/fade, and blur replacements are active.");
+            "GPFIX load complete; exact stock SAO, SSLR source isolation, and shared cubemap-projection diagnostic are active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());

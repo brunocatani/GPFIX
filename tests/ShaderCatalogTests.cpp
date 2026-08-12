@@ -1,4 +1,6 @@
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/CubemapFix.h"
+#include "fixes/CubemapProjectionPatch.h"
 #include "fixes/DxbcChecksum.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
@@ -20,6 +22,7 @@ using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
 using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
+using gpfix::fixes::isStockActiveCubemapCompositePixel;
 using gpfix::fixes::isStockSslrBlurHVertex;
 using gpfix::fixes::isStockSslrPrepassPixel;
 using gpfix::fixes::isStockSslrRaytracePixel;
@@ -216,6 +219,23 @@ namespace
         requireCompleteIdentity(identity, isStockSslrRaytracePixel);
     }
 
+    void testCubemapProjectionReplacementRequiresTheCompleteStockIdentity()
+    {
+        gpfix::diagnostics::ShaderIdentity identity{
+            .hash = 0x0903D20AD75EBB0Eull,
+            .bytecodeSize = 9564,
+            .dxbcChecksum = {
+                0xBA70684Du,
+                0xE798547Du,
+                0x5F19B329u,
+                0x78F9CD7Du,
+            },
+            .hasDxbcHeader = true,
+        };
+        requireCompleteIdentity(
+            identity, isStockActiveCubemapCompositePixel);
+    }
+
     void writeU32(
         std::vector<std::byte>& bytes,
         std::size_t offset,
@@ -362,6 +382,93 @@ namespace
             rejected));
         require(rejected.empty());
     }
+
+    [[nodiscard]] std::vector<std::byte> makeCubemapPatchFixture()
+    {
+        constexpr std::array<std::uint32_t, 7> selector{
+            0x07000029u,
+            0x00100082u,
+            0x00000001u,
+            0x0010100Au,
+            0x00000001u,
+            0x00004001u,
+            0x00000002u,
+        };
+        std::vector<std::uint32_t> shaderWords{
+            0x00000050u,
+            0,
+        };
+        appendWords(shaderWords, selector);
+        shaderWords.push_back(0x0100003Eu);
+        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
+
+        constexpr std::size_t chunkCount = 1;
+        constexpr std::size_t headerSize = 32 + chunkCount * 4;
+        const auto shaderSize = shaderWords.size() * sizeof(std::uint32_t);
+        const auto totalSize = headerSize + 8 + shaderSize;
+        std::vector<std::byte> fixture(totalSize);
+        fixture[0] = std::byte{ 'D' };
+        fixture[1] = std::byte{ 'X' };
+        fixture[2] = std::byte{ 'B' };
+        fixture[3] = std::byte{ 'C' };
+        writeU32(fixture, 20, 1);
+        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
+        writeU32(fixture, 28, chunkCount);
+        writeU32(fixture, 32, static_cast<std::uint32_t>(headerSize));
+        writeU32(fixture, headerSize, 0x58454853u);
+        writeU32(
+            fixture,
+            headerSize + 4,
+            static_cast<std::uint32_t>(shaderSize));
+        std::memcpy(
+            fixture.data() + headerSize + 8,
+            shaderWords.data(),
+            shaderSize);
+        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
+        return fixture;
+    }
+
+    void testCubemapProjectionPatchIsExactAndChecksummed()
+    {
+        const auto fixture = makeCubemapPatchFixture();
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockCubemapProjectionPixel(
+            fixture,
+            patched));
+        require(patched.size() == fixture.size());
+        constexpr std::size_t programOffset = 44;
+        constexpr std::size_t selectorOffset =
+            programOffset + 2 * sizeof(std::uint32_t);
+        require(readU32(patched, selectorOffset) == 0x07000001u);
+        require(readU32(
+            patched,
+            selectorOffset + 6 * sizeof(std::uint32_t)) == 0);
+
+        const auto originalChecksum = std::array<std::byte, 16>{
+            patched[4], patched[5], patched[6], patched[7],
+            patched[8], patched[9], patched[10], patched[11],
+            patched[12], patched[13], patched[14], patched[15],
+            patched[16], patched[17], patched[18], patched[19],
+        };
+        auto checksumCopy = patched;
+        require(gpfix::fixes::recomputeDxbcChecksum(checksumCopy));
+        require(std::equal(
+            originalChecksum.begin(),
+            originalChecksum.end(),
+            checksumCopy.begin() + 4));
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockCubemapProjectionPixel(
+            patched,
+            rejected));
+        require(rejected.empty());
+        auto corrupted = fixture;
+        corrupted[selectorOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockCubemapProjectionPixel(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+    }
 }
 
 int main()
@@ -374,6 +481,8 @@ int main()
     testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity();
     testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
+    testCubemapProjectionReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
+    testCubemapProjectionPatchIsExactAndChecksummed();
     return 0;
 }

@@ -27,6 +27,9 @@ namespace gpfix::render
         std::uint64_t sslrRaytraceReplacementAttempts{};
         std::uint64_t sslrRaytraceReplacementAccepted{};
         std::uint64_t sslrRaytraceStockFallbacks{};
+        std::uint64_t cubemapProjectionReplacementAttempts{};
+        std::uint64_t cubemapProjectionReplacementAccepted{};
+        std::uint64_t cubemapProjectionStockFallbacks{};
     };
 
     [[nodiscard]] bool installEarlyD3D11Probe() noexcept;

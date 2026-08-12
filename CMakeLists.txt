@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.5)
+set(VERSION 0.3.6)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -47,6 +47,10 @@ set(SSLR_RAYTRACE_PATCH_SOURCE
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.cpp")
 set(SSLR_FIX_HEADER "${SOURCE_DIR}/fixes/SslrFix.h")
 set(SSLR_FIX_SOURCE "${SOURCE_DIR}/fixes/SslrFix.cpp")
+set(CUBEMAP_FIX_HEADER "${SOURCE_DIR}/fixes/CubemapFix.h")
+set(CUBEMAP_FIX_SOURCE "${SOURCE_DIR}/fixes/CubemapFix.cpp")
+set(CUBEMAP_PATCH_SOURCE
+  "${SOURCE_DIR}/fixes/CubemapProjectionPatch.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -192,6 +196,9 @@ gpfix_verify_sslr_raytrace_patch("${SSLR_RAYTRACE_PATCH_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifySslrSourceIsolationMode.cmake")
 gpfix_verify_sslr_source_isolation_mode(
   "${SSLR_FIX_HEADER}" "${SSLR_FIX_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyCubemapProjectionPatch.cmake")
+gpfix_verify_cubemap_projection_patch(
+  "${CUBEMAP_FIX_HEADER}" "${CUBEMAP_PATCH_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
@@ -207,6 +214,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SOURCE_DIR}/fixes/SaoFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
+  "${CUBEMAP_FIX_HEADER}"
+  "${CUBEMAP_FIX_SOURCE}"
+  "${CUBEMAP_PATCH_SOURCE}"
+  "${SOURCE_DIR}/fixes/CubemapProjectionPatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
@@ -217,7 +228,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrPrepassShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrSourceIsolationShader.cmake"
-  "${ROOT_DIR}/cmake/VerifySslrSourceIsolationMode.cmake")
+  "${ROOT_DIR}/cmake/VerifySslrSourceIsolationMode.cmake"
+  "${ROOT_DIR}/cmake/VerifyCubemapProjectionPatch.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -244,6 +256,13 @@ add_custom_target(VerifySslrSourceIsolationMode ALL
     -P "${ROOT_DIR}/cmake/VerifySslrSourceIsolationMode.cmake"
   COMMENT "Verifying active SSLR source-isolation diagnostic"
   VERBATIM)
+add_custom_target(VerifyCubemapProjectionPatch ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DCUBEMAP_FIX_HEADER=${CUBEMAP_FIX_HEADER}"
+    "-DCUBEMAP_PATCH_SOURCE=${CUBEMAP_PATCH_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyCubemapProjectionPatch.cmake"
+  COMMENT "Verifying exact-identity cubemap projection diagnostic"
+  VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
@@ -269,6 +288,10 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
   "${SAO_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
+  "${CUBEMAP_FIX_SOURCE}"
+  "${CUBEMAP_FIX_HEADER}"
+  "${CUBEMAP_PATCH_SOURCE}"
+  "${SOURCE_DIR}/fixes/CubemapProjectionPatch.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
@@ -285,7 +308,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/support/Logger.h")
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
-  VerifySslrSourceIsolationMode)
+  VerifySslrSourceIsolationMode VerifyCubemapProjectionPatch)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -350,6 +373,7 @@ if(BUILD_GPFIX_TESTS)
   add_executable(GPFIXShaderCatalogTests
     "${ROOT_DIR}/tests/ShaderCatalogTests.cpp"
     "${CATALOG_SOURCE}"
+    "${CUBEMAP_PATCH_SOURCE}"
     "${SSLR_RAYTRACE_PATCH_SOURCE}")
   target_compile_features(GPFIXShaderCatalogTests PRIVATE cxx_std_23)
   target_include_directories(GPFIXShaderCatalogTests PRIVATE "${SOURCE_DIR}")
