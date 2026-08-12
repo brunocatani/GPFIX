@@ -37,19 +37,62 @@ namespace gpfix::fixes
             0x00000000u,
         };
 
-        // mov r5.xyz, l(0, 0, 1, 0). Preserve r5.w, the stock cube-array
-        // slice, while making lookup direction independent of eye and pose.
-        constexpr std::array<std::uint32_t, 8>
-            kFixedRegularCubemapDirection{
-                0x08000036u,
-                0x00100072u,
-                0x00000005u,
-                0x00004002u,
+        // Stock eye-matrix selector:
+        // ishl r1.w, v1.x, l(2)
+        constexpr std::array<std::uint32_t, 7> kStockEyeMatrixOffset{
+            0x07000029u,
+            0x00100082u,
+            0x00000001u,
+            0x0010100Au,
+            0x00000001u,
+            0x00004001u,
+            0x00000002u,
+        };
+
+        // Derive the 0-or-4 matrix offset from packed render-target X:
+        // ge  r1.w, r0.x, l(0.5)
+        // and r1.w, r1.w, l(4)
+        // The comparison produces 0 or 0xffffffff; masking produces the exact
+        // dynamic CB12 row offset expected by the stock shader.
+        constexpr std::array<std::uint32_t, 14>
+            kPackedEyeMatrixOffset{
+                0x0700001Du,
+                0x00100082u,
+                0x00000001u,
+                0x0010000Au,
                 0x00000000u,
-                0x00000000u,
-                0x3F800000u,
-                0x00000000u,
+                0x00004001u,
+                0x3F000000u,
+                0x07000001u,
+                0x00100082u,
+                0x00000001u,
+                0x0010003Au,
+                0x00000001u,
+                0x00004001u,
+                0x00000004u,
             };
+
+        // Stock local-X eye selector:
+        // mov r0.z, v1.x
+        constexpr std::array<std::uint32_t, 5> kStockEyeLocalIndex{
+            0x05000036u,
+            0x00100042u,
+            0x00000000u,
+            0x0010100Au,
+            0x00000001u,
+        };
+
+        // Recover the 0-or-1 local-X selector from the matrix offset:
+        // ushr r0.z, r1.w, l(2)
+        constexpr std::array<std::uint32_t, 7> kPackedEyeLocalIndex{
+            0x07000055u,
+            0x00100042u,
+            0x00000000u,
+            0x0010003Au,
+            0x00000001u,
+            0x00004001u,
+            0x00000002u,
+        };
 
         // Stock instructions immediately after the t14 sample:
         // alpha = min(t14.a * cb0[2].z, 1)
@@ -106,20 +149,6 @@ namespace gpfix::fixes
                 0x00106000u,
                 0x00000008u,
                 0x0010003Au,
-                0x00000000u,
-            };
-
-        // mov r7.xyz, l(0, 0, 1, 0). Preserve r7.w, the stock cube-array
-        // slice, while matching the fixed direction in the regular layout.
-        constexpr std::array<std::uint32_t, 8>
-            kFixedConditionalCubemapDirection{
-                0x08000036u,
-                0x00100072u,
-                0x00000007u,
-                0x00004002u,
-                0x00000000u,
-                0x00000000u,
-                0x3F800000u,
                 0x00000000u,
             };
 
@@ -305,7 +334,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeFixedDirectionCubemap(
+    bool patchStockReflectionCompositePackedEyeCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -340,6 +369,12 @@ namespace gpfix::fixes
             const auto samplePosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockCubemapSample);
+            const auto eyeMatrixPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockEyeMatrixOffset);
+            const auto eyeLocalPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockEyeLocalIndex);
             const auto blendPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockSslrAlphaBlend);
@@ -355,14 +390,23 @@ namespace gpfix::fixes
             const auto conditionalOutputPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockConditionalFinalOutput);
-            const auto regularLayout = samplePosition && blendPosition &&
-                outputPosition &&
+            const auto regularLayout = samplePosition && eyeMatrixPosition &&
+                eyeLocalPosition && blendPosition && outputPosition &&
+                *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
+                    *eyeLocalPosition &&
+                *eyeLocalPosition + kStockEyeLocalIndex.size() <=
+                    *samplePosition &&
                 *samplePosition + kStockCubemapSample.size() <=
                     *blendPosition &&
                 *blendPosition + kStockSslrAlphaBlend.size() <=
                     *outputPosition;
             const auto conditionalLayout = conditionalCubemapPosition &&
+                eyeMatrixPosition && eyeLocalPosition &&
                 conditionalSamplePosition && conditionalOutputPosition &&
+                *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
+                    *eyeLocalPosition &&
+                *eyeLocalPosition + kStockEyeLocalIndex.size() <=
+                    *conditionalCubemapPosition &&
                 *conditionalCubemapPosition +
                         kConditionalCubemapSample.size() <=
                     *conditionalSamplePosition &&
@@ -384,10 +428,22 @@ namespace gpfix::fixes
                     words.begin() + *blendPosition,
                     words.begin() + *blendPosition +
                         kStockSslrAlphaBlend.size());
+                words.erase(
+                    words.begin() + *eyeLocalPosition,
+                    words.begin() + *eyeLocalPosition +
+                        kStockEyeLocalIndex.size());
                 words.insert(
-                    words.begin() + *samplePosition,
-                    kFixedRegularCubemapDirection.begin(),
-                    kFixedRegularCubemapDirection.end());
+                    words.begin() + *eyeLocalPosition,
+                    kPackedEyeLocalIndex.begin(),
+                    kPackedEyeLocalIndex.end());
+                words.erase(
+                    words.begin() + *eyeMatrixPosition,
+                    words.begin() + *eyeMatrixPosition +
+                        kStockEyeMatrixOffset.size());
+                words.insert(
+                    words.begin() + *eyeMatrixPosition,
+                    kPackedEyeMatrixOffset.begin(),
+                    kPackedEyeMatrixOffset.end());
             } else {
                 words.erase(
                     words.begin() + *conditionalOutputPosition,
@@ -405,10 +461,22 @@ namespace gpfix::fixes
                     words.begin() + *conditionalSamplePosition,
                     kConditionalCubemapStage.begin(),
                     kConditionalCubemapStage.end());
+                words.erase(
+                    words.begin() + *eyeLocalPosition,
+                    words.begin() + *eyeLocalPosition +
+                        kStockEyeLocalIndex.size());
                 words.insert(
-                    words.begin() + *conditionalCubemapPosition,
-                    kFixedConditionalCubemapDirection.begin(),
-                    kFixedConditionalCubemapDirection.end());
+                    words.begin() + *eyeLocalPosition,
+                    kPackedEyeLocalIndex.begin(),
+                    kPackedEyeLocalIndex.end());
+                words.erase(
+                    words.begin() + *eyeMatrixPosition,
+                    words.begin() + *eyeMatrixPosition +
+                        kStockEyeMatrixOffset.size());
+                words.insert(
+                    words.begin() + *eyeMatrixPosition,
+                    kPackedEyeMatrixOffset.begin(),
+                    kPackedEyeMatrixOffset.end());
             }
             if (words.size() >
                 (std::numeric_limits<std::uint32_t>::max)()) {

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.16)
+set(VERSION 0.3.17)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -232,7 +232,7 @@ add_custom_target(VerifyReflectionCompositeIsolation ALL
     "-DREFLECTION_COMPOSITE_FIX_HEADER=${REFLECTION_COMPOSITE_FIX_HEADER}"
     "-DREFLECTION_COMPOSITE_PATCH_SOURCE=${REFLECTION_COMPOSITE_PATCH_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
-  COMMENT "Verifying fixed-direction DFComposite cubemap family"
+  COMMENT "Verifying packed-eye DFComposite cubemap family"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -350,4 +350,14 @@ if(BUILD_GPFIX_TESTS)
   target_compile_options(GPFIXShaderCatalogTests PRIVATE
     /sdl /utf-8 /permissive- /W4)
   add_test(NAME GPFIXShaderCatalogTests COMMAND GPFIXShaderCatalogTests)
+
+  add_executable(GPFIXReflectionCompositePatchTool
+    "${ROOT_DIR}/tests/ReflectionCompositePatchTool.cpp"
+    "${REFLECTION_COMPOSITE_PATCH_SOURCE}")
+  target_compile_features(
+    GPFIXReflectionCompositePatchTool PRIVATE cxx_std_23)
+  target_include_directories(
+    GPFIXReflectionCompositePatchTool PRIVATE "${SOURCE_DIR}")
+  target_compile_options(GPFIXReflectionCompositePatchTool PRIVATE
+    /sdl /utf-8 /permissive- /W4)
 endif()

@@ -398,6 +398,22 @@ namespace
     [[nodiscard]] std::vector<std::byte>
         makeReflectionCompositePatchFixture()
     {
+        constexpr std::array<std::uint32_t, 7> stockEyeMatrixOffset{
+            0x07000029u,
+            0x00100082u,
+            0x00000001u,
+            0x0010100Au,
+            0x00000001u,
+            0x00004001u,
+            0x00000002u,
+        };
+        constexpr std::array<std::uint32_t, 5> stockEyeLocalIndex{
+            0x05000036u,
+            0x00100042u,
+            0x00000000u,
+            0x0010100Au,
+            0x00000001u,
+        };
         constexpr std::array<std::uint32_t, 13> stockCubemapSample{
             0x8D000048u,
             0x80000282u,
@@ -438,6 +454,8 @@ namespace
             0x00000050u,
             0,
         };
+        appendWords(shaderWords, stockEyeMatrixOffset);
+        appendWords(shaderWords, stockEyeLocalIndex);
         appendWords(shaderWords, stockCubemapSample);
         appendWords(shaderWords, stockSslrAlphaBlend);
         appendWords(shaderWords, stockFinalCompositeOutput);
@@ -476,28 +494,35 @@ namespace
         return fixture;
     }
 
-    void testReflectionCompositePatchUsesFixedCubemapDirection()
+    void testReflectionCompositePatchUsesPackedEyeIdentity()
     {
         const auto fixture = makeReflectionCompositePatchFixture();
         const auto oldShaderSize = readU32(fixture, 44);
         const auto oldStatOffset = readU32(fixture, 36);
         std::vector<std::byte> patched;
-        require(gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             fixture,
             patched));
-        require(patched.size() + 116 == fixture.size());
+        require(patched.size() + 112 == fixture.size());
         require(readU32(patched, 24) == patched.size());
-        require(readU32(patched, 44) + 116 == oldShaderSize);
-        require(readU32(patched, 36) + 116 == oldStatOffset);
-        require(readU32(patched, oldStatOffset - 116) == 0x54415453u);
-        require(readU32(patched, oldStatOffset - 108) == 0x87654321u);
-        constexpr std::size_t fixedDirectionOffset = 48 + 8;
-        require(readU32(patched, fixedDirectionOffset) == 0x08000036u);
-        require(readU32(patched, fixedDirectionOffset + 4) == 0x00100072u);
-        require(readU32(patched, fixedDirectionOffset + 8) == 5);
-        require(readU32(patched, fixedDirectionOffset + 24) == 0x3F800000u);
+        require(readU32(patched, 44) + 112 == oldShaderSize);
+        require(readU32(patched, 36) + 112 == oldStatOffset);
+        require(readU32(patched, oldStatOffset - 112) == 0x54415453u);
+        require(readU32(patched, oldStatOffset - 104) == 0x87654321u);
+
+        constexpr std::size_t packedEyeMatrixOffset = 48 + 8;
+        require(readU32(patched, packedEyeMatrixOffset) == 0x0700001Du);
+        require(readU32(patched, packedEyeMatrixOffset + 12) == 0x0010000Au);
+        require(readU32(patched, packedEyeMatrixOffset + 24) == 0x3F000000u);
+        require(readU32(patched, packedEyeMatrixOffset + 28) == 0x07000001u);
+        require(readU32(patched, packedEyeMatrixOffset + 52) == 4);
+        constexpr std::size_t packedEyeLocalOffset =
+            packedEyeMatrixOffset + 14 * sizeof(std::uint32_t);
+        require(readU32(patched, packedEyeLocalOffset) == 0x07000055u);
+        require(readU32(patched, packedEyeLocalOffset + 12) == 0x0010003Au);
+        require(readU32(patched, packedEyeLocalOffset + 24) == 2);
         constexpr std::size_t cubemapSampleOffset =
-            fixedDirectionOffset + 8 * sizeof(std::uint32_t);
+            packedEyeLocalOffset + 7 * sizeof(std::uint32_t);
         require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
         require(readU32(patched, cubemapSampleOffset + 12) == 0x00100072u);
         require(readU32(patched, cubemapSampleOffset + 16) == 4);
@@ -523,14 +548,30 @@ namespace
             checksumCopy.begin() + 4));
 
         std::vector<std::byte> rejected;
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             patched,
             rejected));
         require(rejected.empty());
         auto corrupted = fixture;
-        constexpr std::size_t stockCubemapSampleOffset = 48 + 8;
+        constexpr std::size_t stockEyeMatrixOffset = 48 + 8;
+        corrupted[stockEyeMatrixOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+        corrupted = fixture;
+        constexpr std::size_t stockEyeLocalOffset =
+            stockEyeMatrixOffset + 7 * sizeof(std::uint32_t);
+        corrupted[stockEyeLocalOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+        corrupted = fixture;
+        constexpr std::size_t stockCubemapSampleOffset =
+            stockEyeLocalOffset + 5 * sizeof(std::uint32_t);
         corrupted[stockCubemapSampleOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -538,7 +579,7 @@ namespace
         constexpr std::size_t stockBlendOffset =
             stockCubemapSampleOffset + 13 * sizeof(std::uint32_t);
         corrupted[stockBlendOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -546,7 +587,7 @@ namespace
         constexpr std::size_t stockOutputOffset =
             stockBlendOffset + 35 * sizeof(std::uint32_t);
         corrupted[stockOutputOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -555,6 +596,22 @@ namespace
     [[nodiscard]] std::vector<std::byte>
         makeConditionalReflectionCompositePatchFixture()
     {
+        constexpr std::array<std::uint32_t, 7> stockEyeMatrixOffset{
+            0x07000029u,
+            0x00100082u,
+            0x00000001u,
+            0x0010100Au,
+            0x00000001u,
+            0x00004001u,
+            0x00000002u,
+        };
+        constexpr std::array<std::uint32_t, 5> stockEyeLocalIndex{
+            0x05000036u,
+            0x00100042u,
+            0x00000000u,
+            0x0010100Au,
+            0x00000001u,
+        };
         constexpr std::array<std::uint32_t, 13> conditionalCubemapSample{
             0x8D000048u,
             0x80000282u,
@@ -598,6 +655,8 @@ namespace
             0x00000050u,
             0,
         };
+        appendWords(shaderWords, stockEyeMatrixOffset);
+        appendWords(shaderWords, stockEyeLocalIndex);
         appendWords(shaderWords, conditionalCubemapSample);
         appendWords(shaderWords, conditionalSslrSample);
         appendWords(shaderWords, stockConditionalFinalOutput);
@@ -636,29 +695,30 @@ namespace
         return fixture;
     }
 
-    void testReflectionCompositePatchUsesConditionalFixedCubemapDirection()
+    void testReflectionCompositePatchUsesConditionalPackedEyeIdentity()
     {
         const auto fixture = makeConditionalReflectionCompositePatchFixture();
         const auto oldShaderSize = readU32(fixture, 44);
         const auto oldStatOffset = readU32(fixture, 36);
         std::vector<std::byte> patched;
-        require(gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             fixture,
             patched));
-        require(patched.size() + 8 == fixture.size());
+        require(patched.size() + 4 == fixture.size());
         require(readU32(patched, 24) == patched.size());
-        require(readU32(patched, 44) + 8 == oldShaderSize);
-        require(readU32(patched, 36) + 8 == oldStatOffset);
-        require(readU32(patched, oldStatOffset - 8) == 0x54415453u);
-        require(readU32(patched, oldStatOffset) == 0x13572468u);
+        require(readU32(patched, 44) + 4 == oldShaderSize);
+        require(readU32(patched, 36) + 4 == oldStatOffset);
+        require(readU32(patched, oldStatOffset - 4) == 0x54415453u);
+        require(readU32(patched, oldStatOffset + 4) == 0x13572468u);
 
-        constexpr std::size_t fixedDirectionOffset = 48 + 8;
-        require(readU32(patched, fixedDirectionOffset) == 0x08000036u);
-        require(readU32(patched, fixedDirectionOffset + 4) == 0x00100072u);
-        require(readU32(patched, fixedDirectionOffset + 8) == 7);
-        require(readU32(patched, fixedDirectionOffset + 24) == 0x3F800000u);
+        constexpr std::size_t packedEyeMatrixOffset = 48 + 8;
+        require(readU32(patched, packedEyeMatrixOffset) == 0x0700001Du);
+        require(readU32(patched, packedEyeMatrixOffset + 28) == 0x07000001u);
+        constexpr std::size_t packedEyeLocalOffset =
+            packedEyeMatrixOffset + 14 * sizeof(std::uint32_t);
+        require(readU32(patched, packedEyeLocalOffset) == 0x07000055u);
         constexpr std::size_t cubemapSampleOffset =
-            fixedDirectionOffset + 8 * sizeof(std::uint32_t);
+            packedEyeLocalOffset + 7 * sizeof(std::uint32_t);
         require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
         require(readU32(patched, cubemapSampleOffset + 12) == 0x001000D2u);
         require(readU32(patched, cubemapSampleOffset + 16) == 5);
@@ -676,14 +736,30 @@ namespace
         require(readU32(patched, outputOffset + 16) == 6);
 
         std::vector<std::byte> rejected;
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             patched,
             rejected));
         require(rejected.empty());
         auto corrupted = fixture;
-        constexpr std::size_t stockCubemapSampleOffset = 48 + 8;
+        constexpr std::size_t stockEyeMatrixOffset = 48 + 8;
+        corrupted[stockEyeMatrixOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+        corrupted = fixture;
+        constexpr std::size_t stockEyeLocalOffset =
+            stockEyeMatrixOffset + 7 * sizeof(std::uint32_t);
+        corrupted[stockEyeLocalOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+        corrupted = fixture;
+        constexpr std::size_t stockCubemapSampleOffset =
+            stockEyeLocalOffset + 5 * sizeof(std::uint32_t);
         corrupted[stockCubemapSampleOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -691,7 +767,7 @@ namespace
         constexpr std::size_t stockSampleOffset =
             stockCubemapSampleOffset + 13 * sizeof(std::uint32_t);
         corrupted[stockSampleOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -699,7 +775,7 @@ namespace
         constexpr std::size_t stockConditionalOutputOffset =
             stockSampleOffset + 11 * sizeof(std::uint32_t);
         corrupted[stockConditionalOutputOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeFixedDirectionCubemap(
+        require(!gpfix::fixes::patchStockReflectionCompositePackedEyeCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -718,7 +794,7 @@ int main()
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
-    testReflectionCompositePatchUsesFixedCubemapDirection();
-    testReflectionCompositePatchUsesConditionalFixedCubemapDirection();
+    testReflectionCompositePatchUsesPackedEyeIdentity();
+    testReflectionCompositePatchUsesConditionalPackedEyeIdentity();
     return 0;
 }

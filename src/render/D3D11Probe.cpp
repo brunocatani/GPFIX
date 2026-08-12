@@ -1308,7 +1308,7 @@ namespace gpfix::render
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::warn(
-                "FIXED-DIRECTION CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations sample stock cube slice and LOD at constant +Z, then write processed cube RGB directly with SSLR and later output modulation excluded.");
+                "PACKED-EYE CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations derive both eye-index uses from packed render-target X, retain the stock dynamic cube direction, slice, and LOD, then write processed cube RGB directly with SSLR and later output modulation excluded.");
             return true;
         }
 
