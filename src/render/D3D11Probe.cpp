@@ -3,6 +3,7 @@
 #include "render/D3D11Probe.h"
 
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
 #include "support/Logger.h"
@@ -135,6 +136,9 @@ namespace gpfix::render
         std::atomic_uint64_t sslrRaytraceReplacementAttempts{};
         std::atomic_uint64_t sslrRaytraceReplacementAccepted{};
         std::atomic_uint64_t sslrRaytraceStockFallbacks{};
+        std::atomic_uint64_t reflectionCompositeReplacementAttempts{};
+        std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
+        std::atomic_uint64_t reflectionCompositeStockFallbacks{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 10> methodDetours{};
@@ -866,25 +870,45 @@ namespace gpfix::render
                 return E_UNEXPECTED;
             }
             std::vector<std::byte> patchStorage;
-            const auto selection = fixes::selectSslrPixelShader(
+            const auto sslrSelection = fixes::selectSslrPixelShader(
                 bytecode,
                 bytecodeLength,
                 patchStorage);
+            auto compositeSelection =
+                fixes::ReflectionCompositeBytecodeSelection{
+                    bytecode,
+                    bytecodeLength,
+                    fixes::ReflectionCompositeReplacement::none,
+                    false,
+                };
+            if (!sslrSelection.targeted()) {
+                compositeSelection =
+                    fixes::selectReflectionCompositePixelShader(
+                        bytecode,
+                        bytecodeLength,
+                        patchStorage);
+            }
             const auto replacementCounters =
-                sslrReplacementCounters(selection.replacement);
+                sslrReplacementCounters(sslrSelection.replacement);
             if (replacementCounters.attempts) {
                 replacementCounters.attempts->fetch_add(
                     1, std::memory_order_relaxed);
             }
-            auto selectedBytecode = selection.data;
-            auto selectedBytecodeLength = selection.size;
+            if (compositeSelection.targeted()) {
+                reflectionCompositeReplacementAttempts.fetch_add(
+                    1, std::memory_order_relaxed);
+            }
+            auto selectedBytecode = compositeSelection.targeted() ?
+                compositeSelection.data : sslrSelection.data;
+            auto selectedBytecodeLength = compositeSelection.targeted() ?
+                compositeSelection.size : sslrSelection.size;
             auto result = originalCreatePixelShader(
                 device,
                 selectedBytecode,
                 selectedBytecodeLength,
                 linkage,
                 shader);
-            if (selection.replaced()) {
+            if (sslrSelection.replaced()) {
                 if (SUCCEEDED(result)) {
                     replacementCounters.accepted->fetch_add(
                         1, std::memory_order_relaxed);
@@ -900,8 +924,27 @@ namespace gpfix::render
                         linkage,
                         shader);
                 }
-            } else if (replacementCounters.fallbacks) {
+            } else if (sslrSelection.targeted()) {
                 replacementCounters.fallbacks->fetch_add(
+                    1, std::memory_order_relaxed);
+            } else if (compositeSelection.replaced()) {
+                if (SUCCEEDED(result)) {
+                    reflectionCompositeReplacementAccepted.fetch_add(
+                        1, std::memory_order_relaxed);
+                } else {
+                    reflectionCompositeStockFallbacks.fetch_add(
+                        1, std::memory_order_relaxed);
+                    selectedBytecode = bytecode;
+                    selectedBytecodeLength = bytecodeLength;
+                    result = originalCreatePixelShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        shader);
+                }
+            } else if (compositeSelection.targeted()) {
+                reflectionCompositeStockFallbacks.fetch_add(
                     1, std::memory_order_relaxed);
             }
             if (SUCCEEDED(result) && shader && *shader) {
@@ -1264,6 +1307,8 @@ namespace gpfix::render
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
+            logging::warn(
+                "SSLR-ONLY COMPOSITE DIAGNOSTIC IS ACTIVE: the exact live DFComposite keeps real SSLR but replaces only its cubemap-array sample with black.");
             return true;
         }
 
@@ -1562,6 +1607,15 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .sslrRaytraceStockFallbacks =
                 sslrRaytraceStockFallbacks.load(
+                    std::memory_order_relaxed),
+            .reflectionCompositeReplacementAttempts =
+                reflectionCompositeReplacementAttempts.load(
+                    std::memory_order_relaxed),
+            .reflectionCompositeReplacementAccepted =
+                reflectionCompositeReplacementAccepted.load(
+                    std::memory_order_relaxed),
+            .reflectionCompositeStockFallbacks =
+                reflectionCompositeStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }

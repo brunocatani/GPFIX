@@ -1,5 +1,7 @@
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/DxbcChecksum.h"
+#include "fixes/ReflectionCompositeFix.h"
+#include "fixes/ReflectionCompositePatch.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
 #include "fixes/SslrRaytracePatch.h"
@@ -18,6 +20,7 @@ using gpfix::diagnostics::ShaderCatalog;
 using gpfix::diagnostics::ShaderSemantic;
 using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
+using gpfix::fixes::isStockActiveReflectionCompositePixel;
 using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
 using gpfix::fixes::isStockSslrBlurHVertex;
@@ -216,6 +219,24 @@ namespace
         requireCompleteIdentity(identity, isStockSslrRaytracePixel);
     }
 
+    void testReflectionCompositeRequiresTheCompleteStockIdentity()
+    {
+        gpfix::diagnostics::ShaderIdentity identity{
+            .hash = 0x0903D20AD75EBB0Eull,
+            .bytecodeSize = 9564,
+            .dxbcChecksum = {
+                0xBA70684Du,
+                0xE798547Du,
+                0x5F19B329u,
+                0x78F9CD7Du,
+            },
+            .hasDxbcHeader = true,
+        };
+        requireCompleteIdentity(
+            identity,
+            isStockActiveReflectionCompositePixel);
+    }
+
     void writeU32(
         std::vector<std::byte>& bytes,
         std::size_t offset,
@@ -362,6 +383,110 @@ namespace
             rejected));
         require(rejected.empty());
     }
+
+    [[nodiscard]] std::vector<std::byte>
+        makeReflectionCompositePatchFixture()
+    {
+        constexpr std::array<std::uint32_t, 13> stockCubemapSample{
+            0x8D000048u,
+            0x80000282u,
+            0x00155543u,
+            0x00100072u,
+            0x00000004u,
+            0x00100E46u,
+            0x00000005u,
+            0x00107E46u,
+            0x00000008u,
+            0x00106000u,
+            0x00000008u,
+            0x0010002Au,
+            0x00000000u,
+        };
+        std::vector<std::uint32_t> shaderWords{
+            0x00000050u,
+            0,
+        };
+        appendWords(shaderWords, stockCubemapSample);
+        shaderWords.push_back(0x0100003Eu);
+        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
+
+        constexpr std::size_t chunkCount = 2;
+        constexpr std::size_t headerSize = 32 + chunkCount * 4;
+        const auto shaderSize = shaderWords.size() * sizeof(std::uint32_t);
+        const auto shaderOffset = headerSize;
+        const auto statOffset = shaderOffset + 8 + shaderSize;
+        const auto totalSize = statOffset + 12;
+        std::vector<std::byte> fixture(totalSize);
+        fixture[0] = std::byte{ 'D' };
+        fixture[1] = std::byte{ 'X' };
+        fixture[2] = std::byte{ 'B' };
+        fixture[3] = std::byte{ 'C' };
+        writeU32(fixture, 20, 1);
+        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
+        writeU32(fixture, 28, chunkCount);
+        writeU32(fixture, 32, static_cast<std::uint32_t>(shaderOffset));
+        writeU32(fixture, 36, static_cast<std::uint32_t>(statOffset));
+        writeU32(fixture, shaderOffset, 0x58454853u);
+        writeU32(
+            fixture,
+            shaderOffset + 4,
+            static_cast<std::uint32_t>(shaderSize));
+        std::memcpy(
+            fixture.data() + shaderOffset + 8,
+            shaderWords.data(),
+            shaderSize);
+        writeU32(fixture, statOffset, 0x54415453u);
+        writeU32(fixture, statOffset + 4, 4);
+        writeU32(fixture, statOffset + 8, 0x87654321u);
+        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
+        return fixture;
+    }
+
+    void testReflectionCompositePatchRemovesOnlyTheCubemapSample()
+    {
+        const auto fixture = makeReflectionCompositePatchFixture();
+        const auto oldShaderSize = readU32(fixture, 44);
+        const auto oldStatOffset = readU32(fixture, 36);
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeSslrOnly(
+            fixture,
+            patched));
+        require(patched.size() + 20 == fixture.size());
+        require(readU32(patched, 24) == patched.size());
+        require(readU32(patched, 44) + 20 == oldShaderSize);
+        require(readU32(patched, 36) + 20 == oldStatOffset);
+        require(readU32(patched, oldStatOffset - 20) == 0x54415453u);
+        require(readU32(patched, oldStatOffset - 12) == 0x87654321u);
+        constexpr std::size_t replacementOffset = 48 + 8;
+        require(readU32(patched, replacementOffset) == 0x08000036u);
+        require(readU32(patched, replacementOffset + 4) == 0x00100072u);
+        require(readU32(patched, replacementOffset + 8) == 4);
+
+        const auto originalChecksum = std::array<std::byte, 16>{
+            patched[4], patched[5], patched[6], patched[7],
+            patched[8], patched[9], patched[10], patched[11],
+            patched[12], patched[13], patched[14], patched[15],
+            patched[16], patched[17], patched[18], patched[19],
+        };
+        auto checksumCopy = patched;
+        require(gpfix::fixes::recomputeDxbcChecksum(checksumCopy));
+        require(std::equal(
+            originalChecksum.begin(),
+            originalChecksum.end(),
+            checksumCopy.begin() + 4));
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeSslrOnly(
+            patched,
+            rejected));
+        require(rejected.empty());
+        auto corrupted = fixture;
+        corrupted[replacementOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeSslrOnly(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+    }
 }
 
 int main()
@@ -374,6 +499,8 @@ int main()
     testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity();
     testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
+    testReflectionCompositeRequiresTheCompleteStockIdentity();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
+    testReflectionCompositePatchRemovesOnlyTheCubemapSample();
     return 0;
 }

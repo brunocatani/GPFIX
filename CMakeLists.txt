@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.7)
+set(VERSION 0.3.8)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -47,6 +47,12 @@ set(SSLR_RAYTRACE_PATCH_SOURCE
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.cpp")
 set(SSLR_FIX_HEADER "${SOURCE_DIR}/fixes/SslrFix.h")
 set(SSLR_FIX_SOURCE "${SOURCE_DIR}/fixes/SslrFix.cpp")
+set(REFLECTION_COMPOSITE_FIX_HEADER
+  "${SOURCE_DIR}/fixes/ReflectionCompositeFix.h")
+set(REFLECTION_COMPOSITE_FIX_SOURCE
+  "${SOURCE_DIR}/fixes/ReflectionCompositeFix.cpp")
+set(REFLECTION_COMPOSITE_PATCH_SOURCE
+  "${SOURCE_DIR}/fixes/ReflectionCompositePatch.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -163,6 +169,10 @@ include("${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake")
 gpfix_verify_sslr_raytrace_patch("${SSLR_RAYTRACE_PATCH_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake")
 gpfix_verify_sslr_production_mode("${SSLR_FIX_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake")
+gpfix_verify_reflection_composite_isolation(
+  "${REFLECTION_COMPOSITE_FIX_HEADER}"
+  "${REFLECTION_COMPOSITE_PATCH_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
@@ -177,6 +187,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SOURCE_DIR}/fixes/SaoFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
+  "${REFLECTION_COMPOSITE_FIX_HEADER}"
+  "${REFLECTION_COMPOSITE_FIX_SOURCE}"
+  "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
+  "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
@@ -186,7 +200,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrPrepassShader.cmake"
-  "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake")
+  "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
+  "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -211,6 +226,13 @@ add_custom_target(VerifySslrProductionMode ALL
     "-DSSLR_FIX_SOURCE=${SSLR_FIX_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
   COMMENT "Verifying corrected production SSLR mode"
+  VERBATIM)
+add_custom_target(VerifyReflectionCompositeIsolation ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DREFLECTION_COMPOSITE_FIX_HEADER=${REFLECTION_COMPOSITE_FIX_HEADER}"
+    "-DREFLECTION_COMPOSITE_PATCH_SOURCE=${REFLECTION_COMPOSITE_PATCH_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
+  COMMENT "Verifying exact-identity SSLR-only composite diagnostic"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -237,6 +259,10 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
   "${SAO_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
+  "${REFLECTION_COMPOSITE_FIX_SOURCE}"
+  "${REFLECTION_COMPOSITE_FIX_HEADER}"
+  "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
+  "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
@@ -252,7 +278,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/support/Logger.h")
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
-  VerifySslrProductionMode)
+  VerifySslrProductionMode VerifyReflectionCompositeIsolation)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -317,6 +343,7 @@ if(BUILD_GPFIX_TESTS)
   add_executable(GPFIXShaderCatalogTests
     "${ROOT_DIR}/tests/ShaderCatalogTests.cpp"
     "${CATALOG_SOURCE}"
+    "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
     "${SSLR_RAYTRACE_PATCH_SOURCE}")
   target_compile_features(GPFIXShaderCatalogTests PRIVATE cxx_std_23)
   target_include_directories(GPFIXShaderCatalogTests PRIVATE "${SOURCE_DIR}")
