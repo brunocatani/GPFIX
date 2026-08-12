@@ -15,6 +15,7 @@ using gpfix::diagnostics::identifyShader;
 using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
 using gpfix::fixes::isStockSslrBlurHVertex;
+using gpfix::fixes::isStockSslrPrepassPixel;
 
 namespace
 {
@@ -175,6 +176,22 @@ namespace
         };
         requireCompleteIdentity(identity, isStockSslrBlurHVertex);
     }
+
+    void testSslrPrepassReplacementRequiresTheCompleteStockIdentity()
+    {
+        gpfix::diagnostics::ShaderIdentity identity{
+            .hash = 0xBB9FDCC3817DC31Cull,
+            .bytecodeSize = 3080,
+            .dxbcChecksum = {
+                0xACB92B5Fu,
+                0xCC72D1AFu,
+                0x2E08AF26u,
+                0x715E3A04u,
+            },
+            .hasDxbcHeader = true,
+        };
+        requireCompleteIdentity(identity, isStockSslrPrepassPixel);
+    }
 }
 
 int main()
@@ -185,5 +202,6 @@ int main()
     testSaoBlurReplacementRequiresTheCompleteStockIdentity();
     testSaoRawAoReplacementRequiresTheCompleteStockIdentity();
     testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity();
+    testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
     return 0;
 }

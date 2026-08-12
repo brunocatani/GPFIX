@@ -21,6 +21,9 @@ namespace gpfix::render
         std::uint64_t sslrBlurVertexReplacementAttempts{};
         std::uint64_t sslrBlurVertexReplacementAccepted{};
         std::uint64_t sslrBlurVertexStockFallbacks{};
+        std::uint64_t sslrPrepassReplacementAttempts{};
+        std::uint64_t sslrPrepassReplacementAccepted{};
+        std::uint64_t sslrPrepassStockFallbacks{};
     };
 
     [[nodiscard]] bool installEarlyD3D11Probe() noexcept;

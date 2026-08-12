@@ -129,6 +129,9 @@ namespace gpfix::render
         std::atomic_uint64_t sslrBlurVertexReplacementAttempts{};
         std::atomic_uint64_t sslrBlurVertexReplacementAccepted{};
         std::atomic_uint64_t sslrBlurVertexStockFallbacks{};
+        std::atomic_uint64_t sslrPrepassReplacementAttempts{};
+        std::atomic_uint64_t sslrPrepassReplacementAccepted{};
+        std::atomic_uint64_t sslrPrepassStockFallbacks{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 10> methodDetours{};
@@ -826,18 +829,44 @@ namespace gpfix::render
             if (!originalCreatePixelShader) {
                 return E_UNEXPECTED;
             }
-            const auto result = originalCreatePixelShader(
-                device,
+            const auto selection = fixes::selectSslrPixelShader(
                 bytecode,
-                bytecodeLength,
+                bytecodeLength);
+            if (selection.replaced()) {
+                sslrPrepassReplacementAttempts.fetch_add(
+                    1, std::memory_order_relaxed);
+            }
+            auto selectedBytecode = selection.data;
+            auto selectedBytecodeLength = selection.size;
+            auto result = originalCreatePixelShader(
+                device,
+                selectedBytecode,
+                selectedBytecodeLength,
                 linkage,
                 shader);
+            if (selection.replaced()) {
+                if (SUCCEEDED(result)) {
+                    sslrPrepassReplacementAccepted.fetch_add(
+                        1, std::memory_order_relaxed);
+                } else {
+                    sslrPrepassStockFallbacks.fetch_add(
+                        1, std::memory_order_relaxed);
+                    selectedBytecode = bytecode;
+                    selectedBytecodeLength = bytecodeLength;
+                    result = originalCreatePixelShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        shader);
+                }
+            }
             if (SUCCEEDED(result) && shader && *shader) {
                 (void)shaderCatalog.registerShader(
                     *shader,
                     diagnostics::ShaderStage::pixel,
-                    bytecode,
-                    bytecodeLength);
+                    selectedBytecode,
+                    selectedBytecodeLength);
             }
             return result;
         }
@@ -1472,6 +1501,15 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .sslrBlurVertexStockFallbacks =
                 sslrBlurVertexStockFallbacks.load(
+                    std::memory_order_relaxed),
+            .sslrPrepassReplacementAttempts =
+                sslrPrepassReplacementAttempts.load(
+                    std::memory_order_relaxed),
+            .sslrPrepassReplacementAccepted =
+                sslrPrepassReplacementAccepted.load(
+                    std::memory_order_relaxed),
+            .sslrPrepassStockFallbacks =
+                sslrPrepassStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }
