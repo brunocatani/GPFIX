@@ -7,7 +7,7 @@ extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData
     F4SEPlugin_Version = []() noexcept {
         F4SE::PluginVersionData version{};
         version.PluginName("GPFIX");
-        version.PluginVersion(REL::Version(0, 3, 17));
+        version.PluginVersion(REL::Version(0, 3, 18));
         version.AuthorName("GPFIX");
         return version;
     }();
@@ -84,11 +84,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.3.17 query ===");
+        gpfix::logging::info("=== GPFIX v0.3.18 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";
-        a_info->version = 317;
+        a_info->version = 318;
 
         if (a_f4se->IsEditor()) {
             gpfix::logging::critical("Editor runtime is unsupported.");

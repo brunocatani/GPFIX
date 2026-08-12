@@ -22,6 +22,12 @@ function(gpfix_verify_probe_contract source_path)
       "RtlCaptureStackBackTrace"
       "0x027DE930"
       "0x027DF780"
+      "kMapVtableIndex = 14"
+      "kUnmapVtableIndex = 15"
+      "D3D11_MAP_WRITE_DISCARD"
+      "PSGetConstantBuffers(12, 1"
+      "cameraBufferCaptureState"
+      "reportCameraBufferCapture"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)
