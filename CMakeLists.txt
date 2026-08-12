@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.3)
+set(VERSION 0.3.4)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -43,6 +43,8 @@ set(PLUGIN_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
 set(PROBE_SOURCE "${SOURCE_DIR}/render/D3D11Probe.cpp")
 set(CATALOG_SOURCE "${SOURCE_DIR}/diagnostics/ShaderCatalog.cpp")
 set(SAO_FIX_SOURCE "${SOURCE_DIR}/fixes/SaoFix.cpp")
+set(SSLR_RAYTRACE_PATCH_SOURCE
+  "${SOURCE_DIR}/fixes/SslrRaytracePatch.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -155,20 +157,26 @@ include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
 gpfix_verify_probe_contract("${PROBE_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake")
+gpfix_verify_sslr_raytrace_patch("${SSLR_RAYTRACE_PATCH_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
   "${PROBE_SOURCE}"
   "${CATALOG_SOURCE}"
   "${SAO_FIX_SOURCE}"
+  "${SSLR_RAYTRACE_PATCH_SOURCE}"
   "${SAO_BLUR_SHADER_SOURCE}"
   "${SAO_RAW_SHADER_SOURCE}"
   "${SSLR_BLUR_SHADER_SOURCE}"
   "${SSLR_PREPASS_SHADER_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.h"
+  "${SOURCE_DIR}/fixes/DxbcChecksum.h"
+  "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
   "${ROOT_DIR}/cmake/VerifyProbeContract.cmake"
+  "${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake"
   "${ROOT_DIR}/cmake/VerifySaoShader.cmake"
   "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
@@ -185,6 +193,12 @@ add_custom_target(VerifyProbeContract ALL
     "-DPROBE_SOURCE=${PROBE_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyProbeContract.cmake"
   COMMENT "Verifying D3D11 observation and replacement safety contract"
+  VERBATIM)
+add_custom_target(VerifySslrRaytracePatch ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSSLR_RAYTRACE_PATCH_SOURCE=${SSLR_RAYTRACE_PATCH_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake"
+  COMMENT "Verifying exact-identity SSLR raytrace patch contract"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -213,6 +227,9 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/fixes/SaoFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
+  "${SOURCE_DIR}/fixes/DxbcChecksum.h"
+  "${SSLR_RAYTRACE_PATCH_SOURCE}"
+  "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
   "${SAO_BLUR_SHADER_HEADER}"
   "${SAO_RAW_SHADER_HEADER}"
   "${SSLR_BLUR_SHADER_HEADER}"
@@ -221,7 +238,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/render/D3D11Probe.h"
   "${SOURCE_DIR}/support/Logger.cpp"
   "${SOURCE_DIR}/support/Logger.h")
-add_dependencies(${PROJECT_NAME} VerifyFo4VrLoader VerifyProbeContract)
+add_dependencies(${PROJECT_NAME}
+  VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -285,7 +303,8 @@ if(BUILD_GPFIX_TESTS)
   enable_testing()
   add_executable(GPFIXShaderCatalogTests
     "${ROOT_DIR}/tests/ShaderCatalogTests.cpp"
-    "${CATALOG_SOURCE}")
+    "${CATALOG_SOURCE}"
+    "${SSLR_RAYTRACE_PATCH_SOURCE}")
   target_compile_features(GPFIXShaderCatalogTests PRIVATE cxx_std_23)
   target_include_directories(GPFIXShaderCatalogTests PRIVATE "${SOURCE_DIR}")
   target_compile_options(GPFIXShaderCatalogTests PRIVATE

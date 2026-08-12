@@ -132,6 +132,9 @@ namespace gpfix::render
         std::atomic_uint64_t sslrPrepassReplacementAttempts{};
         std::atomic_uint64_t sslrPrepassReplacementAccepted{};
         std::atomic_uint64_t sslrPrepassStockFallbacks{};
+        std::atomic_uint64_t sslrRaytraceReplacementAttempts{};
+        std::atomic_uint64_t sslrRaytraceReplacementAccepted{};
+        std::atomic_uint64_t sslrRaytraceStockFallbacks{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 10> methodDetours{};
@@ -196,6 +199,36 @@ namespace gpfix::render
                     &saoBlurStockFallbacks,
                 };
             case fixes::SaoShaderReplacement::none:
+            default:
+                return {};
+            }
+        }
+
+        struct SslrReplacementCounters
+        {
+            std::atomic_uint64_t* attempts{};
+            std::atomic_uint64_t* accepted{};
+            std::atomic_uint64_t* fallbacks{};
+        };
+
+        [[nodiscard]] SslrReplacementCounters sslrReplacementCounters(
+            fixes::SslrShaderReplacement replacement) noexcept
+        {
+            switch (replacement) {
+            case fixes::SslrShaderReplacement::prepassPixel:
+                return {
+                    &sslrPrepassReplacementAttempts,
+                    &sslrPrepassReplacementAccepted,
+                    &sslrPrepassStockFallbacks,
+                };
+            case fixes::SslrShaderReplacement::raytracePixel:
+                return {
+                    &sslrRaytraceReplacementAttempts,
+                    &sslrRaytraceReplacementAccepted,
+                    &sslrRaytraceStockFallbacks,
+                };
+            case fixes::SslrShaderReplacement::horizontalBlurVertex:
+            case fixes::SslrShaderReplacement::none:
             default:
                 return {};
             }
@@ -791,7 +824,7 @@ namespace gpfix::render
             const auto selection = fixes::selectSslrVertexShader(
                 bytecode,
                 bytecodeLength);
-            if (selection.replaced()) {
+            if (selection.targeted()) {
                 sslrBlurVertexReplacementAttempts.fetch_add(
                     1, std::memory_order_relaxed);
             }
@@ -815,6 +848,9 @@ namespace gpfix::render
                         linkage,
                         shader);
                 }
+            } else if (selection.targeted()) {
+                sslrBlurVertexStockFallbacks.fetch_add(
+                    1, std::memory_order_relaxed);
             }
             return result;
         }
@@ -829,11 +865,15 @@ namespace gpfix::render
             if (!originalCreatePixelShader) {
                 return E_UNEXPECTED;
             }
+            std::vector<std::byte> patchStorage;
             const auto selection = fixes::selectSslrPixelShader(
                 bytecode,
-                bytecodeLength);
-            if (selection.replaced()) {
-                sslrPrepassReplacementAttempts.fetch_add(
+                bytecodeLength,
+                patchStorage);
+            const auto replacementCounters =
+                sslrReplacementCounters(selection.replacement);
+            if (replacementCounters.attempts) {
+                replacementCounters.attempts->fetch_add(
                     1, std::memory_order_relaxed);
             }
             auto selectedBytecode = selection.data;
@@ -846,10 +886,10 @@ namespace gpfix::render
                 shader);
             if (selection.replaced()) {
                 if (SUCCEEDED(result)) {
-                    sslrPrepassReplacementAccepted.fetch_add(
+                    replacementCounters.accepted->fetch_add(
                         1, std::memory_order_relaxed);
                 } else {
-                    sslrPrepassStockFallbacks.fetch_add(
+                    replacementCounters.fallbacks->fetch_add(
                         1, std::memory_order_relaxed);
                     selectedBytecode = bytecode;
                     selectedBytecodeLength = bytecodeLength;
@@ -860,6 +900,9 @@ namespace gpfix::render
                         linkage,
                         shader);
                 }
+            } else if (replacementCounters.fallbacks) {
+                replacementCounters.fallbacks->fetch_add(
+                    1, std::memory_order_relaxed);
             }
             if (SUCCEEDED(result) && shader && *shader) {
                 (void)shaderCatalog.registerShader(
@@ -1220,7 +1263,7 @@ namespace gpfix::render
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and SSLR blur substitutions are armed.");
+                "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             return true;
         }
 
@@ -1510,6 +1553,15 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .sslrPrepassStockFallbacks =
                 sslrPrepassStockFallbacks.load(
+                    std::memory_order_relaxed),
+            .sslrRaytraceReplacementAttempts =
+                sslrRaytraceReplacementAttempts.load(
+                    std::memory_order_relaxed),
+            .sslrRaytraceReplacementAccepted =
+                sslrRaytraceReplacementAccepted.load(
+                    std::memory_order_relaxed),
+            .sslrRaytraceStockFallbacks =
+                sslrRaytraceStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }

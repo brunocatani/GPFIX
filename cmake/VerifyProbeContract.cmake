@@ -17,6 +17,7 @@ function(gpfix_verify_probe_contract source_path)
       "saoBlurStockFallbacks"
       "sslrBlurVertexStockFallbacks"
       "sslrPrepassStockFallbacks"
+      "sslrRaytraceStockFallbacks"
       "classifySslrBindingStack"
       "RtlCaptureStackBackTrace"
       "0x027DE930"

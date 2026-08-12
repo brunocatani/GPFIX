@@ -24,6 +24,9 @@ namespace gpfix::render
         std::uint64_t sslrPrepassReplacementAttempts{};
         std::uint64_t sslrPrepassReplacementAccepted{};
         std::uint64_t sslrPrepassStockFallbacks{};
+        std::uint64_t sslrRaytraceReplacementAttempts{};
+        std::uint64_t sslrRaytraceReplacementAccepted{};
+        std::uint64_t sslrRaytraceStockFallbacks{};
     };
 
     [[nodiscard]] bool installEarlyD3D11Probe() noexcept;

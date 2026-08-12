@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace gpfix::fixes
 {
@@ -13,6 +14,7 @@ namespace gpfix::fixes
         none,
         horizontalBlurVertex,
         prepassPixel,
+        raytracePixel,
     };
 
     struct SslrShaderBytecodeSelection
@@ -20,10 +22,16 @@ namespace gpfix::fixes
         const void* data{};
         std::size_t size{};
         SslrShaderReplacement replacement{ SslrShaderReplacement::none };
+        bool replacementReady{};
+
+        [[nodiscard]] bool targeted() const noexcept
+        {
+            return replacement != SslrShaderReplacement::none;
+        }
 
         [[nodiscard]] bool replaced() const noexcept
         {
-            return replacement != SslrShaderReplacement::none;
+            return targeted() && replacementReady;
         }
     };
 
@@ -59,10 +67,27 @@ namespace gpfix::fixes
             identity.dxbcChecksum == stockChecksum;
     }
 
+    [[nodiscard]] inline bool isStockSslrRaytracePixel(
+        const diagnostics::ShaderIdentity& identity) noexcept
+    {
+        constexpr std::uint64_t stockHash = 0xE4DB1ED97A719E55ull;
+        constexpr std::uint64_t stockSize = 68624;
+        constexpr std::array<std::uint32_t, 4> stockChecksum{
+            0x6DF2B232u,
+            0x8530B38Cu,
+            0x3A519509u,
+            0xAEEE0713u,
+        };
+        return identity.hasDxbcHeader && identity.hash == stockHash &&
+            identity.bytecodeSize == stockSize &&
+            identity.dxbcChecksum == stockChecksum;
+    }
+
     [[nodiscard]] SslrShaderBytecodeSelection selectSslrVertexShader(
         const void* bytecode,
         std::size_t bytecodeLength) noexcept;
     [[nodiscard]] SslrShaderBytecodeSelection selectSslrPixelShader(
         const void* bytecode,
-        std::size_t bytecodeLength) noexcept;
+        std::size_t bytecodeLength,
+        std::vector<std::byte>& patchStorage) noexcept;
 }

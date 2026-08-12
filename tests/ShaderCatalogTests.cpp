@@ -1,12 +1,18 @@
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/DxbcChecksum.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
+#include "fixes/SslrRaytracePatch.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <span>
 #include <stdexcept>
+#include <vector>
 
 using gpfix::diagnostics::ShaderCatalog;
 using gpfix::diagnostics::ShaderSemantic;
@@ -16,6 +22,7 @@ using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
 using gpfix::fixes::isStockSslrBlurHVertex;
 using gpfix::fixes::isStockSslrPrepassPixel;
+using gpfix::fixes::isStockSslrRaytracePixel;
 
 namespace
 {
@@ -192,6 +199,169 @@ namespace
         };
         requireCompleteIdentity(identity, isStockSslrPrepassPixel);
     }
+
+    void testSslrRaytraceReplacementRequiresTheCompleteStockIdentity()
+    {
+        gpfix::diagnostics::ShaderIdentity identity{
+            .hash = 0xE4DB1ED97A719E55ull,
+            .bytecodeSize = 68624,
+            .dxbcChecksum = {
+                0x6DF2B232u,
+                0x8530B38Cu,
+                0x3A519509u,
+                0xAEEE0713u,
+            },
+            .hasDxbcHeader = true,
+        };
+        requireCompleteIdentity(identity, isStockSslrRaytracePixel);
+    }
+
+    void writeU32(
+        std::vector<std::byte>& bytes,
+        std::size_t offset,
+        std::uint32_t value)
+    {
+        require(offset <= bytes.size());
+        require(sizeof(value) <= bytes.size() - offset);
+        std::memcpy(bytes.data() + offset, &value, sizeof(value));
+    }
+
+    [[nodiscard]] std::uint32_t readU32(
+        std::span<const std::byte> bytes,
+        std::size_t offset)
+    {
+        require(offset <= bytes.size());
+        require(sizeof(std::uint32_t) <= bytes.size() - offset);
+        std::uint32_t value{};
+        std::memcpy(&value, bytes.data() + offset, sizeof(value));
+        return value;
+    }
+
+    template <std::size_t Size>
+    void appendWords(
+        std::vector<std::uint32_t>& destination,
+        const std::array<std::uint32_t, Size>& source)
+    {
+        destination.insert(destination.end(), source.begin(), source.end());
+    }
+
+    [[nodiscard]] std::vector<std::byte> makeRaytracePatchFixture()
+    {
+        constexpr std::array<std::uint32_t, 46> stockFade{
+            0x0A000000u, 0x001000C2u, 0x00000000u, 0x00100406u,
+            0x00000006u, 0x00004002u, 0x00000000u, 0x00000000u,
+            0xBF000000u, 0xBF000000u,
+            0x0700000Fu, 0x00100042u, 0x00000000u, 0x00100AE6u,
+            0x00000000u, 0x00100AE6u, 0x00000000u,
+            0x0500004Bu, 0x00100042u, 0x00000000u, 0x0010002Au,
+            0x00000000u,
+            0x07000000u, 0x00100042u, 0x00000000u, 0x0010002Au,
+            0x00000000u, 0x0010002Au, 0x00000000u,
+            0x07000033u, 0x00100042u, 0x00000000u, 0x0010002Au,
+            0x00000000u, 0x00004001u, 0x3F800000u,
+            0x0A000032u, 0x00100042u, 0x00000000u, 0x8010002Au,
+            0x00000041u, 0x00000000u, 0x0010002Au, 0x00000000u,
+            0x00004001u, 0x3F800000u,
+        };
+        constexpr std::array<std::uint32_t, 41> stockBounds{
+            0x0A00001Du, 0x00100062u, 0x00000000u, 0x00004002u,
+            0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
+            0x00100106u, 0x00000006u,
+            0x0A00001Du, 0x00100032u, 0x00000001u, 0x00100046u,
+            0x00000006u, 0x00004002u, 0x3F800000u, 0x3F800000u,
+            0x00000000u, 0x00000000u,
+            0x0700003Cu, 0x00100022u, 0x00000000u, 0x0010001Au,
+            0x00000000u, 0x0010000Au, 0x00000001u,
+            0x0700003Cu, 0x00100022u, 0x00000000u, 0x0010002Au,
+            0x00000000u, 0x0010001Au, 0x00000000u,
+            0x0700003Cu, 0x00100022u, 0x00000000u, 0x0010001Au,
+            0x00000001u, 0x0010001Au, 0x00000000u,
+        };
+
+        std::vector<std::uint32_t> shaderWords{
+            0x00000050u,
+            0,
+        };
+        appendWords(shaderWords, stockFade);
+        shaderWords.push_back(0x0100003Eu);
+        appendWords(shaderWords, stockBounds);
+        shaderWords.push_back(0x0100003Eu);
+        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
+
+        constexpr std::size_t chunkCount = 2;
+        constexpr std::size_t headerSize = 32 + chunkCount * 4;
+        const auto shaderSize = shaderWords.size() * sizeof(std::uint32_t);
+        const auto shaderOffset = headerSize;
+        const auto statOffset = shaderOffset + 8 + shaderSize;
+        const auto totalSize = statOffset + 12;
+        std::vector<std::byte> fixture(totalSize);
+        fixture[0] = std::byte{ 'D' };
+        fixture[1] = std::byte{ 'X' };
+        fixture[2] = std::byte{ 'B' };
+        fixture[3] = std::byte{ 'C' };
+        writeU32(fixture, 20, 1);
+        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
+        writeU32(fixture, 28, chunkCount);
+        writeU32(fixture, 32, static_cast<std::uint32_t>(shaderOffset));
+        writeU32(fixture, 36, static_cast<std::uint32_t>(statOffset));
+        writeU32(fixture, shaderOffset, 0x58454853u);
+        writeU32(
+            fixture,
+            shaderOffset + 4,
+            static_cast<std::uint32_t>(shaderSize));
+        std::memcpy(
+            fixture.data() + shaderOffset + 8,
+            shaderWords.data(),
+            shaderSize);
+        writeU32(fixture, statOffset, 0x54415453u);
+        writeU32(fixture, statOffset + 4, 4);
+        writeU32(fixture, statOffset + 8, 0x12345678u);
+        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
+        return fixture;
+    }
+
+    void testSslrRaytracePatchRebuildsAndChecksumsTheContainer()
+    {
+        const auto fixture = makeRaytracePatchFixture();
+        const auto oldShaderSize = readU32(fixture, 44);
+        const auto oldStatOffset = readU32(fixture, 36);
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockSslrRaytracePixel(
+            fixture,
+            patched));
+        require(patched.size() == fixture.size() + 128);
+        require(readU32(patched, 24) == patched.size());
+        require(readU32(patched, 44) == oldShaderSize + 128);
+        require(readU32(patched, 36) == oldStatOffset + 128);
+        require(readU32(patched, oldStatOffset + 128) == 0x54415453u);
+        require(readU32(patched, oldStatOffset + 136) == 0x12345678u);
+
+        const auto originalChecksum = std::array<std::byte, 16>{
+            patched[4], patched[5], patched[6], patched[7],
+            patched[8], patched[9], patched[10], patched[11],
+            patched[12], patched[13], patched[14], patched[15],
+            patched[16], patched[17], patched[18], patched[19],
+        };
+        auto checksumCopy = patched;
+        require(gpfix::fixes::recomputeDxbcChecksum(checksumCopy));
+        require(std::equal(
+            originalChecksum.begin(),
+            originalChecksum.end(),
+            checksumCopy.begin() + 4));
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockSslrRaytracePixel(
+            patched,
+            rejected));
+        require(rejected.empty());
+
+        auto corrupted = fixture;
+        corrupted[56] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockSslrRaytracePixel(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+    }
 }
 
 int main()
@@ -203,5 +373,7 @@ int main()
     testSaoRawAoReplacementRequiresTheCompleteStockIdentity();
     testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity();
     testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
+    testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
+    testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     return 0;
 }

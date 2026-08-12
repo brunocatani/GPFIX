@@ -2,6 +2,8 @@
 
 #include "fixes/SslrFix.h"
 
+#include "fixes/SslrRaytracePatch.h"
+
 #include "gpfix_sslr_blur_h_vs.h"
 #include "gpfix_sslr_prepass_ps.h"
 
@@ -18,15 +20,23 @@ namespace gpfix::fixes
                 gpfix_sslr_blur_h_vs,
                 sizeof(gpfix_sslr_blur_h_vs),
                 SslrShaderReplacement::horizontalBlurVertex,
+                true,
             };
         }
-        return { bytecode, bytecodeLength, SslrShaderReplacement::none };
+        return {
+            bytecode,
+            bytecodeLength,
+            SslrShaderReplacement::none,
+            false,
+        };
     }
 
     SslrShaderBytecodeSelection selectSslrPixelShader(
         const void* bytecode,
-        std::size_t bytecodeLength) noexcept
+        std::size_t bytecodeLength,
+        std::vector<std::byte>& patchStorage) noexcept
     {
+        patchStorage.clear();
         const auto identity =
             diagnostics::identifyShader(bytecode, bytecodeLength);
         if (isStockSslrPrepassPixel(identity)) {
@@ -34,8 +44,34 @@ namespace gpfix::fixes
                 gpfix_sslr_prepass_ps,
                 sizeof(gpfix_sslr_prepass_ps),
                 SslrShaderReplacement::prepassPixel,
+                true,
             };
         }
-        return { bytecode, bytecodeLength, SslrShaderReplacement::none };
+        if (isStockSslrRaytracePixel(identity)) {
+            const auto stockBytes = std::span<const std::byte>{
+                static_cast<const std::byte*>(bytecode),
+                bytecodeLength,
+            };
+            if (patchStockSslrRaytracePixel(stockBytes, patchStorage)) {
+                return {
+                    patchStorage.data(),
+                    patchStorage.size(),
+                    SslrShaderReplacement::raytracePixel,
+                    true,
+                };
+            }
+            return {
+                bytecode,
+                bytecodeLength,
+                SslrShaderReplacement::raytracePixel,
+                false,
+            };
+        }
+        return {
+            bytecode,
+            bytecodeLength,
+            SslrShaderReplacement::none,
+            false,
+        };
     }
 }
