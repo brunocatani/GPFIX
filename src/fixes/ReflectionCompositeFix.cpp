@@ -27,20 +27,20 @@ namespace gpfix::fixes
             static_cast<const std::byte*>(bytecode),
             bytecodeLength,
         };
-        if (patchStockReflectionCompositeSslrOnly(
+        if (patchStockReflectionCompositeSslrColorOnly(
                 stockBytes,
                 patchStorage)) {
             return {
                 patchStorage.data(),
                 patchStorage.size(),
-                ReflectionCompositeReplacement::sslrOnlyDiagnostic,
+                ReflectionCompositeReplacement::sslrColorOnlyDiagnostic,
                 true,
             };
         }
         return {
             bytecode,
             bytecodeLength,
-            ReflectionCompositeReplacement::sslrOnlyDiagnostic,
+            ReflectionCompositeReplacement::sslrColorOnlyDiagnostic,
             false,
         };
     }

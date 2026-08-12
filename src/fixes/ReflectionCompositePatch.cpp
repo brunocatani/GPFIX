@@ -38,8 +38,8 @@ namespace gpfix::fixes
         };
 
         // mov r4.xyz, l(0,0,0,0). The existing cubemap color-processing
-        // instructions keep r4 at zero; the later t14 SSLR sample and alpha
-        // blend are otherwise byte-for-byte stock.
+        // instructions keep r4 at zero until the separately isolated t14
+        // color block below.
         constexpr std::array<std::uint32_t, 8> kBlackCubemapSample{
             0x08000036u,
             0x00100072u,
@@ -49,6 +49,35 @@ namespace gpfix::fixes
             0x00000000u,
             0x00000000u,
             0x00000000u,
+        };
+
+        // Stock instructions immediately after the t14 sample:
+        // alpha = min(t14.a * cb0[2].z, 1)
+        // r4 = lerp(r4, t14.rgb * cb0[1].x, alpha)
+        constexpr std::array<std::uint32_t, 35> kStockSslrAlphaBlend{
+            0x08000038u, 0x00100042u, 0x00000000u, 0x0010003Au,
+            0x00000005u, 0x0020802Au, 0x00000000u, 0x00000002u,
+            0x07000033u, 0x00100042u, 0x00000000u, 0x0010002Au,
+            0x00000000u, 0x00004001u, 0x3F800000u,
+            0x0B000032u, 0x00100072u, 0x00000005u, 0x00100246u,
+            0x00000005u, 0x00208006u, 0x00000000u, 0x00000001u,
+            0x80100246u, 0x00000004u,
+            0x09000032u, 0x00100072u, 0x00000004u, 0x00100AA6u,
+            0x00000000u, 0x00100246u, 0x00000005u, 0x00100246u,
+            0x00000004u,
+        };
+
+        // mul r4.xyz, r5.xyzx, cb0[1].xxxx. This keeps exactly the stock SSLR
+        // color scale while removing cubemap color and t14.a from the result.
+        constexpr std::array<std::uint32_t, 8> kSslrColorOnlyBlend{
+            0x08000038u,
+            0x00100072u,
+            0x00000004u,
+            0x00100246u,
+            0x00000005u,
+            0x00208006u,
+            0x00000000u,
+            0x00000001u,
         };
 
         struct Chunk
@@ -82,19 +111,21 @@ namespace gpfix::fixes
             return true;
         }
 
-        [[nodiscard]] std::optional<std::size_t> findUniqueCubemapSample(
-            std::span<const std::uint32_t> words) noexcept
+        template <std::size_t Size>
+        [[nodiscard]] std::optional<std::size_t> findUniqueSequence(
+            std::span<const std::uint32_t> words,
+            const std::array<std::uint32_t, Size>& sequence) noexcept
         {
             std::optional<std::size_t> match;
-            if (kStockCubemapSample.size() > words.size()) {
+            if (sequence.size() > words.size()) {
                 return match;
             }
             for (std::size_t index = 0;
-                 index <= words.size() - kStockCubemapSample.size();
+                 index <= words.size() - sequence.size();
                  ++index) {
                 if (!std::equal(
-                        kStockCubemapSample.begin(),
-                        kStockCubemapSample.end(),
+                        sequence.begin(),
+                        sequence.end(),
                         words.begin() + index)) {
                     continue;
                 }
@@ -178,7 +209,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeSslrOnly(
+    bool patchStockReflectionCompositeSslrColorOnly(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -210,10 +241,24 @@ namespace gpfix::fixes
                 return false;
             }
 
-            const auto samplePosition = findUniqueCubemapSample(words);
-            if (!samplePosition) {
+            const auto samplePosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockCubemapSample);
+            const auto blendPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockSslrAlphaBlend);
+            if (!samplePosition || !blendPosition ||
+                *samplePosition + kStockCubemapSample.size() >
+                    *blendPosition) {
                 return false;
             }
+            words.erase(
+                words.begin() + *blendPosition,
+                words.begin() + *blendPosition + kStockSslrAlphaBlend.size());
+            words.insert(
+                words.begin() + *blendPosition,
+                kSslrColorOnlyBlend.begin(),
+                kSslrColorOnlyBlend.end());
             words.erase(
                 words.begin() + *samplePosition,
                 words.begin() + *samplePosition + kStockCubemapSample.size());

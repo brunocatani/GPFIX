@@ -1308,7 +1308,7 @@ namespace gpfix::render
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::warn(
-                "SSLR-ONLY COMPOSITE DIAGNOSTIC IS ACTIVE: the exact live DFComposite keeps real SSLR but replaces only its cubemap-array sample with black.");
+                "SSLR COLOR-ONLY DIAGNOSTIC IS ACTIVE: the exact live DFComposite keeps scaled t14 RGB, blacks the cubemap sample, and ignores t14 validity alpha.");
             return true;
         }
 

@@ -402,11 +402,24 @@ namespace
             0x0010002Au,
             0x00000000u,
         };
+        constexpr std::array<std::uint32_t, 35> stockSslrAlphaBlend{
+            0x08000038u, 0x00100042u, 0x00000000u, 0x0010003Au,
+            0x00000005u, 0x0020802Au, 0x00000000u, 0x00000002u,
+            0x07000033u, 0x00100042u, 0x00000000u, 0x0010002Au,
+            0x00000000u, 0x00004001u, 0x3F800000u,
+            0x0B000032u, 0x00100072u, 0x00000005u, 0x00100246u,
+            0x00000005u, 0x00208006u, 0x00000000u, 0x00000001u,
+            0x80100246u, 0x00000004u,
+            0x09000032u, 0x00100072u, 0x00000004u, 0x00100AA6u,
+            0x00000000u, 0x00100246u, 0x00000005u, 0x00100246u,
+            0x00000004u,
+        };
         std::vector<std::uint32_t> shaderWords{
             0x00000050u,
             0,
         };
         appendWords(shaderWords, stockCubemapSample);
+        appendWords(shaderWords, stockSslrAlphaBlend);
         shaderWords.push_back(0x0100003Eu);
         shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
 
@@ -442,25 +455,29 @@ namespace
         return fixture;
     }
 
-    void testReflectionCompositePatchRemovesOnlyTheCubemapSample()
+    void testReflectionCompositePatchIsolatesSslrColorFromValidity()
     {
         const auto fixture = makeReflectionCompositePatchFixture();
         const auto oldShaderSize = readU32(fixture, 44);
         const auto oldStatOffset = readU32(fixture, 36);
         std::vector<std::byte> patched;
-        require(gpfix::fixes::patchStockReflectionCompositeSslrOnly(
+        require(gpfix::fixes::patchStockReflectionCompositeSslrColorOnly(
             fixture,
             patched));
-        require(patched.size() + 20 == fixture.size());
+        require(patched.size() + 128 == fixture.size());
         require(readU32(patched, 24) == patched.size());
-        require(readU32(patched, 44) + 20 == oldShaderSize);
-        require(readU32(patched, 36) + 20 == oldStatOffset);
-        require(readU32(patched, oldStatOffset - 20) == 0x54415453u);
-        require(readU32(patched, oldStatOffset - 12) == 0x87654321u);
+        require(readU32(patched, 44) + 128 == oldShaderSize);
+        require(readU32(patched, 36) + 128 == oldStatOffset);
+        require(readU32(patched, oldStatOffset - 128) == 0x54415453u);
+        require(readU32(patched, oldStatOffset - 120) == 0x87654321u);
         constexpr std::size_t replacementOffset = 48 + 8;
         require(readU32(patched, replacementOffset) == 0x08000036u);
         require(readU32(patched, replacementOffset + 4) == 0x00100072u);
         require(readU32(patched, replacementOffset + 8) == 4);
+        constexpr std::size_t blendOffset = replacementOffset + 32;
+        require(readU32(patched, blendOffset) == 0x08000038u);
+        require(readU32(patched, blendOffset + 4) == 0x00100072u);
+        require(readU32(patched, blendOffset + 8) == 4);
 
         const auto originalChecksum = std::array<std::byte, 16>{
             patched[4], patched[5], patched[6], patched[7],
@@ -476,13 +493,21 @@ namespace
             checksumCopy.begin() + 4));
 
         std::vector<std::byte> rejected;
-        require(!gpfix::fixes::patchStockReflectionCompositeSslrOnly(
+        require(!gpfix::fixes::patchStockReflectionCompositeSslrColorOnly(
             patched,
             rejected));
         require(rejected.empty());
         auto corrupted = fixture;
         corrupted[replacementOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeSslrOnly(
+        require(!gpfix::fixes::patchStockReflectionCompositeSslrColorOnly(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+        corrupted = fixture;
+        constexpr std::size_t stockBlendOffset =
+            replacementOffset + 13 * sizeof(std::uint32_t);
+        corrupted[stockBlendOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeSslrColorOnly(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -501,6 +526,6 @@ int main()
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
     testReflectionCompositeRequiresTheCompleteStockIdentity();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
-    testReflectionCompositePatchRemovesOnlyTheCubemapSample();
+    testReflectionCompositePatchIsolatesSslrColorFromValidity();
     return 0;
 }
