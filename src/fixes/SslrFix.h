@@ -9,8 +9,6 @@
 
 namespace gpfix::fixes
 {
-    inline constexpr bool kSslrSourceIsolationDiagnostic = true;
-
     enum class SslrShaderReplacement : std::uint8_t
     {
         none,

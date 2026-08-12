@@ -3,7 +3,6 @@
 #include "render/D3D11Probe.h"
 
 #include "diagnostics/ShaderCatalog.h"
-#include "fixes/CubemapFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
 #include "support/Logger.h"
@@ -136,9 +135,6 @@ namespace gpfix::render
         std::atomic_uint64_t sslrRaytraceReplacementAttempts{};
         std::atomic_uint64_t sslrRaytraceReplacementAccepted{};
         std::atomic_uint64_t sslrRaytraceStockFallbacks{};
-        std::atomic_uint64_t cubemapProjectionReplacementAttempts{};
-        std::atomic_uint64_t cubemapProjectionReplacementAccepted{};
-        std::atomic_uint64_t cubemapProjectionStockFallbacks{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 10> methodDetours{};
@@ -874,32 +870,14 @@ namespace gpfix::render
                 bytecode,
                 bytecodeLength,
                 patchStorage);
-            auto cubemapSelection = fixes::CubemapShaderBytecodeSelection{
-                bytecode,
-                bytecodeLength,
-                fixes::CubemapShaderReplacement::none,
-                false,
-            };
-            if (!selection.targeted()) {
-                cubemapSelection = fixes::selectCubemapPixelShader(
-                    bytecode,
-                    bytecodeLength,
-                    patchStorage);
-            }
             const auto replacementCounters =
                 sslrReplacementCounters(selection.replacement);
             if (replacementCounters.attempts) {
                 replacementCounters.attempts->fetch_add(
                     1, std::memory_order_relaxed);
             }
-            if (cubemapSelection.targeted()) {
-                cubemapProjectionReplacementAttempts.fetch_add(
-                    1, std::memory_order_relaxed);
-            }
-            auto selectedBytecode = cubemapSelection.targeted() ?
-                cubemapSelection.data : selection.data;
-            auto selectedBytecodeLength = cubemapSelection.targeted() ?
-                cubemapSelection.size : selection.size;
+            auto selectedBytecode = selection.data;
+            auto selectedBytecodeLength = selection.size;
             auto result = originalCreatePixelShader(
                 device,
                 selectedBytecode,
@@ -924,26 +902,6 @@ namespace gpfix::render
                 }
             } else if (replacementCounters.fallbacks) {
                 replacementCounters.fallbacks->fetch_add(
-                    1, std::memory_order_relaxed);
-            }
-            if (cubemapSelection.replaced()) {
-                if (SUCCEEDED(result)) {
-                    cubemapProjectionReplacementAccepted.fetch_add(
-                        1, std::memory_order_relaxed);
-                } else {
-                    cubemapProjectionStockFallbacks.fetch_add(
-                        1, std::memory_order_relaxed);
-                    selectedBytecode = bytecode;
-                    selectedBytecodeLength = bytecodeLength;
-                    result = originalCreatePixelShader(
-                        device,
-                        bytecode,
-                        bytecodeLength,
-                        linkage,
-                        shader);
-                }
-            } else if (cubemapSelection.targeted()) {
-                cubemapProjectionStockFallbacks.fetch_add(
                     1, std::memory_order_relaxed);
             }
             if (SUCCEEDED(result) && shader && *shader) {
@@ -1306,12 +1264,6 @@ namespace gpfix::render
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
-            if constexpr (fixes::kSslrSourceIsolationDiagnostic) {
-                logging::warn(
-                    "SSLR SOURCE-ISOLATION DIAGNOSTIC IS ACTIVE: raytrace outputs transparent black so DFComposite exposes only its cubemap fallback.");
-            }
-            logging::warn(
-                "CUBEMAP PROJECTION DIAGNOSTIC IS ACTIVE: the exact live DFComposite keeps per-eye packed X but uses the left inverse-projection rows for both eyes.");
             return true;
         }
 
@@ -1610,15 +1562,6 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .sslrRaytraceStockFallbacks =
                 sslrRaytraceStockFallbacks.load(
-                    std::memory_order_relaxed),
-            .cubemapProjectionReplacementAttempts =
-                cubemapProjectionReplacementAttempts.load(
-                    std::memory_order_relaxed),
-            .cubemapProjectionReplacementAccepted =
-                cubemapProjectionReplacementAccepted.load(
-                    std::memory_order_relaxed),
-            .cubemapProjectionStockFallbacks =
-                cubemapProjectionStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }

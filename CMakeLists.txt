@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.6)
+set(VERSION 0.3.7)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -47,16 +47,10 @@ set(SSLR_RAYTRACE_PATCH_SOURCE
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.cpp")
 set(SSLR_FIX_HEADER "${SOURCE_DIR}/fixes/SslrFix.h")
 set(SSLR_FIX_SOURCE "${SOURCE_DIR}/fixes/SslrFix.cpp")
-set(CUBEMAP_FIX_HEADER "${SOURCE_DIR}/fixes/CubemapFix.h")
-set(CUBEMAP_FIX_SOURCE "${SOURCE_DIR}/fixes/CubemapFix.cpp")
-set(CUBEMAP_PATCH_SOURCE
-  "${SOURCE_DIR}/fixes/CubemapProjectionPatch.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
 set(SSLR_PREPASS_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrPrepassPS.hlsl")
-set(SSLR_SOURCE_ISOLATION_SHADER_SOURCE
-  "${ROOT_DIR}/shaders/SslrSourceIsolationPS.hlsl")
 set(GENERATED_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(SAO_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sao_blur_h_cs.dxbc")
@@ -74,10 +68,6 @@ set(SSLR_PREPASS_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sslr_prepass_ps.dxbc")
 set(SSLR_PREPASS_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_sslr_prepass_ps.h")
-set(SSLR_SOURCE_ISOLATION_SHADER_BINARY
-  "${GENERATED_SHADER_DIR}/gpfix_sslr_source_isolation_ps.dxbc")
-set(SSLR_SOURCE_ISOLATION_SHADER_HEADER
-  "${GENERATED_SHADER_DIR}/gpfix_sslr_source_isolation_ps.h")
 
 find_program(FXC_EXECUTABLE
   NAMES fxc.exe fxc
@@ -165,40 +155,14 @@ add_custom_command(
   COMMENT "Compiling and verifying per-eye FO4VR SSLR prepass"
   VERBATIM)
 
-add_custom_command(
-  OUTPUT
-    "${SSLR_SOURCE_ISOLATION_SHADER_BINARY}"
-    "${SSLR_SOURCE_ISOLATION_SHADER_HEADER}"
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
-  COMMAND "${FXC_EXECUTABLE}"
-    /nologo /T ps_5_0 /E main /O3 /Ges
-    "/Fo${SSLR_SOURCE_ISOLATION_SHADER_BINARY}"
-    "/Fh${SSLR_SOURCE_ISOLATION_SHADER_HEADER}"
-    /Vngpfix_sslr_source_isolation_ps
-    "${SSLR_SOURCE_ISOLATION_SHADER_SOURCE}"
-  COMMAND "${CMAKE_COMMAND}"
-    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
-    "-DSHADER_BINARY=${SSLR_SOURCE_ISOLATION_SHADER_BINARY}"
-    "-DSHADER_SOURCE=${SSLR_SOURCE_ISOLATION_SHADER_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifySslrSourceIsolationShader.cmake"
-  DEPENDS
-    "${SSLR_SOURCE_ISOLATION_SHADER_SOURCE}"
-    "${ROOT_DIR}/cmake/VerifySslrSourceIsolationShader.cmake"
-  COMMENT "Compiling and verifying SSLR source-isolation diagnostic"
-  VERBATIM)
-
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
 gpfix_verify_probe_contract("${PROBE_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake")
 gpfix_verify_sslr_raytrace_patch("${SSLR_RAYTRACE_PATCH_SOURCE}")
-include("${ROOT_DIR}/cmake/VerifySslrSourceIsolationMode.cmake")
-gpfix_verify_sslr_source_isolation_mode(
-  "${SSLR_FIX_HEADER}" "${SSLR_FIX_SOURCE}")
-include("${ROOT_DIR}/cmake/VerifyCubemapProjectionPatch.cmake")
-gpfix_verify_cubemap_projection_patch(
-  "${CUBEMAP_FIX_HEADER}" "${CUBEMAP_PATCH_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake")
+gpfix_verify_sslr_production_mode("${SSLR_FIX_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
@@ -210,14 +174,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SAO_RAW_SHADER_SOURCE}"
   "${SSLR_BLUR_SHADER_SOURCE}"
   "${SSLR_PREPASS_SHADER_SOURCE}"
-  "${SSLR_SOURCE_ISOLATION_SHADER_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
-  "${CUBEMAP_FIX_HEADER}"
-  "${CUBEMAP_FIX_SOURCE}"
-  "${CUBEMAP_PATCH_SOURCE}"
-  "${SOURCE_DIR}/fixes/CubemapProjectionPatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
@@ -227,9 +186,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrPrepassShader.cmake"
-  "${ROOT_DIR}/cmake/VerifySslrSourceIsolationShader.cmake"
-  "${ROOT_DIR}/cmake/VerifySslrSourceIsolationMode.cmake"
-  "${ROOT_DIR}/cmake/VerifyCubemapProjectionPatch.cmake")
+  "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -249,19 +206,11 @@ add_custom_target(VerifySslrRaytracePatch ALL
     -P "${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake"
   COMMENT "Verifying exact-identity SSLR raytrace patch contract"
   VERBATIM)
-add_custom_target(VerifySslrSourceIsolationMode ALL
+add_custom_target(VerifySslrProductionMode ALL
   COMMAND "${CMAKE_COMMAND}"
-    "-DSSLR_FIX_HEADER=${SSLR_FIX_HEADER}"
     "-DSSLR_FIX_SOURCE=${SSLR_FIX_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifySslrSourceIsolationMode.cmake"
-  COMMENT "Verifying active SSLR source-isolation diagnostic"
-  VERBATIM)
-add_custom_target(VerifyCubemapProjectionPatch ALL
-  COMMAND "${CMAKE_COMMAND}"
-    "-DCUBEMAP_FIX_HEADER=${CUBEMAP_FIX_HEADER}"
-    "-DCUBEMAP_PATCH_SOURCE=${CUBEMAP_PATCH_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifyCubemapProjectionPatch.cmake"
-  COMMENT "Verifying exact-identity cubemap projection diagnostic"
+    -P "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
+  COMMENT "Verifying corrected production SSLR mode"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -288,10 +237,6 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
   "${SAO_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
-  "${CUBEMAP_FIX_SOURCE}"
-  "${CUBEMAP_FIX_HEADER}"
-  "${CUBEMAP_PATCH_SOURCE}"
-  "${SOURCE_DIR}/fixes/CubemapProjectionPatch.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
@@ -301,14 +246,13 @@ add_library(${PROJECT_NAME} SHARED
   "${SAO_RAW_SHADER_HEADER}"
   "${SSLR_BLUR_SHADER_HEADER}"
   "${SSLR_PREPASS_SHADER_HEADER}"
-  "${SSLR_SOURCE_ISOLATION_SHADER_HEADER}"
   "${PROBE_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Probe.h"
   "${SOURCE_DIR}/support/Logger.cpp"
   "${SOURCE_DIR}/support/Logger.h")
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
-  VerifySslrSourceIsolationMode VerifyCubemapProjectionPatch)
+  VerifySslrProductionMode)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -373,7 +317,6 @@ if(BUILD_GPFIX_TESTS)
   add_executable(GPFIXShaderCatalogTests
     "${ROOT_DIR}/tests/ShaderCatalogTests.cpp"
     "${CATALOG_SOURCE}"
-    "${CUBEMAP_PATCH_SOURCE}"
     "${SSLR_RAYTRACE_PATCH_SOURCE}")
   target_compile_features(GPFIXShaderCatalogTests PRIVATE cxx_std_23)
   target_include_directories(GPFIXShaderCatalogTests PRIVATE "${SOURCE_DIR}")
