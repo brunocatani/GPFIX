@@ -1,4 +1,5 @@
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/SaoBlurFix.h"
 
 #include <array>
 #include <cstddef>
@@ -9,6 +10,7 @@
 using gpfix::diagnostics::ShaderCatalog;
 using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
+using gpfix::fixes::isStockSaoBlurH;
 
 namespace
 {
@@ -95,6 +97,35 @@ namespace
         require(catalog->publishedCount() == ShaderCatalog::kMaxShaders);
         require(catalog->droppedCount() == 1);
     }
+
+    void testSaoReplacementRequiresTheCompleteStockIdentity()
+    {
+        gpfix::diagnostics::ShaderIdentity identity{
+            .hash = 0x5186B7FAB41E51CEull,
+            .bytecodeSize = 2324,
+            .dxbcChecksum = {
+                0x41398F0Au,
+                0x77BA0310u,
+                0xAF299CBCu,
+                0xE9D4C63Cu,
+            },
+            .hasDxbcHeader = true,
+        };
+        require(isStockSaoBlurH(identity));
+
+        auto changed = identity;
+        ++changed.bytecodeSize;
+        require(!isStockSaoBlurH(changed));
+        changed = identity;
+        changed.hash ^= 1;
+        require(!isStockSaoBlurH(changed));
+        changed = identity;
+        changed.dxbcChecksum[3] ^= 1;
+        require(!isStockSaoBlurH(changed));
+        changed = identity;
+        changed.hasDxbcHeader = false;
+        require(!isStockSaoBlurH(changed));
+    }
 }
 
 int main()
@@ -102,5 +133,6 @@ int main()
     testIdentityIsStableAndIncludesDxbcChecksum();
     testCatalogRegistrationLookupAndPointerReuse();
     testCatalogFailsClosedAtFixedCapacity();
+    testSaoReplacementRequiresTheCompleteStockIdentity();
     return 0;
 }

@@ -9,6 +9,8 @@ function(gpfix_verify_probe_contract source_path)
       "*import != exported"
       "addressBelongsToModule"
       "captureMinHookPatchIdentity"
+      "fixes::selectSaoBlurH"
+      "saoBlurStockFallbacks"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)
@@ -27,7 +29,7 @@ function(gpfix_verify_probe_contract source_path)
     string(FIND "${probe_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "D3D11 probe must remain stock-preserving; forbidden '${forbidden_text}' found")
+        "D3D11 boundary must not mutate resources; forbidden '${forbidden_text}' found")
     endif()
   endforeach()
 endfunction()

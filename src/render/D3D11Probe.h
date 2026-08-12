@@ -12,6 +12,9 @@ namespace gpfix::render
         std::uint64_t deviceCreationCalls{};
         std::uint64_t shaderCount{};
         std::uint64_t droppedShaderCount{};
+        std::uint64_t saoBlurReplacementAttempts{};
+        std::uint64_t saoBlurReplacementAccepted{};
+        std::uint64_t saoBlurStockFallbacks{};
     };
 
     [[nodiscard]] bool installEarlyD3D11Probe() noexcept;

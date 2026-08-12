@@ -3,6 +3,7 @@
 #include "render/D3D11Probe.h"
 
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/SaoBlurFix.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -110,6 +111,9 @@ namespace gpfix::render
         std::atomic_bool methodHooksInstalled{};
         std::atomic_bool reporterStarted{};
         std::atomic_uint64_t deviceCreationCalls{};
+        std::atomic_uint64_t saoBlurReplacementAttempts{};
+        std::atomic_uint64_t saoBlurReplacementAccepted{};
+        std::atomic_uint64_t saoBlurStockFallbacks{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 9> methodDetours{};
@@ -664,18 +668,47 @@ namespace gpfix::render
             if (!originalCreateComputeShader) {
                 return E_UNEXPECTED;
             }
-            const auto result = originalCreateComputeShader(
-                device,
+            const auto selection = fixes::selectSaoBlurH(
                 bytecode,
-                bytecodeLength,
+                bytecodeLength);
+            if (selection.replaced) {
+                saoBlurReplacementAttempts.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            auto selectedBytecode = selection.data;
+            auto selectedBytecodeLength = selection.size;
+            auto result = originalCreateComputeShader(
+                device,
+                selectedBytecode,
+                selectedBytecodeLength,
                 linkage,
                 shader);
+            if (selection.replaced) {
+                if (SUCCEEDED(result)) {
+                    saoBlurReplacementAccepted.fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                } else {
+                    saoBlurStockFallbacks.fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                    selectedBytecode = bytecode;
+                    selectedBytecodeLength = bytecodeLength;
+                    result = originalCreateComputeShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        shader);
+                }
+            }
             if (SUCCEEDED(result) && shader && *shader) {
                 (void)shaderCatalog.registerShader(
                     *shader,
                     diagnostics::ShaderStage::compute,
-                    bytecode,
-                    bytecodeLength);
+                    selectedBytecode,
+                    selectedBytecodeLength);
             }
             return result;
         }
@@ -966,7 +999,7 @@ namespace gpfix::render
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified nine-method D3D11 observation boundary; all calls remain pass-through.");
+                "Installed and ownership-verified nine-method D3D11 boundary; exact SAOBlurHCS substitution is armed.");
             return true;
         }
 
@@ -1224,6 +1257,12 @@ namespace gpfix::render
                 deviceCreationCalls.load(std::memory_order_relaxed),
             .shaderCount = shaderCatalog.publishedCount(),
             .droppedShaderCount = shaderCatalog.droppedCount(),
+            .saoBlurReplacementAttempts =
+                saoBlurReplacementAttempts.load(std::memory_order_relaxed),
+            .saoBlurReplacementAccepted =
+                saoBlurReplacementAccepted.load(std::memory_order_relaxed),
+            .saoBlurStockFallbacks =
+                saoBlurStockFallbacks.load(std::memory_order_relaxed),
         };
     }
 }

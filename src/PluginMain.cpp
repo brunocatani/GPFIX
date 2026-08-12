@@ -7,7 +7,7 @@ extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData
     F4SEPlugin_Version = []() noexcept {
         F4SE::PluginVersionData version{};
         version.PluginName("GPFIX");
-        version.PluginVersion(REL::Version(0, 1, 0));
+        version.PluginVersion(REL::Version(0, 2, 0));
         version.AuthorName("GPFIX");
         return version;
     }();
@@ -46,13 +46,16 @@ namespace
         if (message->type == F4SE::MessagingInterface::kGameDataReady) {
             const auto snapshot = gpfix::render::probeSnapshot();
             gpfix::logging::info(
-                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}.",
+                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}.",
                 snapshot.importInstalled,
                 snapshot.deviceCaptured,
                 snapshot.methodHooksInstalled,
                 snapshot.deviceCreationCalls,
                 snapshot.shaderCount,
-                snapshot.droppedShaderCount);
+                snapshot.droppedShaderCount,
+                snapshot.saoBlurReplacementAttempts,
+                snapshot.saoBlurReplacementAccepted,
+                snapshot.saoBlurStockFallbacks);
         }
     }
 }
@@ -66,11 +69,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.1.0 query ===");
+        gpfix::logging::info("=== GPFIX v0.2.0 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";
-        a_info->version = 100;
+        a_info->version = 200;
 
         if (a_f4se->IsEditor()) {
             gpfix::logging::critical("Editor runtime is unsupported.");
@@ -126,7 +129,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
         if (!gpfix::render::startProbeReporter()) {
             gpfix::logging::warn(
-                "Out-of-band reporter could not start; render hooks remain pass-through.");
+                "Out-of-band reporter could not start; the render boundary remains active.");
         }
         const auto* messaging = F4SE::GetMessagingInterface();
         if (!messaging || !messaging->RegisterListener(onF4SEMessage)) {
@@ -134,7 +137,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; diagnostics are observation-only and never replace shaders or resources.");
+            "GPFIX load complete; exact stock SAOBlurHCS identity replacement and diagnostics are active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.1.0)
+set(VERSION 0.2.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -42,6 +42,37 @@ project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 set(PLUGIN_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
 set(PROBE_SOURCE "${SOURCE_DIR}/render/D3D11Probe.cpp")
 set(CATALOG_SOURCE "${SOURCE_DIR}/diagnostics/ShaderCatalog.cpp")
+set(SAO_FIX_SOURCE "${SOURCE_DIR}/fixes/SaoBlurFix.cpp")
+set(SAO_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
+set(GENERATED_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(SAO_SHADER_BINARY "${GENERATED_SHADER_DIR}/gpfix_sao_blur_h_cs.dxbc")
+set(SAO_SHADER_HEADER "${GENERATED_SHADER_DIR}/gpfix_sao_blur_h_cs.h")
+
+find_program(FXC_EXECUTABLE
+  NAMES fxc.exe fxc
+  HINTS
+    "C:/Program Files (x86)/Windows Kits/10/bin/10.0.22621.0/x64"
+  REQUIRED)
+
+add_custom_command(
+  OUTPUT "${SAO_SHADER_BINARY}" "${SAO_SHADER_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T cs_5_0 /E main /O3 /Ges
+    "/Fo${SAO_SHADER_BINARY}"
+    "/Fh${SAO_SHADER_HEADER}"
+    /Vngpfix_sao_blur_h_cs
+    "${SAO_SHADER_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
+    "-DSHADER_BINARY=${SAO_SHADER_BINARY}"
+    "-DSHADER_SOURCE=${SAO_SHADER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySaoShader.cmake"
+  DEPENDS
+    "${SAO_SHADER_SOURCE}"
+    "${ROOT_DIR}/cmake/VerifySaoShader.cmake"
+  COMMENT "Compiling and verifying seam-aware FO4VR SAO blur"
+  VERBATIM)
 
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
@@ -52,8 +83,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
   "${PROBE_SOURCE}"
   "${CATALOG_SOURCE}"
+  "${SAO_FIX_SOURCE}"
+  "${SAO_SHADER_SOURCE}"
+  "${SOURCE_DIR}/fixes/SaoBlurFix.h"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
-  "${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
+  "${ROOT_DIR}/cmake/VerifyProbeContract.cmake"
+  "${ROOT_DIR}/cmake/VerifySaoShader.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -65,7 +100,7 @@ add_custom_target(VerifyProbeContract ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DPROBE_SOURCE=${PROBE_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyProbeContract.cmake"
-  COMMENT "Verifying stock-preserving D3D11 probe contract"
+  COMMENT "Verifying D3D11 observation and replacement safety contract"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -90,6 +125,9 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/exports.def"
   "${CATALOG_SOURCE}"
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
+  "${SAO_FIX_SOURCE}"
+  "${SOURCE_DIR}/fixes/SaoBlurFix.h"
+  "${SAO_SHADER_HEADER}"
   "${PROBE_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Probe.h"
   "${SOURCE_DIR}/support/Logger.cpp"
@@ -98,7 +136,9 @@ add_dependencies(${PROJECT_NAME} VerifyFo4VrLoader VerifyProbeContract)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
-target_include_directories(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}")
+target_include_directories(${PROJECT_NAME} PRIVATE
+  "${SOURCE_DIR}"
+  "${GENERATED_SHADER_DIR}")
 target_link_libraries(${PROJECT_NAME} PRIVATE
   CommonLibF4::CommonLibF4
   minhook::minhook
