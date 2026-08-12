@@ -4,6 +4,7 @@
 
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/SaoFix.h"
+#include "fixes/SslrFix.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -39,6 +40,12 @@ namespace gpfix::render
             SIZE_T,
             ID3D11ClassLinkage*,
             ID3D11PixelShader**);
+        using CreateVertexShaderFunction = HRESULT(STDMETHODCALLTYPE*)(
+            ID3D11Device*,
+            const void*,
+            SIZE_T,
+            ID3D11ClassLinkage*,
+            ID3D11VertexShader**);
         using CreateComputeShaderFunction = HRESULT(STDMETHODCALLTYPE*)(
             ID3D11Device*,
             const void*,
@@ -68,6 +75,7 @@ namespace gpfix::render
 
         // ID3D11Device and ID3D11DeviceContext ABI indices, verified against
         // the local Windows SDK d3d11.h declarations used by this build.
+        constexpr std::size_t kCreateVertexShaderVtableIndex = 12;
         constexpr std::size_t kCreatePixelShaderVtableIndex = 15;
         constexpr std::size_t kCreateComputeShaderVtableIndex = 18;
         constexpr std::size_t kPSSetShaderVtableIndex = 9;
@@ -97,6 +105,7 @@ namespace gpfix::render
         diagnostics::ShaderCatalog shaderCatalog;
         D3D11CreateDeviceAndSwapChainFunction
             originalCreateDeviceAndSwapChain{};
+        CreateVertexShaderFunction originalCreateVertexShader{};
         CreatePixelShaderFunction originalCreatePixelShader{};
         CreateComputeShaderFunction originalCreateComputeShader{};
         PSSetShaderFunction originalPSSetShader{};
@@ -117,9 +126,12 @@ namespace gpfix::render
         std::atomic_uint64_t saoBlurReplacementAttempts{};
         std::atomic_uint64_t saoBlurReplacementAccepted{};
         std::atomic_uint64_t saoBlurStockFallbacks{};
+        std::atomic_uint64_t sslrBlurVertexReplacementAttempts{};
+        std::atomic_uint64_t sslrBlurVertexReplacementAccepted{};
+        std::atomic_uint64_t sslrBlurVertexStockFallbacks{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
-        std::array<MethodDetour, 9> methodDetours{};
+        std::array<MethodDetour, 10> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
 
@@ -763,6 +775,47 @@ namespace gpfix::render
             }
         }
 
+        HRESULT STDMETHODCALLTYPE hookCreateVertexShader(
+            ID3D11Device* device,
+            const void* bytecode,
+            SIZE_T bytecodeLength,
+            ID3D11ClassLinkage* linkage,
+            ID3D11VertexShader** shader) noexcept
+        {
+            if (!originalCreateVertexShader) {
+                return E_UNEXPECTED;
+            }
+            const auto selection = fixes::selectSslrVertexShader(
+                bytecode,
+                bytecodeLength);
+            if (selection.replaced()) {
+                sslrBlurVertexReplacementAttempts.fetch_add(
+                    1, std::memory_order_relaxed);
+            }
+            auto result = originalCreateVertexShader(
+                device,
+                selection.data,
+                selection.size,
+                linkage,
+                shader);
+            if (selection.replaced()) {
+                if (SUCCEEDED(result)) {
+                    sslrBlurVertexReplacementAccepted.fetch_add(
+                        1, std::memory_order_relaxed);
+                } else {
+                    sslrBlurVertexStockFallbacks.fetch_add(
+                        1, std::memory_order_relaxed);
+                    result = originalCreateVertexShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        shader);
+                }
+            }
+            return result;
+        }
+
         HRESULT STDMETHODCALLTYPE hookCreatePixelShader(
             ID3D11Device* device,
             const void* bytecode,
@@ -953,7 +1006,7 @@ namespace gpfix::render
             return text ? text : "MH_UNKNOWN_STATUS";
         }
 
-        void rollbackDetours(std::array<MethodDetour, 9>& detours) noexcept
+        void rollbackDetours(std::array<MethodDetour, 10>& detours) noexcept
         {
             methodHooksInstalled.store(false, std::memory_order_release);
             for (auto& detour : detours) {
@@ -965,6 +1018,7 @@ namespace gpfix::render
                 detour.created = false;
             }
             (void)MH_Uninitialize();
+            originalCreateVertexShader = nullptr;
             originalCreatePixelShader = nullptr;
             originalCreateComputeShader = nullptr;
             originalPSSetShader = nullptr;
@@ -994,6 +1048,10 @@ namespace gpfix::render
             }
 
             methodDetours = {
+                MethodDetour{
+                    "CreateVertexShader",
+                    deviceVtable[kCreateVertexShaderVtableIndex],
+                    reinterpret_cast<void*>(&hookCreateVertexShader) },
                 MethodDetour{
                     "CreatePixelShader",
                     deviceVtable[kCreatePixelShaderVtableIndex],
@@ -1076,28 +1134,31 @@ namespace gpfix::render
                 detour.trampoline = trampoline;
                 detour.created = true;
             }
+            originalCreateVertexShader =
+                reinterpret_cast<CreateVertexShaderFunction>(
+                    detours[0].trampoline);
             originalCreatePixelShader =
                 reinterpret_cast<CreatePixelShaderFunction>(
-                    detours[0].trampoline);
+                    detours[1].trampoline);
             originalCreateComputeShader =
                 reinterpret_cast<CreateComputeShaderFunction>(
-                    detours[1].trampoline);
+                    detours[2].trampoline);
             originalPSSetShader =
-                reinterpret_cast<PSSetShaderFunction>(detours[2].trampoline);
+                reinterpret_cast<PSSetShaderFunction>(detours[3].trampoline);
             originalCSSetShader =
-                reinterpret_cast<CSSetShaderFunction>(detours[3].trampoline);
+                reinterpret_cast<CSSetShaderFunction>(detours[4].trampoline);
             originalDrawIndexed =
-                reinterpret_cast<DrawIndexedFunction>(detours[4].trampoline);
+                reinterpret_cast<DrawIndexedFunction>(detours[5].trampoline);
             originalDraw =
-                reinterpret_cast<DrawFunction>(detours[5].trampoline);
+                reinterpret_cast<DrawFunction>(detours[6].trampoline);
             originalDrawIndexedInstanced =
                 reinterpret_cast<DrawIndexedInstancedFunction>(
-                    detours[6].trampoline);
+                    detours[7].trampoline);
             originalDrawInstanced =
                 reinterpret_cast<DrawInstancedFunction>(
-                    detours[7].trampoline);
+                    detours[8].trampoline);
             originalDispatch =
-                reinterpret_cast<DispatchFunction>(detours[8].trampoline);
+                reinterpret_cast<DispatchFunction>(detours[9].trampoline);
             for (const auto& detour : detours) {
                 const auto status = MH_QueueEnableHook(detour.target);
                 if (status != MH_OK) {
@@ -1130,7 +1191,7 @@ namespace gpfix::render
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified nine-method D3D11 boundary; exact SAOBlurHCS substitution is armed.");
+                "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and SSLR blur substitutions are armed.");
             return true;
         }
 
@@ -1403,6 +1464,15 @@ namespace gpfix::render
                 saoBlurReplacementAccepted.load(std::memory_order_relaxed),
             .saoBlurStockFallbacks =
                 saoBlurStockFallbacks.load(std::memory_order_relaxed),
+            .sslrBlurVertexReplacementAttempts =
+                sslrBlurVertexReplacementAttempts.load(
+                    std::memory_order_relaxed),
+            .sslrBlurVertexReplacementAccepted =
+                sslrBlurVertexReplacementAccepted.load(
+                    std::memory_order_relaxed),
+            .sslrBlurVertexStockFallbacks =
+                sslrBlurVertexStockFallbacks.load(
+                    std::memory_order_relaxed),
         };
     }
 }

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.1)
+set(VERSION 0.3.2)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -45,6 +45,7 @@ set(CATALOG_SOURCE "${SOURCE_DIR}/diagnostics/ShaderCatalog.cpp")
 set(SAO_FIX_SOURCE "${SOURCE_DIR}/fixes/SaoFix.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
+set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
 set(GENERATED_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(SAO_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sao_blur_h_cs.dxbc")
@@ -54,6 +55,10 @@ set(SAO_RAW_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sao_raw_ao_cs.dxbc")
 set(SAO_RAW_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_sao_raw_ao_cs.h")
+set(SSLR_BLUR_SHADER_BINARY
+  "${GENERATED_SHADER_DIR}/gpfix_sslr_blur_h_vs.dxbc")
+set(SSLR_BLUR_SHADER_HEADER
+  "${GENERATED_SHADER_DIR}/gpfix_sslr_blur_h_vs.h")
 
 find_program(FXC_EXECUTABLE
   NAMES fxc.exe fxc
@@ -101,6 +106,26 @@ add_custom_command(
   COMMENT "Compiling and verifying stereo-correct FO4VR raw SAO"
   VERBATIM)
 
+add_custom_command(
+  OUTPUT "${SSLR_BLUR_SHADER_BINARY}" "${SSLR_BLUR_SHADER_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T vs_5_0 /E main /O3 /Ges
+    "/Fo${SSLR_BLUR_SHADER_BINARY}"
+    "/Fh${SSLR_BLUR_SHADER_HEADER}"
+    /Vngpfix_sslr_blur_h_vs
+    "${SSLR_BLUR_SHADER_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
+    "-DSHADER_BINARY=${SSLR_BLUR_SHADER_BINARY}"
+    "-DSHADER_SOURCE=${SSLR_BLUR_SHADER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
+  DEPENDS
+    "${SSLR_BLUR_SHADER_SOURCE}"
+    "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
+  COMMENT "Compiling and verifying eye-isolated FO4VR SSLR blur"
+  VERBATIM)
+
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
@@ -113,11 +138,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SAO_FIX_SOURCE}"
   "${SAO_BLUR_SHADER_SOURCE}"
   "${SAO_RAW_SHADER_SOURCE}"
+  "${SSLR_BLUR_SHADER_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
+  "${SOURCE_DIR}/fixes/SslrFix.h"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
   "${ROOT_DIR}/cmake/VerifyProbeContract.cmake"
   "${ROOT_DIR}/cmake/VerifySaoShader.cmake"
-  "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake")
+  "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
+  "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -156,8 +184,11 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
   "${SAO_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
+  "${SOURCE_DIR}/fixes/SslrFix.cpp"
+  "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SAO_BLUR_SHADER_HEADER}"
   "${SAO_RAW_SHADER_HEADER}"
+  "${SSLR_BLUR_SHADER_HEADER}"
   "${PROBE_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Probe.h"
   "${SOURCE_DIR}/support/Logger.cpp"

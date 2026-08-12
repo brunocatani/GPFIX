@@ -1,5 +1,6 @@
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/SaoFix.h"
+#include "fixes/SslrFix.h"
 
 #include <array>
 #include <cstddef>
@@ -13,6 +14,7 @@ using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
 using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
+using gpfix::fixes::isStockSslrBlurHVertex;
 
 namespace
 {
@@ -157,6 +159,22 @@ namespace
         };
         requireCompleteIdentity(identity, isStockSaoRawAo);
     }
+
+    void testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity()
+    {
+        gpfix::diagnostics::ShaderIdentity identity{
+            .hash = 0x45D4CB8E6B37F5E7ull,
+            .bytecodeSize = 800,
+            .dxbcChecksum = {
+                0xA6CDD478u,
+                0xADC1E0F8u,
+                0xF45AC193u,
+                0xC6BAEB00u,
+            },
+            .hasDxbcHeader = true,
+        };
+        requireCompleteIdentity(identity, isStockSslrBlurHVertex);
+    }
 }
 
 int main()
@@ -166,5 +184,6 @@ int main()
     testCatalogFailsClosedAtFixedCapacity();
     testSaoBlurReplacementRequiresTheCompleteStockIdentity();
     testSaoRawAoReplacementRequiresTheCompleteStockIdentity();
+    testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity();
     return 0;
 }
