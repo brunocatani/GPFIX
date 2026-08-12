@@ -9,8 +9,12 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
   file(READ "${header_path}" header_source)
   file(READ "${source_path}" patch_source)
   foreach(required_text IN ITEMS
-      "identity.bytecodeSize == 9564"
-      "identity.hash == 0x0903D20AD75EBB0Eull"
+      "kStockReflectionCompositeIdentities"
+      "9348"
+      "0x59FAED17411F08C7ull"
+      "0xAFC6ED93u"
+      "9564"
+      "0x0903D20AD75EBB0Eull"
       "0xBA70684Du"
       "kStockCubemapSample"
       "kBlackCubemapSample"

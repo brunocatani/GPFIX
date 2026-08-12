@@ -20,7 +20,7 @@ using gpfix::diagnostics::ShaderCatalog;
 using gpfix::diagnostics::ShaderSemantic;
 using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
-using gpfix::fixes::isStockActiveReflectionCompositePixel;
+using gpfix::fixes::isStockReflectionCompositePixel;
 using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
 using gpfix::fixes::isStockSslrBlurHVertex;
@@ -219,22 +219,33 @@ namespace
         requireCompleteIdentity(identity, isStockSslrRaytracePixel);
     }
 
-    void testReflectionCompositeRequiresTheCompleteStockIdentity()
+    void testReflectionCompositeFamilyRequiresCompleteStockIdentities()
     {
-        gpfix::diagnostics::ShaderIdentity identity{
-            .hash = 0x0903D20AD75EBB0Eull,
-            .bytecodeSize = 9564,
-            .dxbcChecksum = {
-                0xBA70684Du,
-                0xE798547Du,
-                0x5F19B329u,
-                0x78F9CD7Du,
-            },
+        for (const auto& stock :
+             gpfix::fixes::kStockReflectionCompositeIdentities) {
+            gpfix::diagnostics::ShaderIdentity identity{
+                .hash = stock.hash,
+                .bytecodeSize = stock.bytecodeSize,
+                .dxbcChecksum = stock.checksum,
+                .hasDxbcHeader = true,
+            };
+            requireCompleteIdentity(
+                identity,
+                isStockReflectionCompositePixel);
+        }
+
+        auto crossedIdentity = gpfix::diagnostics::ShaderIdentity{
+            .hash =
+                gpfix::fixes::kStockReflectionCompositeIdentities[0].hash,
+            .bytecodeSize =
+                gpfix::fixes::kStockReflectionCompositeIdentities[1]
+                    .bytecodeSize,
+            .dxbcChecksum =
+                gpfix::fixes::kStockReflectionCompositeIdentities[0]
+                    .checksum,
             .hasDxbcHeader = true,
         };
-        requireCompleteIdentity(
-            identity,
-            isStockActiveReflectionCompositePixel);
+        require(!isStockReflectionCompositePixel(crossedIdentity));
     }
 
     void writeU32(
@@ -548,7 +559,7 @@ int main()
     testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity();
     testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
-    testReflectionCompositeRequiresTheCompleteStockIdentity();
+    testReflectionCompositeFamilyRequiresCompleteStockIdentities();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchOutputsRawSslrColor();
     return 0;

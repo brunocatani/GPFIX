@@ -14,7 +14,7 @@ namespace gpfix::fixes
         patchStorage.clear();
         const auto identity =
             diagnostics::identifyShader(bytecode, bytecodeLength);
-        if (!isStockActiveReflectionCompositePixel(identity)) {
+        if (!isStockReflectionCompositePixel(identity)) {
             return {
                 bytecode,
                 bytecodeLength,

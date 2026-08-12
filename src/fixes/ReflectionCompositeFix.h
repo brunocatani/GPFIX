@@ -35,18 +35,51 @@ namespace gpfix::fixes
         }
     };
 
-    [[nodiscard]] inline bool isStockActiveReflectionCompositePixel(
-        const diagnostics::ShaderIdentity& identity) noexcept
+    struct ReflectionCompositeIdentity
     {
-        return identity.hasDxbcHeader && identity.bytecodeSize == 9564 &&
-            identity.hash == 0x0903D20AD75EBB0Eull &&
-            identity.dxbcChecksum ==
-                std::array<std::uint32_t, 4>{
+        std::size_t bytecodeSize{};
+        std::uint64_t hash{};
+        std::array<std::uint32_t, 4> checksum{};
+    };
+
+    inline constexpr std::array<ReflectionCompositeIdentity, 2>
+        kStockReflectionCompositeIdentities{
+            ReflectionCompositeIdentity{
+                9348,
+                0x59FAED17411F08C7ull,
+                {
+                    0xAFC6ED93u,
+                    0xD2B2CB41u,
+                    0x992E9690u,
+                    0x25CE4F5Au,
+                },
+            },
+            ReflectionCompositeIdentity{
+                9564,
+                0x0903D20AD75EBB0Eull,
+                {
                     0xBA70684Du,
                     0xE798547Du,
                     0x5F19B329u,
                     0x78F9CD7Du,
-                };
+                },
+            },
+        };
+
+    [[nodiscard]] inline bool isStockReflectionCompositePixel(
+        const diagnostics::ShaderIdentity& identity) noexcept
+    {
+        if (!identity.hasDxbcHeader) {
+            return false;
+        }
+        for (const auto& stock : kStockReflectionCompositeIdentities) {
+            if (identity.bytecodeSize == stock.bytecodeSize &&
+                identity.hash == stock.hash &&
+                identity.dxbcChecksum == stock.checksum) {
+                return true;
+            }
+        }
+        return false;
     }
 
     [[nodiscard]] ReflectionCompositeBytecodeSelection

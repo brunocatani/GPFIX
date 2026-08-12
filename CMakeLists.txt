@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.11)
+set(VERSION 0.3.12)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -232,7 +232,7 @@ add_custom_target(VerifyReflectionCompositeIsolation ALL
     "-DREFLECTION_COMPOSITE_FIX_HEADER=${REFLECTION_COMPOSITE_FIX_HEADER}"
     "-DREFLECTION_COMPOSITE_PATCH_SOURCE=${REFLECTION_COMPOSITE_PATCH_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
-  COMMENT "Verifying exact-identity raw SSLR diagnostic"
+  COMMENT "Verifying exact DFComposite raw SSLR family"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
