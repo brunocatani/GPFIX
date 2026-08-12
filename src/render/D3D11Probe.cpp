@@ -1264,6 +1264,10 @@ namespace gpfix::render
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
+            if constexpr (fixes::kSslrSourceIsolationDiagnostic) {
+                logging::warn(
+                    "SSLR SOURCE-ISOLATION DIAGNOSTIC IS ACTIVE: raytrace outputs transparent black so DFComposite exposes only its cubemap fallback.");
+            }
             return true;
         }
 
