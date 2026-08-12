@@ -476,30 +476,27 @@ namespace
         return fixture;
     }
 
-    void testReflectionCompositePatchOutputsRawSslrColor()
+    void testReflectionCompositePatchOutputsRawCubemapColor()
     {
         const auto fixture = makeReflectionCompositePatchFixture();
         const auto oldShaderSize = readU32(fixture, 44);
         const auto oldStatOffset = readU32(fixture, 36);
         std::vector<std::byte> patched;
-        require(gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        require(gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             fixture,
             patched));
-        require(patched.size() + 136 == fixture.size());
+        require(patched.size() + 148 == fixture.size());
         require(readU32(patched, 24) == patched.size());
-        require(readU32(patched, 44) + 136 == oldShaderSize);
-        require(readU32(patched, 36) + 136 == oldStatOffset);
-        require(readU32(patched, oldStatOffset - 136) == 0x54415453u);
-        require(readU32(patched, oldStatOffset - 128) == 0x87654321u);
-        constexpr std::size_t replacementOffset = 48 + 8;
-        require(readU32(patched, replacementOffset) == 0x08000036u);
-        require(readU32(patched, replacementOffset + 4) == 0x00100072u);
-        require(readU32(patched, replacementOffset + 8) == 4);
-        constexpr std::size_t blendOffset = replacementOffset + 32;
-        require(readU32(patched, blendOffset) == 0x08000038u);
-        require(readU32(patched, blendOffset + 4) == 0x00100072u);
-        require(readU32(patched, blendOffset + 8) == 4);
-        constexpr std::size_t outputOffset = blendOffset + 32;
+        require(readU32(patched, 44) + 148 == oldShaderSize);
+        require(readU32(patched, 36) + 148 == oldStatOffset);
+        require(readU32(patched, oldStatOffset - 148) == 0x54415453u);
+        require(readU32(patched, oldStatOffset - 140) == 0x87654321u);
+        constexpr std::size_t cubemapSampleOffset = 48 + 8;
+        require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
+        require(readU32(patched, cubemapSampleOffset + 12) == 0x00100072u);
+        require(readU32(patched, cubemapSampleOffset + 16) == 4);
+        constexpr std::size_t outputOffset =
+            cubemapSampleOffset + 13 * sizeof(std::uint32_t);
         require(readU32(patched, outputOffset) == 0x05000036u);
         require(readU32(patched, outputOffset + 4) == 0x00102072u);
         require(readU32(patched, outputOffset + 8) == 0);
@@ -520,21 +517,21 @@ namespace
             checksumCopy.begin() + 4));
 
         std::vector<std::byte> rejected;
-        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             patched,
             rejected));
         require(rejected.empty());
         auto corrupted = fixture;
-        corrupted[replacementOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        corrupted[cubemapSampleOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
         corrupted = fixture;
         constexpr std::size_t stockBlendOffset =
-            replacementOffset + 13 * sizeof(std::uint32_t);
+            cubemapSampleOffset + 13 * sizeof(std::uint32_t);
         corrupted[stockBlendOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -542,7 +539,7 @@ namespace
         constexpr std::size_t stockOutputOffset =
             stockBlendOffset + 35 * sizeof(std::uint32_t);
         corrupted[stockOutputOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -551,6 +548,21 @@ namespace
     [[nodiscard]] std::vector<std::byte>
         makeConditionalReflectionCompositePatchFixture()
     {
+        constexpr std::array<std::uint32_t, 13> conditionalCubemapSample{
+            0x8D000048u,
+            0x80000282u,
+            0x00155543u,
+            0x001000D2u,
+            0x00000005u,
+            0x00100E46u,
+            0x00000007u,
+            0x001079C6u,
+            0x00000008u,
+            0x00106000u,
+            0x00000008u,
+            0x0010003Au,
+            0x00000000u,
+        };
         constexpr std::array<std::uint32_t, 11> conditionalSslrSample{
             0x8B000045u,
             0x800000C2u,
@@ -579,6 +591,7 @@ namespace
             0x00000050u,
             0,
         };
+        appendWords(shaderWords, conditionalCubemapSample);
         appendWords(shaderWords, conditionalSslrSample);
         appendWords(shaderWords, stockConditionalFinalOutput);
         shaderWords.push_back(0x0100003Eu);
@@ -616,44 +629,61 @@ namespace
         return fixture;
     }
 
-    void testReflectionCompositePatchOutputsConditionalRawSslrColor()
+    void testReflectionCompositePatchOutputsConditionalRawCubemapColor()
     {
         const auto fixture = makeConditionalReflectionCompositePatchFixture();
         const auto oldShaderSize = readU32(fixture, 44);
         const auto oldStatOffset = readU32(fixture, 36);
         std::vector<std::byte> patched;
-        require(gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        require(gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             fixture,
             patched));
-        require(patched.size() + 4 == fixture.size());
+        require(patched.size() + 40 == fixture.size());
         require(readU32(patched, 24) == patched.size());
-        require(readU32(patched, 44) + 4 == oldShaderSize);
-        require(readU32(patched, 36) + 4 == oldStatOffset);
-        require(readU32(patched, oldStatOffset - 4) == 0x54415453u);
-        require(readU32(patched, oldStatOffset + 4) == 0x13572468u);
+        require(readU32(patched, 44) + 40 == oldShaderSize);
+        require(readU32(patched, 36) + 40 == oldStatOffset);
+        require(readU32(patched, oldStatOffset - 40) == 0x54415453u);
+        require(readU32(patched, oldStatOffset - 32) == 0x13572468u);
 
-        constexpr std::size_t sampleOffset = 48 + 8;
+        constexpr std::size_t cubemapSampleOffset = 48 + 8;
+        require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
+        require(readU32(patched, cubemapSampleOffset + 12) == 0x001000D2u);
+        require(readU32(patched, cubemapSampleOffset + 16) == 5);
+        constexpr std::size_t sampleOffset =
+            cubemapSampleOffset + 13 * sizeof(std::uint32_t);
+        require(readU32(patched, sampleOffset) == 0x05000036u);
+        require(readU32(patched, sampleOffset + 4) == 0x001000F2u);
+        require(readU32(patched, sampleOffset + 8) == 6);
+        require(readU32(patched, sampleOffset + 12) == 0x00100386u);
+        require(readU32(patched, sampleOffset + 16) == 5);
         constexpr std::size_t outputOffset =
-            sampleOffset + 11 * sizeof(std::uint32_t);
-        require(readU32(patched, outputOffset) == 0x08000038u);
+            sampleOffset + 5 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x05000036u);
         require(readU32(patched, outputOffset + 4) == 0x00102072u);
         require(readU32(patched, outputOffset + 16) == 6);
-        require(readU32(patched, outputOffset + 20) == 0x00208006u);
 
         std::vector<std::byte> rejected;
-        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             patched,
             rejected));
         require(rejected.empty());
         auto corrupted = fixture;
-        corrupted[sampleOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        corrupted[cubemapSampleOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
         corrupted = fixture;
-        corrupted[outputOffset] ^= std::byte{ 1 };
-        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+        corrupted[sampleOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+        corrupted = fixture;
+        constexpr std::size_t stockConditionalOutputOffset =
+            sampleOffset + 11 * sizeof(std::uint32_t);
+        corrupted[stockConditionalOutputOffset] ^= std::byte{ 1 };
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
             corrupted,
             rejected));
         require(rejected.empty());
@@ -672,7 +702,7 @@ int main()
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
-    testReflectionCompositePatchOutputsRawSslrColor();
-    testReflectionCompositePatchOutputsConditionalRawSslrColor();
+    testReflectionCompositePatchOutputsRawCubemapColor();
+    testReflectionCompositePatchOutputsConditionalRawCubemapColor();
     return 0;
 }

@@ -37,20 +37,6 @@ namespace gpfix::fixes
             0x00000000u,
         };
 
-        // mov r4.xyz, l(0,0,0,0). The existing cubemap color-processing
-        // instructions keep r4 at zero until the separately isolated t14
-        // color block below.
-        constexpr std::array<std::uint32_t, 8> kBlackCubemapSample{
-            0x08000036u,
-            0x00100072u,
-            0x00000004u,
-            0x00004002u,
-            0x00000000u,
-            0x00000000u,
-            0x00000000u,
-            0x00000000u,
-        };
-
         // Stock instructions immediately after the t14 sample:
         // alpha = min(t14.a * cb0[2].z, 1)
         // r4 = lerp(r4, t14.rgb * cb0[1].x, alpha)
@@ -67,19 +53,6 @@ namespace gpfix::fixes
             0x00000004u,
         };
 
-        // mul r4.xyz, r5.xyzx, cb0[1].xxxx. This keeps exactly the stock SSLR
-        // color scale while removing cubemap color and t14.a from the result.
-        constexpr std::array<std::uint32_t, 8> kSslrColorOnlyBlend{
-            0x08000038u,
-            0x00100072u,
-            0x00000004u,
-            0x00100246u,
-            0x00000005u,
-            0x00208006u,
-            0x00000000u,
-            0x00000001u,
-        };
-
         // Exact stock final RGB output:
         // mul o0.xyz, r0.xxxx, r1.xyzx
         constexpr std::array<std::uint32_t, 7> kStockFinalCompositeOutput{
@@ -92,15 +65,35 @@ namespace gpfix::fixes
             0x00000001u,
         };
 
-        // mov o0.xyz, r4.xyzx. After kSslrColorOnlyBlend, r4 contains only
-        // stock-scaled t14 RGB and is not written again before this output.
-        constexpr std::array<std::uint32_t, 5> kRawSslrFinalOutput{
+        // mov o0.xyz, r4.xyzx. The stock cube-array sample and saturation
+        // processing leave the processed cubemap in r4. Removing the SSLR
+        // blend preserves that value until this direct output.
+        constexpr std::array<std::uint32_t, 5> kRawCubemapFinalOutput{
             0x05000036u,
             0x00102072u,
             0x00000000u,
             0x00100246u,
             0x00000004u,
         };
+
+        // Exact stock cube-array sample in the conditional siblings:
+        // sample_l r5.xzw, r7.xyzw, t8.xwyz, s8, r0.w
+        constexpr std::array<std::uint32_t, 13>
+            kConditionalCubemapSample{
+                0x8D000048u,
+                0x80000282u,
+                0x00155543u,
+                0x001000D2u,
+                0x00000005u,
+                0x00100E46u,
+                0x00000007u,
+                0x001079C6u,
+                0x00000008u,
+                0x00106000u,
+                0x00000008u,
+                0x0010003Au,
+                0x00000000u,
+            };
 
         // Exact t14 sample in the conditional 11316-byte DFComposite sibling:
         // sample r6.xyzw, r0.xyxx, t14.xyzw, s14
@@ -133,18 +126,26 @@ namespace gpfix::fixes
                 0x00000002u,
             };
 
-        // mul o0.xyz, r6.xyzx, cb0[1].xxxx. r6 is sampled from t14 before
-        // the conditional and is not modified afterward in this exact shader.
-        constexpr std::array<std::uint32_t, 8>
-            kConditionalRawSslrFinalOutput{
-                0x08000038u,
+        // mov r6.xyzw, r5.xzwx. Stage the processed cubemap in r6 at the stock
+        // t14 sample location because later conditional code repurposes r5.
+        constexpr std::array<std::uint32_t, 5>
+            kConditionalCubemapStage{
+                0x05000036u,
+                0x001000F2u,
+                0x00000006u,
+                0x00100386u,
+                0x00000005u,
+            };
+
+        // mov o0.xyz, r6.xyzx. r6 retains the staged cubemap color throughout
+        // the exact conditional layout.
+        constexpr std::array<std::uint32_t, 5>
+            kConditionalRawCubemapFinalOutput{
+                0x05000036u,
                 0x00102072u,
                 0x00000000u,
                 0x00100246u,
                 0x00000006u,
-                0x00208006u,
-                0x00000000u,
-                0x00000001u,
             };
 
         struct Chunk
@@ -276,7 +277,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeRawSslr(
+    bool patchStockReflectionCompositeRawCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -320,6 +321,9 @@ namespace gpfix::fixes
             const auto conditionalSamplePosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kConditionalSslrSample);
+            const auto conditionalCubemapPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kConditionalCubemapSample);
             const auto conditionalOutputPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockConditionalFinalOutput);
@@ -329,8 +333,11 @@ namespace gpfix::fixes
                     *blendPosition &&
                 *blendPosition + kStockSslrAlphaBlend.size() <=
                     *outputPosition;
-            const auto conditionalLayout = conditionalSamplePosition &&
-                conditionalOutputPosition &&
+            const auto conditionalLayout = conditionalCubemapPosition &&
+                conditionalSamplePosition && conditionalOutputPosition &&
+                *conditionalCubemapPosition +
+                        kConditionalCubemapSample.size() <=
+                    *conditionalSamplePosition &&
                 *conditionalSamplePosition + kConditionalSslrSample.size() <=
                     *conditionalOutputPosition;
             if (regularLayout == conditionalLayout) {
@@ -343,24 +350,12 @@ namespace gpfix::fixes
                         kStockFinalCompositeOutput.size());
                 words.insert(
                     words.begin() + *outputPosition,
-                    kRawSslrFinalOutput.begin(),
-                    kRawSslrFinalOutput.end());
+                    kRawCubemapFinalOutput.begin(),
+                    kRawCubemapFinalOutput.end());
                 words.erase(
                     words.begin() + *blendPosition,
                     words.begin() + *blendPosition +
                         kStockSslrAlphaBlend.size());
-                words.insert(
-                    words.begin() + *blendPosition,
-                    kSslrColorOnlyBlend.begin(),
-                    kSslrColorOnlyBlend.end());
-                words.erase(
-                    words.begin() + *samplePosition,
-                    words.begin() + *samplePosition +
-                        kStockCubemapSample.size());
-                words.insert(
-                    words.begin() + *samplePosition,
-                    kBlackCubemapSample.begin(),
-                    kBlackCubemapSample.end());
             } else {
                 words.erase(
                     words.begin() + *conditionalOutputPosition,
@@ -368,8 +363,16 @@ namespace gpfix::fixes
                         kStockConditionalFinalOutput.size());
                 words.insert(
                     words.begin() + *conditionalOutputPosition,
-                    kConditionalRawSslrFinalOutput.begin(),
-                    kConditionalRawSslrFinalOutput.end());
+                    kConditionalRawCubemapFinalOutput.begin(),
+                    kConditionalRawCubemapFinalOutput.end());
+                words.erase(
+                    words.begin() + *conditionalSamplePosition,
+                    words.begin() + *conditionalSamplePosition +
+                        kConditionalSslrSample.size());
+                words.insert(
+                    words.begin() + *conditionalSamplePosition,
+                    kConditionalCubemapStage.begin(),
+                    kConditionalCubemapStage.end());
             }
             if (words.size() >
                 (std::numeric_limits<std::uint32_t>::max)()) {
