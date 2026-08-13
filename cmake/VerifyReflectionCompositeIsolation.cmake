@@ -40,12 +40,9 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "kStockConditionalReflectionDot"
       "kStockSslrAlphaBlend"
       "kStockFinalCompositeOutput"
-      "kRawCubemapFinalOutput"
       "kConditionalCubemapSample"
       "kConditionalSslrSample"
-      "kConditionalCubemapStage"
       "kStockConditionalFinalOutput"
-      "kConditionalRawCubemapFinalOutput"
       "0x8D000048u"
       "0x0500001Au"
       "0x00208E46u"
@@ -71,7 +68,11 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
   foreach(forbidden_text IN ITEMS
       "kRegularCyclopeanRaySetup"
       "kConditionalCyclopeanRaySetup"
-      "patchStockReflectionCompositeCyclopeanRayCubemap")
+      "patchStockReflectionCompositeCyclopeanRayCubemap"
+      "surfaceAnchoredCubemapDiagnostic"
+      "kRawCubemapFinalOutput"
+      "kConditionalCubemapStage"
+      "kConditionalRawCubemapFinalOutput")
     string(FIND
       "${header_source}\n${patch_source}"
       "${forbidden_text}"

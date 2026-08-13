@@ -33,14 +33,14 @@ namespace gpfix::fixes
             return {
                 patchStorage.data(),
                 patchStorage.size(),
-                ReflectionCompositeReplacement::surfaceAnchoredCubemapDiagnostic,
+                ReflectionCompositeReplacement::surfaceAnchoredCubemap,
                 true,
             };
         }
         return {
             bytecode,
             bytecodeLength,
-            ReflectionCompositeReplacement::surfaceAnchoredCubemapDiagnostic,
+            ReflectionCompositeReplacement::surfaceAnchoredCubemap,
             false,
         };
     }

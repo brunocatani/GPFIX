@@ -541,12 +541,12 @@ namespace
         require(gpfix::fixes::patchStockReflectionCompositeSurfaceAnchoredCubemap(
             fixture,
             patched));
-        require(patched.size() == fixture.size() + 484);
+        require(patched.size() == fixture.size() + 632);
         require(readU32(patched, 24) == patched.size());
-        require(readU32(patched, 44) == oldShaderSize + 484);
-        require(readU32(patched, 36) == oldStatOffset + 484);
-        require(readU32(patched, oldStatOffset + 484) == 0x54415453u);
-        require(readU32(patched, oldStatOffset + 492) == 0x87654321u);
+        require(readU32(patched, 44) == oldShaderSize + 632);
+        require(readU32(patched, 36) == oldStatOffset + 632);
+        require(readU32(patched, oldStatOffset + 632) == 0x54415453u);
+        require(readU32(patched, oldStatOffset + 640) == 0x87654321u);
 
         constexpr std::size_t cameraDeclarationOffset = 48 + 8;
         require(readU32(patched, cameraDeclarationOffset) == 0x04000859u);
@@ -595,13 +595,21 @@ namespace
         require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
         require(readU32(patched, cubemapSampleOffset + 12) == 0x00100072u);
         require(readU32(patched, cubemapSampleOffset + 16) == 4);
-        constexpr std::size_t outputOffset =
+        constexpr std::size_t blendOffset =
             cubemapSampleOffset + 13 * sizeof(std::uint32_t);
-        require(readU32(patched, outputOffset) == 0x05000036u);
+        require(readU32(patched, blendOffset) == 0x08000038u);
+        require(readU32(patched, blendOffset + 32) == 0x07000033u);
+        require(readU32(patched, blendOffset + 60) == 0x0B000032u);
+        require(readU32(patched, blendOffset + 104) == 0x09000032u);
+        constexpr std::size_t outputOffset =
+            blendOffset + 35 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x07000038u);
         require(readU32(patched, outputOffset + 4) == 0x00102072u);
         require(readU32(patched, outputOffset + 8) == 0);
-        require(readU32(patched, outputOffset + 12) == 0x00100246u);
-        require(readU32(patched, outputOffset + 16) == 4);
+        require(readU32(patched, outputOffset + 12) == 0x00100006u);
+        require(readU32(patched, outputOffset + 16) == 0);
+        require(readU32(patched, outputOffset + 20) == 0x00100246u);
+        require(readU32(patched, outputOffset + 24) == 1);
 
         const auto originalChecksum = std::array<std::byte, 16>{
             patched[4], patched[5], patched[6], patched[7],
@@ -843,12 +851,12 @@ namespace
         require(gpfix::fixes::patchStockReflectionCompositeSurfaceAnchoredCubemap(
             fixture,
             patched));
-        require(patched.size() == fixture.size() + 592);
+        require(patched.size() == fixture.size() + 632);
         require(readU32(patched, 24) == patched.size());
-        require(readU32(patched, 44) == oldShaderSize + 592);
-        require(readU32(patched, 36) == oldStatOffset + 592);
-        require(readU32(patched, oldStatOffset + 592) == 0x54415453u);
-        require(readU32(patched, oldStatOffset + 600) == 0x13572468u);
+        require(readU32(patched, 44) == oldShaderSize + 632);
+        require(readU32(patched, 36) == oldStatOffset + 632);
+        require(readU32(patched, oldStatOffset + 632) == 0x54415453u);
+        require(readU32(patched, oldStatOffset + 640) == 0x13572468u);
 
         constexpr std::size_t cameraDeclarationOffset = 48 + 8;
         require(readU32(patched, cameraDeclarationOffset) == 0x04000859u);
@@ -899,16 +907,22 @@ namespace
         require(readU32(patched, cubemapSampleOffset + 16) == 5);
         constexpr std::size_t sampleOffset =
             cubemapSampleOffset + 13 * sizeof(std::uint32_t);
-        require(readU32(patched, sampleOffset) == 0x05000036u);
-        require(readU32(patched, sampleOffset + 4) == 0x001000F2u);
-        require(readU32(patched, sampleOffset + 8) == 6);
-        require(readU32(patched, sampleOffset + 12) == 0x00100386u);
-        require(readU32(patched, sampleOffset + 16) == 5);
+        require(readU32(patched, sampleOffset) == 0x8B000045u);
+        require(readU32(patched, sampleOffset + 4) == 0x800000C2u);
+        require(readU32(patched, sampleOffset + 8) == 0x00155543u);
+        require(readU32(patched, sampleOffset + 12) == 0x001000F2u);
+        require(readU32(patched, sampleOffset + 16) == 6);
         constexpr std::size_t outputOffset =
-            sampleOffset + 5 * sizeof(std::uint32_t);
-        require(readU32(patched, outputOffset) == 0x05000036u);
+            sampleOffset + 11 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x09000032u);
         require(readU32(patched, outputOffset + 4) == 0x00102072u);
-        require(readU32(patched, outputOffset + 16) == 6);
+        require(readU32(patched, outputOffset + 8) == 0);
+        require(readU32(patched, outputOffset + 12) == 0x00100006u);
+        require(readU32(patched, outputOffset + 16) == 0);
+        require(readU32(patched, outputOffset + 20) == 0x00100796u);
+        require(readU32(patched, outputOffset + 24) == 0);
+        require(readU32(patched, outputOffset + 28) == 0x00100246u);
+        require(readU32(patched, outputOffset + 32) == 2);
 
         std::vector<std::byte> rejected;
         require(!gpfix::fixes::patchStockReflectionCompositeSurfaceAnchoredCubemap(

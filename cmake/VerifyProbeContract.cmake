@@ -23,7 +23,7 @@ function(gpfix_verify_probe_contract source_path)
       "0x027DE930"
       "0x027DF780"
       "std::array<MethodDetour, 10>"
-      "RELOADED SURFACE-ANCHORED CUBEMAP DIAGNOSTIC IS ACTIVE"
+      "stock SSLR blending and final composite output remain intact"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)

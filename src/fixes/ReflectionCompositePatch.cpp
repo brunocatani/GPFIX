@@ -323,17 +323,6 @@ namespace gpfix::fixes
             0x00000001u,
         };
 
-        // mov o0.xyz, r4.xyzx. The stock cube-array sample and saturation
-        // processing leave the processed cubemap in r4. Removing the SSLR
-        // blend preserves that value until this direct output.
-        constexpr std::array<std::uint32_t, 5> kRawCubemapFinalOutput{
-            0x05000036u,
-            0x00102072u,
-            0x00000000u,
-            0x00100246u,
-            0x00000004u,
-        };
-
         // Exact stock cube-array sample in the conditional siblings:
         // sample_l r5.xzw, r7.xyzw, t8.xwyz, s8, r0.w
         constexpr std::array<std::uint32_t, 13>
@@ -382,28 +371,6 @@ namespace gpfix::fixes
                 0x00000000u,
                 0x00100246u,
                 0x00000002u,
-            };
-
-        // mov r6.xyzw, r5.xzwx. Stage the processed cubemap in r6 at the stock
-        // t14 sample location because later conditional code repurposes r5.
-        constexpr std::array<std::uint32_t, 5>
-            kConditionalCubemapStage{
-                0x05000036u,
-                0x001000F2u,
-                0x00000006u,
-                0x00100386u,
-                0x00000005u,
-            };
-
-        // mov o0.xyz, r6.xyzx. r6 retains the staged cubemap color throughout
-        // the exact conditional layout.
-        constexpr std::array<std::uint32_t, 5>
-            kConditionalRawCubemapFinalOutput{
-                0x05000036u,
-                0x00102072u,
-                0x00000000u,
-                0x00100246u,
-                0x00000006u,
             };
 
         struct Chunk
@@ -667,18 +634,6 @@ namespace gpfix::fixes
                 return false;
             }
             if (regularLayout) {
-                words.erase(
-                    words.begin() + *outputPosition,
-                    words.begin() + *outputPosition +
-                        kStockFinalCompositeOutput.size());
-                words.insert(
-                    words.begin() + *outputPosition,
-                    kRawCubemapFinalOutput.begin(),
-                    kRawCubemapFinalOutput.end());
-                words.erase(
-                    words.begin() + *blendPosition,
-                    words.begin() + *blendPosition +
-                        kStockSslrAlphaBlend.size());
                 words.insert(
                     words.begin() + *regularReconstructionPosition +
                         kStockRegularPositionReconstruction.size(),
@@ -697,22 +652,6 @@ namespace gpfix::fixes
                 words[*regularCompressedPosition + 21] = 34;
                 words[*regularCompressedPosition + 29] = 35;
             } else {
-                words.erase(
-                    words.begin() + *conditionalOutputPosition,
-                    words.begin() + *conditionalOutputPosition +
-                        kStockConditionalFinalOutput.size());
-                words.insert(
-                    words.begin() + *conditionalOutputPosition,
-                    kConditionalRawCubemapFinalOutput.begin(),
-                    kConditionalRawCubemapFinalOutput.end());
-                words.erase(
-                    words.begin() + *conditionalSamplePosition,
-                    words.begin() + *conditionalSamplePosition +
-                        kConditionalSslrSample.size());
-                words.insert(
-                    words.begin() + *conditionalSamplePosition,
-                    kConditionalCubemapStage.begin(),
-                    kConditionalCubemapStage.end());
                 words.insert(
                     words.begin() + *conditionalReconstructionPosition +
                         kStockConditionalPositionReconstruction.size(),

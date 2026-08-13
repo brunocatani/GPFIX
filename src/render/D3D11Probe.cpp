@@ -1307,8 +1307,8 @@ namespace gpfix::render
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
-            logging::warn(
-                "RELOADED SURFACE-ANCHORED CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations reload the selected ordinary inverse projection after stock register destruction, reconstruct the eye-relative surface, shift it to the live eye-origin midpoint, retain decoded G-buffer normals and shared inverse-view rotation, then write processed cube RGB directly with SSLR and later output modulation excluded.");
+            logging::info(
+                "Surface-anchored cubemap correction is active for four exact live DFComposite permutations; stock SSLR blending and final composite output remain intact.");
             return true;
         }
 
