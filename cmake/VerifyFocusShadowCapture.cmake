@@ -25,6 +25,7 @@ function(gpfix_verify_focus_shadow_capture
       "FocusShadowProducerSnapshot"
       "installFocusShadowProducerCapture"
       "observeFocusShadowDepthTarget"
+      "observeFocusShadowDepthDraw"
       "executionOrdinal")
     string(FIND "${header_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -81,6 +82,7 @@ function(gpfix_verify_focus_shadow_capture
       "Focus-shadow temporal capture"
       "Focus-shadow frame {} execution={} layer={} t5="
       "Focus-shadow frame {} recentDepth sequence={}"
+      "Focus-shadow frame {} sourceDepth sequence={}"
       "Focus-shadow frame {} producer available={}"
       "Focus-shadow frame {} producer shadowCamera="
       "Focus-shadow frame {} valid={} light eye0"

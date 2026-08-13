@@ -42,6 +42,9 @@ namespace gpfix::diagnostics
     {
         bool present{};
         std::uint64_t sequence{};
+        std::uint64_t bindCount{};
+        std::uint64_t drawCount{};
+        std::uint64_t lastDrawSequence{};
         std::uint32_t resourceOrdinal{};
         std::uint32_t viewFormat{};
         std::uint32_t viewDimension{};
@@ -108,6 +111,7 @@ namespace gpfix::diagnostics
         FocusShadowResourceBinding shadowMap{};
         FocusShadowResourceBinding alternateShadowMap{};
         FocusShadowDepthTarget recentDepthTarget{};
+        FocusShadowDepthTarget shadowMapDepthTarget{};
         FocusShadowProducerSnapshot producer{};
         std::array<FocusShadowRegister,
             kFocusShadowDFLightRegisterCount>
@@ -152,6 +156,12 @@ namespace gpfix::diagnostics
     // matching 8192x8192x4 shadow-array depth targets are retained.
     void observeFocusShadowDepthTarget(
         ID3D11DepthStencilView* depthTarget) noexcept;
+
+    // Called by the four owned direct-draw boundaries. It counts draw
+    // submissions while a matching shadow-array DSV is current, allowing the
+    // consumer capture to distinguish a merely bound resource from one that
+    // received direct-draw submissions.
+    void observeFocusShadowDepthDraw() noexcept;
 
     [[nodiscard]] FocusShadowCaptureSnapshot
         focusShadowCaptureSnapshot() noexcept;

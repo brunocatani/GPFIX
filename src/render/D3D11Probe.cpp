@@ -80,6 +80,16 @@ namespace gpfix::render
             UINT,
             ID3D11RenderTargetView* const*,
             ID3D11DepthStencilView*);
+        using OMSetRenderTargetsAndUnorderedAccessViewsFunction =
+            void(STDMETHODCALLTYPE*)(
+                ID3D11DeviceContext*,
+                UINT,
+                ID3D11RenderTargetView* const*,
+                ID3D11DepthStencilView*,
+                UINT,
+                UINT,
+                ID3D11UnorderedAccessView* const*,
+                const UINT*);
 
         // ID3D11Device and ID3D11DeviceContext ABI indices, verified against
         // the local Windows SDK d3d11.h declarations used by this build.
@@ -92,6 +102,8 @@ namespace gpfix::render
         constexpr std::size_t kDrawIndexedInstancedVtableIndex = 20;
         constexpr std::size_t kDrawInstancedVtableIndex = 21;
         constexpr std::size_t kOMSetRenderTargetsVtableIndex = 33;
+        constexpr std::size_t
+            kOMSetRenderTargetsAndUnorderedAccessViewsVtableIndex = 34;
         constexpr std::size_t kDispatchVtableIndex = 41;
         constexpr std::size_t kCSSetShaderVtableIndex = 69;
 
@@ -125,6 +137,8 @@ namespace gpfix::render
         DrawInstancedFunction originalDrawInstanced{};
         DispatchFunction originalDispatch{};
         OMSetRenderTargetsFunction originalOMSetRenderTargets{};
+        OMSetRenderTargetsAndUnorderedAccessViewsFunction
+            originalOMSetRenderTargetsAndUnorderedAccessViews{};
         std::atomic_bool importInstalled{};
         std::atomic_bool deviceCaptured{};
         std::atomic_bool methodHooksInstalled{};
@@ -151,7 +165,7 @@ namespace gpfix::render
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
-        std::array<MethodDetour, 11> methodDetours{};
+        std::array<MethodDetour, 12> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
 
@@ -1063,6 +1077,7 @@ namespace gpfix::render
             UINT startIndex,
             INT baseVertex) noexcept
         {
+            diagnostics::observeFocusShadowDepthDraw();
             recordPixelExecution(context);
             if (originalDrawIndexed) {
                 originalDrawIndexed(context, indexCount, startIndex, baseVertex);
@@ -1074,6 +1089,7 @@ namespace gpfix::render
             UINT vertexCount,
             UINT startVertex) noexcept
         {
+            diagnostics::observeFocusShadowDepthDraw();
             recordPixelExecution(context);
             if (originalDraw) {
                 originalDraw(context, vertexCount, startVertex);
@@ -1088,6 +1104,7 @@ namespace gpfix::render
             INT baseVertex,
             UINT startInstance) noexcept
         {
+            diagnostics::observeFocusShadowDepthDraw();
             recordPixelExecution(context);
             if (originalDrawIndexedInstanced) {
                 originalDrawIndexedInstanced(
@@ -1107,6 +1124,7 @@ namespace gpfix::render
             UINT startVertex,
             UINT startInstance) noexcept
         {
+            diagnostics::observeFocusShadowDepthDraw();
             recordPixelExecution(context);
             if (originalDrawInstanced) {
                 originalDrawInstanced(
@@ -1146,13 +1164,37 @@ namespace gpfix::render
             }
         }
 
+        void STDMETHODCALLTYPE hookOMSetRenderTargetsAndUnorderedAccessViews(
+            ID3D11DeviceContext* context,
+            UINT renderTargetViewCount,
+            ID3D11RenderTargetView* const* renderTargetViews,
+            ID3D11DepthStencilView* depthTarget,
+            UINT unorderedAccessViewStartSlot,
+            UINT unorderedAccessViewCount,
+            ID3D11UnorderedAccessView* const* unorderedAccessViews,
+            const UINT* initialCounts) noexcept
+        {
+            diagnostics::observeFocusShadowDepthTarget(depthTarget);
+            if (originalOMSetRenderTargetsAndUnorderedAccessViews) {
+                originalOMSetRenderTargetsAndUnorderedAccessViews(
+                    context,
+                    renderTargetViewCount,
+                    renderTargetViews,
+                    depthTarget,
+                    unorderedAccessViewStartSlot,
+                    unorderedAccessViewCount,
+                    unorderedAccessViews,
+                    initialCounts);
+            }
+        }
+
         [[nodiscard]] const char* minHookStatusName(MH_STATUS status) noexcept
         {
             const auto* text = MH_StatusToString(status);
             return text ? text : "MH_UNKNOWN_STATUS";
         }
 
-        void rollbackDetours(std::array<MethodDetour, 11>& detours) noexcept
+        void rollbackDetours(std::array<MethodDetour, 12>& detours) noexcept
         {
             methodHooksInstalled.store(false, std::memory_order_release);
             for (auto& detour : detours) {
@@ -1238,6 +1280,12 @@ namespace gpfix::render
                     "OMSetRenderTargets",
                     contextVtable[kOMSetRenderTargetsVtableIndex],
                     reinterpret_cast<void*>(&hookOMSetRenderTargets) },
+                MethodDetour{
+                    "OMSetRenderTargetsAndUnorderedAccessViews",
+                    contextVtable[
+                        kOMSetRenderTargetsAndUnorderedAccessViewsVtableIndex],
+                    reinterpret_cast<void*>(
+                        &hookOMSetRenderTargetsAndUnorderedAccessViews) },
             };
 
             auto& detours = methodDetours;
@@ -1312,6 +1360,10 @@ namespace gpfix::render
             originalOMSetRenderTargets =
                 reinterpret_cast<OMSetRenderTargetsFunction>(
                     detours[10].trampoline);
+            originalOMSetRenderTargetsAndUnorderedAccessViews =
+                reinterpret_cast<
+                    OMSetRenderTargetsAndUnorderedAccessViewsFunction>(
+                    detours[11].trampoline);
             for (const auto& detour : detours) {
                 const auto status = MH_QueueEnableHook(detour.target);
                 if (status != MH_OK) {
@@ -1351,7 +1403,7 @@ namespace gpfix::render
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified eleven-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
+                "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::info(
                 "Surface-anchored cubemap correction is active for four exact live DFComposite permutations; stock SSLR blending and final composite output remain intact.");
             return true;
@@ -1527,6 +1579,8 @@ namespace gpfix::render
                                     frame.alternateShadowMap;
                                 const auto& depthTarget =
                                     frame.recentDepthTarget;
+                                const auto& shadowDepthTarget =
+                                    frame.shadowMapDepthTarget;
                                 const auto& producer = frame.producer;
                                 logging::info(
                                     "Focus-shadow frame {} execution={} layer={} t5=[srv={},resource={},present={},vf{}/dim{},mip{}+{},slice{}+{},rf{} {}x{} a{}] t4=[srv={},resource={},present={},vf{}/dim{},slice{}+{}].",
@@ -1573,6 +1627,30 @@ namespace gpfix::render
                                             alternateShadowMap.resourceOrdinal,
                                     depthTarget.resourceOrdinal != 0 &&
                                         depthTarget.resourceOrdinal ==
+                                            shadowMap.resourceOrdinal);
+                                const auto sourceAge =
+                                    depthTarget.sequence >=
+                                            shadowDepthTarget.sequence ?
+                                    depthTarget.sequence -
+                                        shadowDepthTarget.sequence :
+                                    0;
+                                logging::info(
+                                    "Focus-shadow frame {} sourceDepth sequence={} age={} resource={} present={} binds={} draws={} lastDraw={} view=vf{}/dim{} mip{} slice{}+{} matchesT5={}.",
+                                    frameIndex,
+                                    shadowDepthTarget.sequence,
+                                    sourceAge,
+                                    shadowDepthTarget.resourceOrdinal,
+                                    shadowDepthTarget.present,
+                                    shadowDepthTarget.bindCount,
+                                    shadowDepthTarget.drawCount,
+                                    shadowDepthTarget.lastDrawSequence,
+                                    shadowDepthTarget.viewFormat,
+                                    shadowDepthTarget.viewDimension,
+                                    shadowDepthTarget.mipSlice,
+                                    shadowDepthTarget.firstArraySlice,
+                                    shadowDepthTarget.viewArraySize,
+                                    shadowDepthTarget.resourceOrdinal != 0 &&
+                                        shadowDepthTarget.resourceOrdinal ==
                                             shadowMap.resourceOrdinal);
                                 logging::info(
                                     "Focus-shadow frame {} producer available={} valid={} capture={} basis=[{},{},{}|{},{},{}] current=[{},{},{}] lightA=[{},{},{}] lightB=[{},{},{}] range={}.",

@@ -23,9 +23,12 @@ function(gpfix_verify_probe_contract source_path)
       "0x027DE930"
       "0x027DF780"
       "kOMSetRenderTargetsVtableIndex = 33"
-      "std::array<MethodDetour, 11>"
+      "kOMSetRenderTargetsAndUnorderedAccessViewsVtableIndex = 34"
+      "std::array<MethodDetour, 12>"
       "hookOMSetRenderTargets"
+      "hookOMSetRenderTargetsAndUnorderedAccessViews"
       "diagnostics::observeFocusShadowDepthTarget(depthTarget)"
+      "diagnostics::observeFocusShadowDepthDraw()"
       "stock SSLR blending and final composite output remain intact"
       "recordPixelExecution"
       "recordComputeExecution")
