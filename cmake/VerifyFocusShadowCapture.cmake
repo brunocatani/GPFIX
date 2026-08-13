@@ -32,6 +32,7 @@ function(gpfix_verify_focus_shadow_capture
       "D3D11_USAGE_STAGING"
       "D3D11_CPU_ACCESS_READ"
       "D3D11_MAP_FLAG_DO_NOT_WAIT"
+      "description.ByteWidth >= requiredBytes"
       "PSGetConstantBuffers"
       "CopyResource"
       "CapturePhase::copyIssued"

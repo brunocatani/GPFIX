@@ -75,14 +75,18 @@ namespace gpfix::diagnostics
 
         [[nodiscard]] bool validConstantBuffer(
             ID3D11Buffer* buffer,
-            const UINT expectedBytes,
+            const UINT requiredBytes,
             D3D11_BUFFER_DESC& description) noexcept
         {
             if (!buffer) {
                 return false;
             }
             buffer->GetDesc(&description);
-            return description.ByteWidth == expectedBytes &&
+            // Bethesda can bind a backing allocation larger than the range
+            // declared by this shader. The shader still addresses the
+            // declared prefix, so require that complete window while staging
+            // the source allocation at its native ByteWidth.
+            return description.ByteWidth >= requiredBytes &&
                 (description.BindFlags & D3D11_BIND_CONSTANT_BUFFER) != 0;
         }
 
