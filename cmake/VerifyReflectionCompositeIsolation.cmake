@@ -35,9 +35,9 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "kStockConditionalPositionReconstruction"
       "kConditionalCyclopeanOriginCorrection"
       "kStockRegularReflectionDot"
-      "kRegularConstantNormal"
+      "kRegularConstantIncident"
       "kStockConditionalReflectionDot"
-      "kConditionalConstantNormal"
+      "kConditionalConstantIncident"
       "kStockSslrAlphaBlend"
       "kStockFinalCompositeOutput"
       "kRawCubemapFinalOutput"
@@ -57,7 +57,7 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "0xBF800000u"
       "0x05000036u"
       "0x00102072u"
-      "patchStockReflectionCompositeConstantNormalCubemap"
+      "patchStockReflectionCompositeConstantIncidentCubemap"
       "recomputeDxbcChecksum(candidate)"
       "patchedBytecode.clear()")
     string(FIND

@@ -1308,7 +1308,7 @@ namespace gpfix::render
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::warn(
-                "CONSTANT-NORMAL CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations retain the corrected eye origin and live incident vector, replace only the decoded G-buffer normal with view-space (0,0,-1), then write processed cube RGB directly with SSLR and later output modulation excluded.");
+                "CONSTANT-INCIDENT CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations retain the corrected eye origin and decoded G-buffer normal, replace only the incident vector with view-space (0,0,-1), then write processed cube RGB directly with SSLR and later output modulation excluded.");
             return true;
         }
 

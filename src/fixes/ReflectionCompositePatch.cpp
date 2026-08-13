@@ -177,8 +177,8 @@ namespace gpfix::fixes
 
         // The final dot product between the live incident vector and the
         // decoded G-buffer normal. Inserting immediately before this exact
-        // instruction keeps every incident-vector operation live while
-        // replacing only the normal input.
+        // instruction keeps the sampled normal live while replacing only the
+        // incident-vector input.
         constexpr std::array<std::uint32_t, 7> kStockRegularReflectionDot{
             0x07000010u,
             0x00100042u,
@@ -189,16 +189,16 @@ namespace gpfix::fixes
             0x0000000Au,
         };
 
-        // mov r10.xyz, l(0, 0, -1, 0)
-        constexpr std::array<std::uint32_t, 8> kRegularConstantNormal{
+        // mov r4.xyw, l(0, 0, 0, -1)
+        constexpr std::array<std::uint32_t, 8> kRegularConstantIncident{
             0x08000036u,
-            0x00100072u,
-            0x0000000Au,
+            0x001000B2u,
+            0x00000004u,
             0x00004002u,
             0x00000000u,
             0x00000000u,
-            0xBF800000u,
             0x00000000u,
+            0xBF800000u,
         };
 
         constexpr std::array<std::uint32_t, 7>
@@ -212,11 +212,11 @@ namespace gpfix::fixes
                 0x00000007u,
             };
 
-        // mov r7.xyz, l(0, 0, -1, 0)
-        constexpr std::array<std::uint32_t, 8> kConditionalConstantNormal{
+        // mov r6.xyz, l(0, 0, -1, 0)
+        constexpr std::array<std::uint32_t, 8> kConditionalConstantIncident{
             0x08000036u,
             0x00100072u,
-            0x00000007u,
+            0x00000006u,
             0x00004002u,
             0x00000000u,
             0x00000000u,
@@ -488,7 +488,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeConstantNormalCubemap(
+    bool patchStockReflectionCompositeConstantIncidentCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -620,8 +620,8 @@ namespace gpfix::fixes
                         kStockSslrAlphaBlend.size());
                 words.insert(
                     words.begin() + *regularReflectionDotPosition,
-                    kRegularConstantNormal.begin(),
-                    kRegularConstantNormal.end());
+                    kRegularConstantIncident.begin(),
+                    kRegularConstantIncident.end());
                 words.insert(
                     words.begin() + *regularReconstructionPosition +
                         kStockRegularPositionReconstruction.size(),
@@ -670,8 +670,8 @@ namespace gpfix::fixes
                     kConditionalCubemapStage.end());
                 words.insert(
                     words.begin() + *conditionalReflectionDotPosition,
-                    kConditionalConstantNormal.begin(),
-                    kConditionalConstantNormal.end());
+                    kConditionalConstantIncident.begin(),
+                    kConditionalConstantIncident.end());
                 words.insert(
                     words.begin() + *conditionalReconstructionPosition +
                         kStockConditionalPositionReconstruction.size(),
