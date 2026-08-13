@@ -12,7 +12,7 @@ namespace gpfix::diagnostics
 {
     inline constexpr std::size_t kFocusShadowDFLightRegisterCount = 46;
     inline constexpr std::size_t kFocusShadowStereoRegisterCount = 1;
-    inline constexpr std::size_t kFocusShadowCameraRegisterCount = 51;
+    inline constexpr std::size_t kFocusShadowCameraRegisterCount = 48;
 
     using FocusShadowRegister = std::array<float, 4>;
 

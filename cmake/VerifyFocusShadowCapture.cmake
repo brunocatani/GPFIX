@@ -18,7 +18,7 @@ function(gpfix_verify_focus_shadow_capture
       "0xC02418F2u"
       "isStockFocusShadowPixel"
       "kFocusShadowDFLightRegisterCount = 46"
-      "kFocusShadowCameraRegisterCount = 51")
+      "kFocusShadowCameraRegisterCount = 48")
     string(FIND "${header_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
