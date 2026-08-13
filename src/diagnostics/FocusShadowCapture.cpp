@@ -178,7 +178,7 @@ namespace gpfix::diagnostics
                 !finiteRegisters(resources.stereoValues, { 0 }) ||
                 !finiteRegisters(
                     resources.cameraValues,
-                    { 32, 33, 34, 35, 40, 41, 42, 43 })) {
+                    { 32, 33, 34, 35, 36, 37, 38, 39 })) {
                 return false;
             }
 

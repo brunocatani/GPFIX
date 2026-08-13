@@ -49,7 +49,11 @@ function(gpfix_verify_focus_shadow_capture
       "diagnostics::isStockFocusShadowPixel(record->identity)"
       "diagnostics::advanceFocusShadowCapture(context)"
       "diagnostics::focusShadowCaptureSnapshot()"
-      "Focus-shadow GPU packet")
+      "Focus-shadow GPU packet"
+      "regular eye0 b12[32..35]"
+      "regular eye1 b12[36..39]"
+      "alternate eye0 b12[40..43]"
+      "alternate eye1 b12[44..47]")
     string(FIND "${probe_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
