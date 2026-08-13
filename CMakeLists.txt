@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.5.7)
+set(VERSION 0.5.8)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)

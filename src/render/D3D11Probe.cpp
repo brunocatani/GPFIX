@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <limits>
 #include <string>
 
@@ -1481,6 +1482,24 @@ namespace gpfix::render
                                     focusCapture.frames[frameIndex];
                                 const auto& b2 = frame.dflight;
                                 const auto& b12 = frame.camera;
+                                const auto& shadowMap = frame.shadowMap;
+                                logging::info(
+                                    "Focus-shadow frame {} execution={} layer={} resource={} present={} view=vf{}/dim{} mip{}+{} slice{}+{} texture=rf{} {}x{} a{}.",
+                                    frameIndex,
+                                    frame.executionOrdinal,
+                                    b2[11][1],
+                                    shadowMap.ordinal,
+                                    shadowMap.present,
+                                    shadowMap.viewFormat,
+                                    shadowMap.viewDimension,
+                                    shadowMap.mostDetailedMip,
+                                    shadowMap.mipLevels,
+                                    shadowMap.firstArraySlice,
+                                    shadowMap.viewArraySize,
+                                    shadowMap.resourceFormat,
+                                    shadowMap.width,
+                                    shadowMap.height,
+                                    shadowMap.resourceArraySize);
                                 logging::info(
                                     "Focus-shadow frame {} valid={} light eye0=[{},{},{},{}|{},{},{},{}|{},{},{},{}] eye1W=[{},{},{}] deltaW=[{},{},{}].",
                                     frameIndex,
@@ -1492,6 +1511,25 @@ namespace gpfix::render
                                     b2[25][3] - b2[13][3],
                                     b2[26][3] - b2[14][3],
                                     b2[27][3] - b2[15][3]);
+                                auto layerRegister = std::size_t{ 38 };
+                                const auto roundedLayer =
+                                    std::round(b2[11][1]);
+                                if (std::isfinite(roundedLayer) &&
+                                    roundedLayer >= 0.0F &&
+                                    roundedLayer <= 3.0F) {
+                                    layerRegister += static_cast<std::size_t>(
+                                        roundedLayer);
+                                }
+                                logging::info(
+                                    "Focus-shadow frame {} parameters r37=[{},{},{},{}] layer=[{},{},{},{}] r42=[{},{},{},{}] r45=[{},{},{},{}].",
+                                    frameIndex,
+                                    b2[37][0], b2[37][1], b2[37][2], b2[37][3],
+                                    b2[layerRegister][0],
+                                    b2[layerRegister][1],
+                                    b2[layerRegister][2],
+                                    b2[layerRegister][3],
+                                    b2[42][0], b2[42][1], b2[42][2], b2[42][3],
+                                    b2[45][0], b2[45][1], b2[45][2], b2[45][3]);
                                 logging::info(
                                     "Focus-shadow frame {} viewRotation=[{},{},{}|{},{},{}|{},{},{}].",
                                     frameIndex,

@@ -16,9 +16,25 @@ namespace gpfix::diagnostics
     // 85-row native camera allocation. Rows 59/60 are the two live eye
     // origins, so the temporal audit retains the complete allocation.
     inline constexpr std::size_t kFocusShadowCameraRegisterCount = 85;
-    inline constexpr std::size_t kFocusShadowCaptureFrameCount = 8;
+    inline constexpr std::size_t kFocusShadowCaptureFrameCount = 12;
 
     using FocusShadowRegister = std::array<float, 4>;
+
+    struct FocusShadowResourceBinding
+    {
+        bool present{};
+        std::uint32_t ordinal{};
+        std::uint32_t viewFormat{};
+        std::uint32_t viewDimension{};
+        std::uint32_t mostDetailedMip{};
+        std::uint32_t mipLevels{};
+        std::uint32_t firstArraySlice{};
+        std::uint32_t viewArraySize{};
+        std::uint32_t resourceFormat{};
+        std::uint32_t width{};
+        std::uint32_t height{};
+        std::uint32_t resourceArraySize{};
+    };
 
     struct FocusShadowIdentity
     {
@@ -53,6 +69,8 @@ namespace gpfix::diagnostics
     struct FocusShadowCaptureFrame
     {
         bool valid{};
+        std::uint64_t executionOrdinal{};
+        FocusShadowResourceBinding shadowMap{};
         std::array<FocusShadowRegister,
             kFocusShadowDFLightRegisterCount>
             dflight{};

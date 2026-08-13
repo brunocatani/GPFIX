@@ -19,7 +19,9 @@ function(gpfix_verify_focus_shadow_capture
       "isStockFocusShadowPixel"
       "kFocusShadowDFLightRegisterCount = 46"
       "kFocusShadowCameraRegisterCount = 85"
-      "kFocusShadowCaptureFrameCount = 8")
+      "kFocusShadowCaptureFrameCount = 12"
+      "FocusShadowResourceBinding"
+      "executionOrdinal")
     string(FIND "${header_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -35,10 +37,14 @@ function(gpfix_verify_focus_shadow_capture
       "D3D11_MAP_FLAG_DO_NOT_WAIT"
       "description.ByteWidth >= requiredBytes"
       "PSGetConstantBuffers"
+      "PSGetShaderResources"
+      "kShadowMapResourceSlot = 5"
+      "identifyShadowMap"
+      "D3D11_SRV_DIMENSION_TEXTURE2DARRAY"
       "CopyResource"
       "CapturePhase::copyIssued"
       "CapturePhase::cooldown"
-      "kExecutionsBetweenFrames = 30"
+      "kExecutionsBetweenFrames = 12"
       "CapturePhase::complete")
     string(FIND "${capture_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -53,7 +59,9 @@ function(gpfix_verify_focus_shadow_capture
       "diagnostics::advanceFocusShadowCapture(context)"
       "diagnostics::focusShadowCaptureSnapshot()"
       "Focus-shadow temporal capture"
+      "Focus-shadow frame {} execution={} layer={} resource={}"
       "Focus-shadow frame {} valid={} light eye0"
+      "Focus-shadow frame {} parameters r37="
       "Focus-shadow frame {} viewRotation"
       "Focus-shadow frame {} eyeOrigins")
     string(FIND "${probe_text}" "${required_text}" found_at)

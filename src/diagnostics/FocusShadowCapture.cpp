@@ -19,6 +19,7 @@ namespace gpfix::diagnostics
         constexpr UINT kDFLightConstantBufferSlot = 2;
         constexpr UINT kStereoConstantBufferSlot = 8;
         constexpr UINT kCameraConstantBufferSlot = 12;
+        constexpr UINT kShadowMapResourceSlot = 5;
         constexpr UINT kDFLightConstantBufferBytes =
             kFocusShadowDFLightRegisterCount * sizeof(FocusShadowRegister);
         constexpr UINT kStereoConstantBufferBytes =
@@ -26,7 +27,8 @@ namespace gpfix::diagnostics
         constexpr UINT kCameraConstantBufferBytes =
             kFocusShadowCameraRegisterCount * sizeof(FocusShadowRegister);
         constexpr std::uint8_t kAllBuffersReady = 0b111;
-        constexpr std::uint32_t kExecutionsBetweenFrames = 30;
+        constexpr std::uint32_t kExecutionsBetweenFrames = 12;
+        constexpr std::size_t kTrackedShadowMapCount = 8;
 
         enum class CapturePhase : std::uint8_t
         {
@@ -53,6 +55,8 @@ namespace gpfix::diagnostics
             std::array<FocusShadowRegister,
                 kFocusShadowCameraRegisterCount>
                 cameraValues{};
+            std::uint64_t executionOrdinal{};
+            FocusShadowResourceBinding shadowMap{};
         };
 
         CaptureResources captureResources;
@@ -68,6 +72,83 @@ namespace gpfix::diagnostics
         std::array<FocusShadowCaptureFrame,
             kFocusShadowCaptureFrameCount>
             capturedFrames{};
+        std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>,
+            kTrackedShadowMapCount>
+            trackedShadowMaps{};
+        std::size_t trackedShadowMapCount{};
+
+        [[nodiscard]] std::uint32_t identifyShadowMap(
+            ID3D11ShaderResourceView* view) noexcept
+        {
+            if (!view) {
+                return 0;
+            }
+            for (std::size_t index = 0; index < trackedShadowMapCount;
+                 ++index) {
+                if (trackedShadowMaps[index].Get() == view) {
+                    return static_cast<std::uint32_t>(index + 1);
+                }
+            }
+            if (trackedShadowMapCount >= trackedShadowMaps.size()) {
+                return 0xFFFFFFFFu;
+            }
+            trackedShadowMaps[trackedShadowMapCount] = view;
+            ++trackedShadowMapCount;
+            return static_cast<std::uint32_t>(trackedShadowMapCount);
+        }
+
+        [[nodiscard]] FocusShadowResourceBinding describeShadowMap(
+            ID3D11ShaderResourceView* view) noexcept
+        {
+            FocusShadowResourceBinding output;
+            if (!view) {
+                return output;
+            }
+            output.present = true;
+            output.ordinal = identifyShadowMap(view);
+
+            D3D11_SHADER_RESOURCE_VIEW_DESC viewDescription{};
+            view->GetDesc(&viewDescription);
+            output.viewFormat = static_cast<std::uint32_t>(
+                viewDescription.Format);
+            output.viewDimension = static_cast<std::uint32_t>(
+                viewDescription.ViewDimension);
+            if (viewDescription.ViewDimension ==
+                D3D11_SRV_DIMENSION_TEXTURE2DARRAY) {
+                output.mostDetailedMip =
+                    viewDescription.Texture2DArray.MostDetailedMip;
+                output.mipLevels = viewDescription.Texture2DArray.MipLevels;
+                output.firstArraySlice =
+                    viewDescription.Texture2DArray.FirstArraySlice;
+                output.viewArraySize =
+                    viewDescription.Texture2DArray.ArraySize;
+            }
+
+            ID3D11Resource* acquiredResource{};
+            view->GetResource(&acquiredResource);
+            Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+            resource.Attach(acquiredResource);
+            if (!resource) {
+                return output;
+            }
+            D3D11_RESOURCE_DIMENSION dimension{};
+            resource->GetType(&dimension);
+            if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+                return output;
+            }
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+            if (FAILED(resource.As(&texture))) {
+                return output;
+            }
+            D3D11_TEXTURE2D_DESC resourceDescription{};
+            texture->GetDesc(&resourceDescription);
+            output.resourceFormat = static_cast<std::uint32_t>(
+                resourceDescription.Format);
+            output.width = resourceDescription.Width;
+            output.height = resourceDescription.Height;
+            output.resourceArraySize = resourceDescription.ArraySize;
+            return output;
+        }
 
         [[nodiscard]] bool validConstantBuffer(
             ID3D11Buffer* buffer,
@@ -159,10 +240,19 @@ namespace gpfix::diagnostics
         [[nodiscard]] bool validCapture(
             const CaptureResources& resources) noexcept
         {
+            if (!resources.shadowMap.present ||
+                resources.shadowMap.ordinal == 0 ||
+                resources.shadowMap.ordinal == 0xFFFFFFFFu ||
+                resources.shadowMap.viewDimension !=
+                    D3D11_SRV_DIMENSION_TEXTURE2DARRAY ||
+                resources.shadowMap.viewArraySize == 0) {
+                return false;
+            }
             const auto layer = resources.dflightValues[11][1];
             const auto roundedLayer = std::round(layer);
             if (!std::isfinite(layer) || roundedLayer != layer ||
-                layer < 0.0f || layer > 3.0f) {
+                layer < 0.0f ||
+                layer >= resources.shadowMap.viewArraySize) {
                 return false;
             }
             const auto layerRegister =
@@ -208,6 +298,7 @@ namespace gpfix::diagnostics
             ID3D11Buffer* acquiredDFLight{};
             ID3D11Buffer* acquiredStereo{};
             ID3D11Buffer* acquiredCamera{};
+            ID3D11ShaderResourceView* acquiredShadowMap{};
             context->PSGetConstantBuffers(
                 kDFLightConstantBufferSlot,
                 1,
@@ -220,12 +311,23 @@ namespace gpfix::diagnostics
                 kCameraConstantBufferSlot,
                 1,
                 &acquiredCamera);
+            context->PSGetShaderResources(
+                kShadowMapResourceSlot,
+                1,
+                &acquiredShadowMap);
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeDFLight;
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeStereo;
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeCamera;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> nativeShadowMap;
             nativeDFLight.Attach(acquiredDFLight);
             nativeStereo.Attach(acquiredStereo);
             nativeCamera.Attach(acquiredCamera);
+            nativeShadowMap.Attach(acquiredShadowMap);
+
+            captureResources.executionOrdinal =
+                captureAttempts.load(std::memory_order_relaxed);
+            captureResources.shadowMap = describeShadowMap(
+                nativeShadowMap.Get());
 
             D3D11_BUFFER_DESC dflightDescription{};
             D3D11_BUFFER_DESC stereoDescription{};
@@ -364,6 +466,8 @@ namespace gpfix::diagnostics
                 return;
             }
             auto& frame = capturedFrames[frameIndex];
+            frame.executionOrdinal = captureResources.executionOrdinal;
+            frame.shadowMap = captureResources.shadowMap;
             frame.dflight = captureResources.dflightValues;
             frame.stereo = captureResources.stereoValues;
             frame.camera = captureResources.cameraValues;
