@@ -75,6 +75,11 @@ namespace gpfix::render
             ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
         using DispatchFunction = void(STDMETHODCALLTYPE*)(
             ID3D11DeviceContext*, UINT, UINT, UINT);
+        using OMSetRenderTargetsFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*,
+            UINT,
+            ID3D11RenderTargetView* const*,
+            ID3D11DepthStencilView*);
 
         // ID3D11Device and ID3D11DeviceContext ABI indices, verified against
         // the local Windows SDK d3d11.h declarations used by this build.
@@ -86,6 +91,7 @@ namespace gpfix::render
         constexpr std::size_t kDrawVtableIndex = 13;
         constexpr std::size_t kDrawIndexedInstancedVtableIndex = 20;
         constexpr std::size_t kDrawInstancedVtableIndex = 21;
+        constexpr std::size_t kOMSetRenderTargetsVtableIndex = 33;
         constexpr std::size_t kDispatchVtableIndex = 41;
         constexpr std::size_t kCSSetShaderVtableIndex = 69;
 
@@ -118,6 +124,7 @@ namespace gpfix::render
         DrawIndexedInstancedFunction originalDrawIndexedInstanced{};
         DrawInstancedFunction originalDrawInstanced{};
         DispatchFunction originalDispatch{};
+        OMSetRenderTargetsFunction originalOMSetRenderTargets{};
         std::atomic_bool importInstalled{};
         std::atomic_bool deviceCaptured{};
         std::atomic_bool methodHooksInstalled{};
@@ -144,7 +151,7 @@ namespace gpfix::render
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
-        std::array<MethodDetour, 10> methodDetours{};
+        std::array<MethodDetour, 11> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
 
@@ -1123,13 +1130,29 @@ namespace gpfix::render
             }
         }
 
+        void STDMETHODCALLTYPE hookOMSetRenderTargets(
+            ID3D11DeviceContext* context,
+            UINT renderTargetViewCount,
+            ID3D11RenderTargetView* const* renderTargetViews,
+            ID3D11DepthStencilView* depthTarget) noexcept
+        {
+            diagnostics::observeFocusShadowDepthTarget(depthTarget);
+            if (originalOMSetRenderTargets) {
+                originalOMSetRenderTargets(
+                    context,
+                    renderTargetViewCount,
+                    renderTargetViews,
+                    depthTarget);
+            }
+        }
+
         [[nodiscard]] const char* minHookStatusName(MH_STATUS status) noexcept
         {
             const auto* text = MH_StatusToString(status);
             return text ? text : "MH_UNKNOWN_STATUS";
         }
 
-        void rollbackDetours(std::array<MethodDetour, 10>& detours) noexcept
+        void rollbackDetours(std::array<MethodDetour, 11>& detours) noexcept
         {
             methodHooksInstalled.store(false, std::memory_order_release);
             for (auto& detour : detours) {
@@ -1211,6 +1234,10 @@ namespace gpfix::render
                     "Dispatch",
                     contextVtable[kDispatchVtableIndex],
                     reinterpret_cast<void*>(&hookDispatch) },
+                MethodDetour{
+                    "OMSetRenderTargets",
+                    contextVtable[kOMSetRenderTargetsVtableIndex],
+                    reinterpret_cast<void*>(&hookOMSetRenderTargets) },
             };
 
             auto& detours = methodDetours;
@@ -1282,6 +1309,9 @@ namespace gpfix::render
                     detours[8].trampoline);
             originalDispatch =
                 reinterpret_cast<DispatchFunction>(detours[9].trampoline);
+            originalOMSetRenderTargets =
+                reinterpret_cast<OMSetRenderTargetsFunction>(
+                    detours[10].trampoline);
             for (const auto& detour : detours) {
                 const auto status = MH_QueueEnableHook(detour.target);
                 if (status != MH_OK) {
@@ -1321,7 +1351,7 @@ namespace gpfix::render
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
+                "Installed and ownership-verified eleven-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::info(
                 "Surface-anchored cubemap correction is active for four exact live DFComposite permutations; stock SSLR blending and final composite output remain intact.");
             return true;
@@ -1493,13 +1523,18 @@ namespace gpfix::render
                                 const auto& b2 = frame.dflight;
                                 const auto& b12 = frame.camera;
                                 const auto& shadowMap = frame.shadowMap;
+                                const auto& alternateShadowMap =
+                                    frame.alternateShadowMap;
+                                const auto& depthTarget =
+                                    frame.recentDepthTarget;
                                 const auto& producer = frame.producer;
                                 logging::info(
-                                    "Focus-shadow frame {} execution={} layer={} resource={} present={} view=vf{}/dim{} mip{}+{} slice{}+{} texture=rf{} {}x{} a{}.",
+                                    "Focus-shadow frame {} execution={} layer={} t5=[srv={},resource={},present={},vf{}/dim{},mip{}+{},slice{}+{},rf{} {}x{} a{}] t4=[srv={},resource={},present={},vf{}/dim{},slice{}+{}].",
                                     frameIndex,
                                     frame.executionOrdinal,
                                     b2[11][1],
                                     shadowMap.ordinal,
+                                    shadowMap.resourceOrdinal,
                                     shadowMap.present,
                                     shadowMap.viewFormat,
                                     shadowMap.viewDimension,
@@ -1510,7 +1545,35 @@ namespace gpfix::render
                                     shadowMap.resourceFormat,
                                     shadowMap.width,
                                     shadowMap.height,
-                                    shadowMap.resourceArraySize);
+                                    shadowMap.resourceArraySize,
+                                    alternateShadowMap.ordinal,
+                                    alternateShadowMap.resourceOrdinal,
+                                    alternateShadowMap.present,
+                                    alternateShadowMap.viewFormat,
+                                    alternateShadowMap.viewDimension,
+                                    alternateShadowMap.firstArraySlice,
+                                    alternateShadowMap.viewArraySize);
+                                logging::info(
+                                    "Focus-shadow frame {} recentDepth sequence={} resource={} present={} view=vf{}/dim{} mip{} slice{}+{} texture=rf{} {}x{} a{} matches=[t4={},t5={}].",
+                                    frameIndex,
+                                    depthTarget.sequence,
+                                    depthTarget.resourceOrdinal,
+                                    depthTarget.present,
+                                    depthTarget.viewFormat,
+                                    depthTarget.viewDimension,
+                                    depthTarget.mipSlice,
+                                    depthTarget.firstArraySlice,
+                                    depthTarget.viewArraySize,
+                                    depthTarget.resourceFormat,
+                                    depthTarget.width,
+                                    depthTarget.height,
+                                    depthTarget.resourceArraySize,
+                                    depthTarget.resourceOrdinal != 0 &&
+                                        depthTarget.resourceOrdinal ==
+                                            alternateShadowMap.resourceOrdinal,
+                                    depthTarget.resourceOrdinal != 0 &&
+                                        depthTarget.resourceOrdinal ==
+                                            shadowMap.resourceOrdinal);
                                 logging::info(
                                     "Focus-shadow frame {} producer available={} valid={} capture={} basis=[{},{},{}|{},{},{}] current=[{},{},{}] lightA=[{},{},{}] lightB=[{},{},{}] range={}.",
                                     frameIndex,

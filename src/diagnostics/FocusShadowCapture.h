@@ -7,6 +7,7 @@
 #include <cstdint>
 
 struct ID3D11DeviceContext;
+struct ID3D11DepthStencilView;
 
 namespace gpfix::diagnostics
 {
@@ -24,10 +25,27 @@ namespace gpfix::diagnostics
     {
         bool present{};
         std::uint32_t ordinal{};
+        std::uint32_t resourceOrdinal{};
         std::uint32_t viewFormat{};
         std::uint32_t viewDimension{};
         std::uint32_t mostDetailedMip{};
         std::uint32_t mipLevels{};
+        std::uint32_t firstArraySlice{};
+        std::uint32_t viewArraySize{};
+        std::uint32_t resourceFormat{};
+        std::uint32_t width{};
+        std::uint32_t height{};
+        std::uint32_t resourceArraySize{};
+    };
+
+    struct FocusShadowDepthTarget
+    {
+        bool present{};
+        std::uint64_t sequence{};
+        std::uint32_t resourceOrdinal{};
+        std::uint32_t viewFormat{};
+        std::uint32_t viewDimension{};
+        std::uint32_t mipSlice{};
         std::uint32_t firstArraySlice{};
         std::uint32_t viewArraySize{};
         std::uint32_t resourceFormat{};
@@ -88,6 +106,8 @@ namespace gpfix::diagnostics
         bool valid{};
         std::uint64_t executionOrdinal{};
         FocusShadowResourceBinding shadowMap{};
+        FocusShadowResourceBinding alternateShadowMap{};
+        FocusShadowDepthTarget recentDepthTarget{};
         FocusShadowProducerSnapshot producer{};
         std::array<FocusShadowRegister,
             kFocusShadowDFLightRegisterCount>
@@ -127,6 +147,11 @@ namespace gpfix::diagnostics
     // boundary. The target RVA and entry bytes are exact Fallout4VR 1.2.72
     // identities verified against the local executable.
     [[nodiscard]] bool installFocusShadowProducerCapture() noexcept;
+
+    // Called from the exact SDK-verified OMSetRenderTargets boundary. Only
+    // matching 8192x8192x4 shadow-array depth targets are retained.
+    void observeFocusShadowDepthTarget(
+        ID3D11DepthStencilView* depthTarget) noexcept;
 
     [[nodiscard]] FocusShadowCaptureSnapshot
         focusShadowCaptureSnapshot() noexcept;

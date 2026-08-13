@@ -19,7 +19,11 @@ namespace gpfix::diagnostics
         constexpr UINT kDFLightConstantBufferSlot = 2;
         constexpr UINT kStereoConstantBufferSlot = 8;
         constexpr UINT kCameraConstantBufferSlot = 12;
+        constexpr UINT kAlternateShadowMapResourceSlot = 4;
         constexpr UINT kShadowMapResourceSlot = 5;
+        static_assert(
+            kAlternateShadowMapResourceSlot + 1 ==
+            kShadowMapResourceSlot);
         constexpr UINT kDFLightConstantBufferBytes =
             kFocusShadowDFLightRegisterCount * sizeof(FocusShadowRegister);
         constexpr UINT kStereoConstantBufferBytes =
@@ -29,6 +33,7 @@ namespace gpfix::diagnostics
         constexpr std::uint8_t kAllBuffersReady = 0b111;
         constexpr std::uint32_t kExecutionsBetweenFrames = 12;
         constexpr std::size_t kTrackedShadowMapCount = 8;
+        constexpr std::size_t kTrackedShadowTextureCount = 8;
         constexpr std::uintptr_t kFocusShadowProducerRva = 0x29126C0;
         constexpr std::array<std::uint8_t, 24>
             kFocusShadowProducerEntry{
@@ -76,6 +81,8 @@ namespace gpfix::diagnostics
                 cameraValues{};
             std::uint64_t executionOrdinal{};
             FocusShadowResourceBinding shadowMap{};
+            FocusShadowResourceBinding alternateShadowMap{};
+            FocusShadowDepthTarget recentDepthTarget{};
             FocusShadowProducerSnapshot producer{};
         };
 
@@ -96,6 +103,14 @@ namespace gpfix::diagnostics
             kTrackedShadowMapCount>
             trackedShadowMaps{};
         std::size_t trackedShadowMapCount{};
+        std::array<Microsoft::WRL::ComPtr<ID3D11Resource>,
+            kTrackedShadowTextureCount>
+            trackedShadowTextures{};
+        std::size_t trackedShadowTextureCount{};
+        std::atomic_flag shadowTextureWriter = ATOMIC_FLAG_INIT;
+        std::atomic_flag depthTargetWriter = ATOMIC_FLAG_INIT;
+        std::atomic_uint64_t depthTargetSequence{};
+        FocusShadowDepthTarget latestDepthTarget{};
         FocusShadowProducerFunction originalFocusShadowProducer{};
         void* focusShadowProducerTarget{};
         std::atomic_bool focusShadowProducerInstalled{};
@@ -304,6 +319,41 @@ namespace gpfix::diagnostics
             return static_cast<std::uint32_t>(trackedShadowMapCount);
         }
 
+        [[nodiscard]] std::uint32_t identifyShadowTexture(
+            ID3D11Resource* resource) noexcept
+        {
+            if (!resource) {
+                return 0;
+            }
+            if (shadowTextureWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                return 0xFFFFFFFFu;
+            }
+            std::uint32_t ordinal{};
+            for (std::size_t index = 0;
+                 index < trackedShadowTextureCount;
+                 ++index) {
+                if (trackedShadowTextures[index].Get() == resource) {
+                    ordinal = static_cast<std::uint32_t>(index + 1);
+                    break;
+                }
+            }
+            if (ordinal == 0) {
+                if (trackedShadowTextureCount <
+                    trackedShadowTextures.size()) {
+                    trackedShadowTextures[trackedShadowTextureCount] =
+                        resource;
+                    ++trackedShadowTextureCount;
+                    ordinal = static_cast<std::uint32_t>(
+                        trackedShadowTextureCount);
+                } else {
+                    ordinal = 0xFFFFFFFFu;
+                }
+            }
+            shadowTextureWriter.clear(std::memory_order_release);
+            return ordinal;
+        }
+
         [[nodiscard]] FocusShadowResourceBinding describeShadowMap(
             ID3D11ShaderResourceView* view) noexcept
         {
@@ -338,6 +388,7 @@ namespace gpfix::diagnostics
             if (!resource) {
                 return output;
             }
+            output.resourceOrdinal = identifyShadowTexture(resource.Get());
             D3D11_RESOURCE_DIMENSION dimension{};
             resource->GetType(&dimension);
             if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
@@ -354,6 +405,19 @@ namespace gpfix::diagnostics
             output.width = resourceDescription.Width;
             output.height = resourceDescription.Height;
             output.resourceArraySize = resourceDescription.ArraySize;
+            return output;
+        }
+
+        [[nodiscard]] FocusShadowDepthTarget
+            focusShadowDepthTargetSnapshot() noexcept
+        {
+            FocusShadowDepthTarget output;
+            if (depthTargetWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                return output;
+            }
+            output = latestDepthTarget;
+            depthTargetWriter.clear(std::memory_order_release);
             return output;
         }
 
@@ -452,6 +516,8 @@ namespace gpfix::diagnostics
                 !resources.shadowMap.present ||
                 resources.shadowMap.ordinal == 0 ||
                 resources.shadowMap.ordinal == 0xFFFFFFFFu ||
+                resources.shadowMap.resourceOrdinal == 0 ||
+                resources.shadowMap.resourceOrdinal == 0xFFFFFFFFu ||
                 resources.shadowMap.viewDimension !=
                     D3D11_SRV_DIMENSION_TEXTURE2DARRAY ||
                 resources.shadowMap.viewArraySize == 0) {
@@ -507,7 +573,7 @@ namespace gpfix::diagnostics
             ID3D11Buffer* acquiredDFLight{};
             ID3D11Buffer* acquiredStereo{};
             ID3D11Buffer* acquiredCamera{};
-            ID3D11ShaderResourceView* acquiredShadowMap{};
+            std::array<ID3D11ShaderResourceView*, 2> acquiredShadowMaps{};
             context->PSGetConstantBuffers(
                 kDFLightConstantBufferSlot,
                 1,
@@ -521,22 +587,29 @@ namespace gpfix::diagnostics
                 1,
                 &acquiredCamera);
             context->PSGetShaderResources(
-                kShadowMapResourceSlot,
-                1,
-                &acquiredShadowMap);
+                kAlternateShadowMapResourceSlot,
+                static_cast<UINT>(acquiredShadowMaps.size()),
+                acquiredShadowMaps.data());
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeDFLight;
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeStereo;
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeCamera;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
+                nativeAlternateShadowMap;
             Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> nativeShadowMap;
             nativeDFLight.Attach(acquiredDFLight);
             nativeStereo.Attach(acquiredStereo);
             nativeCamera.Attach(acquiredCamera);
-            nativeShadowMap.Attach(acquiredShadowMap);
+            nativeAlternateShadowMap.Attach(acquiredShadowMaps[0]);
+            nativeShadowMap.Attach(acquiredShadowMaps[1]);
 
             captureResources.executionOrdinal =
                 captureAttempts.load(std::memory_order_relaxed);
             captureResources.shadowMap = describeShadowMap(
                 nativeShadowMap.Get());
+            captureResources.alternateShadowMap = describeShadowMap(
+                nativeAlternateShadowMap.Get());
+            captureResources.recentDepthTarget =
+                focusShadowDepthTargetSnapshot();
             captureResources.producer = focusShadowProducerSnapshot();
 
             D3D11_BUFFER_DESC dflightDescription{};
@@ -678,6 +751,9 @@ namespace gpfix::diagnostics
             auto& frame = capturedFrames[frameIndex];
             frame.executionOrdinal = captureResources.executionOrdinal;
             frame.shadowMap = captureResources.shadowMap;
+            frame.alternateShadowMap =
+                captureResources.alternateShadowMap;
+            frame.recentDepthTarget = captureResources.recentDepthTarget;
             frame.producer = captureResources.producer;
             frame.dflight = captureResources.dflightValues;
             frame.stereo = captureResources.stereoValues;
@@ -703,6 +779,67 @@ namespace gpfix::diagnostics
                     std::memory_order_release);
             }
         }
+    }
+
+    void observeFocusShadowDepthTarget(
+        ID3D11DepthStencilView* depthTarget) noexcept
+    {
+        if (!depthTarget) {
+            return;
+        }
+        D3D11_DEPTH_STENCIL_VIEW_DESC viewDescription{};
+        depthTarget->GetDesc(&viewDescription);
+        if (viewDescription.ViewDimension !=
+            D3D11_DSV_DIMENSION_TEXTURE2DARRAY) {
+            return;
+        }
+
+        ID3D11Resource* acquiredResource{};
+        depthTarget->GetResource(&acquiredResource);
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+        resource.Attach(acquiredResource);
+        if (!resource) {
+            return;
+        }
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        if (FAILED(resource.As(&texture))) {
+            return;
+        }
+        D3D11_TEXTURE2D_DESC resourceDescription{};
+        texture->GetDesc(&resourceDescription);
+        if (resourceDescription.Width != 8192 ||
+            resourceDescription.Height != 8192 ||
+            resourceDescription.ArraySize != 4 ||
+            resourceDescription.Format != DXGI_FORMAT_R16_TYPELESS) {
+            return;
+        }
+
+        FocusShadowDepthTarget candidate;
+        candidate.present = true;
+        candidate.sequence = depthTargetSequence.fetch_add(
+            1,
+            std::memory_order_relaxed) + 1;
+        candidate.resourceOrdinal = identifyShadowTexture(resource.Get());
+        candidate.viewFormat = static_cast<std::uint32_t>(
+            viewDescription.Format);
+        candidate.viewDimension = static_cast<std::uint32_t>(
+            viewDescription.ViewDimension);
+        candidate.mipSlice = viewDescription.Texture2DArray.MipSlice;
+        candidate.firstArraySlice =
+            viewDescription.Texture2DArray.FirstArraySlice;
+        candidate.viewArraySize =
+            viewDescription.Texture2DArray.ArraySize;
+        candidate.resourceFormat = static_cast<std::uint32_t>(
+            resourceDescription.Format);
+        candidate.width = resourceDescription.Width;
+        candidate.height = resourceDescription.Height;
+        candidate.resourceArraySize = resourceDescription.ArraySize;
+
+        if (depthTargetWriter.test_and_set(std::memory_order_acquire)) {
+            return;
+        }
+        latestDepthTarget = candidate;
+        depthTargetWriter.clear(std::memory_order_release);
     }
 
     void advanceFocusShadowCapture(ID3D11DeviceContext* context) noexcept

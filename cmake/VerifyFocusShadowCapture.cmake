@@ -21,8 +21,10 @@ function(gpfix_verify_focus_shadow_capture
       "kFocusShadowCameraRegisterCount = 85"
       "kFocusShadowCaptureFrameCount = 12"
       "FocusShadowResourceBinding"
+      "FocusShadowDepthTarget"
       "FocusShadowProducerSnapshot"
       "installFocusShadowProducerCapture"
+      "observeFocusShadowDepthTarget"
       "executionOrdinal")
     string(FIND "${header_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -41,7 +43,11 @@ function(gpfix_verify_focus_shadow_capture
       "PSGetConstantBuffers"
       "PSGetShaderResources"
       "kShadowMapResourceSlot = 5"
+      "kAlternateShadowMapResourceSlot = 4"
       "identifyShadowMap"
+      "identifyShadowTexture"
+      "DXGI_FORMAT_R16_TYPELESS"
+      "D3D11_DSV_DIMENSION_TEXTURE2DARRAY"
       "D3D11_SRV_DIMENSION_TEXTURE2DARRAY"
       "kFocusShadowProducerRva = 0x29126C0"
       "kFocusShadowProducerEntry"
@@ -73,7 +79,8 @@ function(gpfix_verify_focus_shadow_capture
       "diagnostics::installFocusShadowProducerCapture()"
       "diagnostics::focusShadowCaptureSnapshot()"
       "Focus-shadow temporal capture"
-      "Focus-shadow frame {} execution={} layer={} resource={}"
+      "Focus-shadow frame {} execution={} layer={} t5="
+      "Focus-shadow frame {} recentDepth sequence={}"
       "Focus-shadow frame {} producer available={}"
       "Focus-shadow frame {} producer shadowCamera="
       "Focus-shadow frame {} valid={} light eye0"
