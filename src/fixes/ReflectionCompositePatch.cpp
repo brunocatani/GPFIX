@@ -175,6 +175,55 @@ namespace gpfix::fixes
                 0x00000000u,
             };
 
+        // The final dot product between the live incident vector and the
+        // decoded G-buffer normal. Inserting immediately before this exact
+        // instruction keeps every incident-vector operation live while
+        // replacing only the normal input.
+        constexpr std::array<std::uint32_t, 7> kStockRegularReflectionDot{
+            0x07000010u,
+            0x00100042u,
+            0x00000000u,
+            0x00100346u,
+            0x00000004u,
+            0x00100246u,
+            0x0000000Au,
+        };
+
+        // mov r10.xyz, l(0, 0, -1, 0)
+        constexpr std::array<std::uint32_t, 8> kRegularConstantNormal{
+            0x08000036u,
+            0x00100072u,
+            0x0000000Au,
+            0x00004002u,
+            0x00000000u,
+            0x00000000u,
+            0xBF800000u,
+            0x00000000u,
+        };
+
+        constexpr std::array<std::uint32_t, 7>
+            kStockConditionalReflectionDot{
+                0x07000010u,
+                0x00100082u,
+                0x00000000u,
+                0x00100246u,
+                0x00000006u,
+                0x00100246u,
+                0x00000007u,
+            };
+
+        // mov r7.xyz, l(0, 0, -1, 0)
+        constexpr std::array<std::uint32_t, 8> kConditionalConstantNormal{
+            0x08000036u,
+            0x00100072u,
+            0x00000007u,
+            0x00004002u,
+            0x00000000u,
+            0x00000000u,
+            0xBF800000u,
+            0x00000000u,
+        };
+
         constexpr std::array<std::uint32_t, 56>
             kConditionalCyclopeanOriginCorrection{
                 // ushr r0.w, r1.w, l(2)
@@ -439,7 +488,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeCyclopeanCubemap(
+    bool patchStockReflectionCompositeConstantNormalCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -508,16 +557,26 @@ namespace gpfix::fixes
             const auto conditionalReconstructionPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockConditionalPositionReconstruction);
+            const auto regularReflectionDotPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockRegularReflectionDot);
+            const auto conditionalReflectionDotPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockConditionalReflectionDot);
             const auto regularLayout = samplePosition &&
                 regularCameraDeclarationPosition && eyeMatrixPosition &&
                 eyeLocalPosition && regularReconstructionPosition &&
-                blendPosition && outputPosition &&
+                regularReflectionDotPosition && blendPosition &&
+                outputPosition &&
                 *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
                     *eyeLocalPosition &&
                 *eyeLocalPosition + kStockEyeLocalIndex.size() <=
                     *regularReconstructionPosition &&
                 *regularReconstructionPosition +
                         kStockRegularPositionReconstruction.size() <=
+                    *regularReflectionDotPosition &&
+                *regularReflectionDotPosition +
+                        kStockRegularReflectionDot.size() <=
                     *samplePosition &&
                 *samplePosition + kStockCubemapSample.size() <=
                     *blendPosition &&
@@ -526,6 +585,7 @@ namespace gpfix::fixes
             const auto conditionalLayout = conditionalCubemapPosition &&
                 conditionalCameraDeclarationPosition && eyeMatrixPosition &&
                 eyeLocalPosition && conditionalReconstructionPosition &&
+                conditionalReflectionDotPosition &&
                 conditionalSamplePosition && conditionalOutputPosition &&
                 *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
                     *eyeLocalPosition &&
@@ -533,6 +593,9 @@ namespace gpfix::fixes
                     *conditionalReconstructionPosition &&
                 *conditionalReconstructionPosition +
                         kStockConditionalPositionReconstruction.size() <=
+                    *conditionalReflectionDotPosition &&
+                *conditionalReflectionDotPosition +
+                        kStockConditionalReflectionDot.size() <=
                     *conditionalCubemapPosition &&
                 *conditionalCubemapPosition +
                         kConditionalCubemapSample.size() <=
@@ -555,6 +618,10 @@ namespace gpfix::fixes
                     words.begin() + *blendPosition,
                     words.begin() + *blendPosition +
                         kStockSslrAlphaBlend.size());
+                words.insert(
+                    words.begin() + *regularReflectionDotPosition,
+                    kRegularConstantNormal.begin(),
+                    kRegularConstantNormal.end());
                 words.insert(
                     words.begin() + *regularReconstructionPosition +
                         kStockRegularPositionReconstruction.size(),
@@ -601,6 +668,10 @@ namespace gpfix::fixes
                     words.begin() + *conditionalSamplePosition,
                     kConditionalCubemapStage.begin(),
                     kConditionalCubemapStage.end());
+                words.insert(
+                    words.begin() + *conditionalReflectionDotPosition,
+                    kConditionalConstantNormal.begin(),
+                    kConditionalConstantNormal.end());
                 words.insert(
                     words.begin() + *conditionalReconstructionPosition +
                         kStockConditionalPositionReconstruction.size(),
