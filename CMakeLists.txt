@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.4.1)
+set(VERSION 0.5.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -59,6 +59,12 @@ set(REFLECTION_COMPOSITE_FIX_SOURCE
   "${SOURCE_DIR}/fixes/ReflectionCompositeFix.cpp")
 set(REFLECTION_COMPOSITE_PATCH_SOURCE
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.cpp")
+set(FOCUS_SHADOW_FIX_HEADER
+  "${SOURCE_DIR}/fixes/FocusShadowFix.h")
+set(FOCUS_SHADOW_FIX_SOURCE
+  "${SOURCE_DIR}/fixes/FocusShadowFix.cpp")
+set(FOCUS_SHADOW_PATCH_SOURCE
+  "${SOURCE_DIR}/fixes/FocusShadowPatch.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -183,6 +189,11 @@ include("${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake")
 gpfix_verify_visual_feature_contract(
   "${VISUAL_CONTROLLER_SOURCE}"
   "${PLUGIN_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyFocusShadowProjection.cmake")
+gpfix_verify_focus_shadow_projection(
+  "${FOCUS_SHADOW_FIX_HEADER}"
+  "${FOCUS_SHADOW_PATCH_SOURCE}"
+  "${PROBE_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
@@ -204,6 +215,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${REFLECTION_COMPOSITE_FIX_HEADER}"
   "${REFLECTION_COMPOSITE_FIX_SOURCE}"
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
+  "${FOCUS_SHADOW_FIX_HEADER}"
+  "${FOCUS_SHADOW_FIX_SOURCE}"
+  "${FOCUS_SHADOW_PATCH_SOURCE}"
+  "${SOURCE_DIR}/fixes/FocusShadowPatch.h"
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
@@ -217,6 +232,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
   "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
   "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ROOT_DIR}/cmake/VerifyFocusShadowProjection.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -256,6 +273,14 @@ add_custom_target(VerifyVisualFeatureContract ALL
     -P "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake"
   COMMENT "Verifying FO4VR visual feature ownership contract"
   VERBATIM)
+add_custom_target(VerifyFocusShadowProjection ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFOCUS_SHADOW_FIX_HEADER=${FOCUS_SHADOW_FIX_HEADER}"
+    "-DFOCUS_SHADOW_PATCH_SOURCE=${FOCUS_SHADOW_PATCH_SOURCE}"
+    "-DPROBE_SOURCE=${PROBE_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyFocusShadowProjection.cmake"
+  COMMENT "Verifying exact focus-shadow shared-camera projection"
+  VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
@@ -289,6 +314,10 @@ add_library(${PROJECT_NAME} SHARED
   "${REFLECTION_COMPOSITE_FIX_HEADER}"
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
+  "${FOCUS_SHADOW_FIX_SOURCE}"
+  "${FOCUS_SHADOW_FIX_HEADER}"
+  "${FOCUS_SHADOW_PATCH_SOURCE}"
+  "${SOURCE_DIR}/fixes/FocusShadowPatch.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
@@ -305,7 +334,7 @@ add_library(${PROJECT_NAME} SHARED
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
   VerifySslrProductionMode VerifyReflectionCompositeIsolation
-  VerifyVisualFeatureContract)
+  VerifyVisualFeatureContract VerifyFocusShadowProjection)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -371,7 +400,8 @@ if(BUILD_GPFIX_TESTS)
     "${ROOT_DIR}/tests/ShaderCatalogTests.cpp"
     "${CATALOG_SOURCE}"
     "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
-    "${SSLR_RAYTRACE_PATCH_SOURCE}")
+    "${SSLR_RAYTRACE_PATCH_SOURCE}"
+    "${FOCUS_SHADOW_PATCH_SOURCE}")
   target_compile_features(GPFIXShaderCatalogTests PRIVATE cxx_std_23)
   target_include_directories(GPFIXShaderCatalogTests PRIVATE "${SOURCE_DIR}")
   target_compile_options(GPFIXShaderCatalogTests PRIVATE
@@ -398,5 +428,15 @@ if(BUILD_GPFIX_TESTS)
   target_include_directories(
     GPFIXReflectionCompositePatchTool PRIVATE "${SOURCE_DIR}")
   target_compile_options(GPFIXReflectionCompositePatchTool PRIVATE
+    /sdl /utf-8 /permissive- /W4)
+
+  add_executable(GPFIXFocusShadowPatchTool
+    "${ROOT_DIR}/tests/FocusShadowPatchTool.cpp"
+    "${FOCUS_SHADOW_PATCH_SOURCE}")
+  target_compile_features(
+    GPFIXFocusShadowPatchTool PRIVATE cxx_std_23)
+  target_include_directories(
+    GPFIXFocusShadowPatchTool PRIVATE "${SOURCE_DIR}")
+  target_compile_options(GPFIXFocusShadowPatchTool PRIVATE
     /sdl /utf-8 /permissive- /W4)
 endif()

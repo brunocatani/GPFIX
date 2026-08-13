@@ -1,5 +1,7 @@
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/DxbcChecksum.h"
+#include "fixes/FocusShadowFix.h"
+#include "fixes/FocusShadowPatch.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/ReflectionCompositePatch.h"
 #include "fixes/SaoFix.h"
@@ -21,6 +23,7 @@ using gpfix::diagnostics::ShaderSemantic;
 using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
 using gpfix::fixes::isStockReflectionCompositePixel;
+using gpfix::fixes::isStockFocusShadowPixel;
 using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
 using gpfix::fixes::isStockSslrBlurHVertex;
@@ -248,6 +251,18 @@ namespace
         require(!isStockReflectionCompositePixel(crossedIdentity));
     }
 
+    void testFocusShadowReplacementRequiresTheCompleteStockIdentity()
+    {
+        const auto& stock = gpfix::fixes::kStockFocusShadowIdentity;
+        const auto identity = gpfix::diagnostics::ShaderIdentity{
+            .hash = stock.hash,
+            .bytecodeSize = stock.bytecodeSize,
+            .dxbcChecksum = stock.checksum,
+            .hasDxbcHeader = true,
+        };
+        requireCompleteIdentity(identity, isStockFocusShadowPixel);
+    }
+
     void writeU32(
         std::vector<std::byte>& bytes,
         std::size_t offset,
@@ -275,6 +290,116 @@ namespace
         const std::array<std::uint32_t, Size>& source)
     {
         destination.insert(destination.end(), source.begin(), source.end());
+    }
+
+    [[nodiscard]] std::vector<std::byte> makeFocusShadowPatchFixture(
+        const bool duplicateSequence = false)
+    {
+        constexpr std::array<std::uint32_t, 23> stockProjection{
+            0x08000026u,
+            0x0000D000u,
+            0x00100022u,
+            0x00000000u,
+            0x0010100Au,
+            0x00000001u,
+            0x00004001u,
+            0x0000000Cu,
+            0x0F000023u,
+            0x001000C2u,
+            0x00000000u,
+            0x00101006u,
+            0x00000001u,
+            0x00004002u,
+            0x00000000u,
+            0x00000000u,
+            0x0000000Cu,
+            0x0000000Cu,
+            0x00004002u,
+            0x00000000u,
+            0x00000000u,
+            0x00000001u,
+            0x00000002u,
+        };
+        std::vector<std::uint32_t> shaderWords{
+            0x00000050u,
+            0,
+        };
+        appendWords(shaderWords, stockProjection);
+        if (duplicateSequence) {
+            appendWords(shaderWords, stockProjection);
+        }
+        shaderWords.push_back(0x0100003Eu);
+        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
+
+        constexpr std::size_t chunkCount = 1;
+        constexpr std::size_t headerSize = 32 + chunkCount * 4;
+        const auto shaderSize = shaderWords.size() * sizeof(std::uint32_t);
+        const auto totalSize = headerSize + 8 + shaderSize;
+        std::vector<std::byte> fixture(totalSize);
+        fixture[0] = std::byte{ 'D' };
+        fixture[1] = std::byte{ 'X' };
+        fixture[2] = std::byte{ 'B' };
+        fixture[3] = std::byte{ 'C' };
+        writeU32(fixture, 20, 1);
+        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
+        writeU32(fixture, 28, chunkCount);
+        writeU32(fixture, 32, static_cast<std::uint32_t>(headerSize));
+        writeU32(fixture, headerSize, 0x58454853u);
+        writeU32(
+            fixture,
+            headerSize + 4,
+            static_cast<std::uint32_t>(shaderSize));
+        std::memcpy(
+            fixture.data() + headerSize + 8,
+            shaderWords.data(),
+            shaderSize);
+        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
+        return fixture;
+    }
+
+    void testFocusShadowPatchSharesOnlyTheLightProjection()
+    {
+        const auto fixture = makeFocusShadowPatchFixture();
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockFocusShadowSharedLightProjection(
+            fixture,
+            patched));
+        require(patched.size() == fixture.size());
+
+        constexpr std::size_t sequenceOffset =
+            32 + sizeof(std::uint32_t) + 8 + 2 * sizeof(std::uint32_t);
+        for (const auto literalIndex : std::array<std::size_t, 3>{
+                 7,
+                 16,
+                 17,
+             }) {
+            require(readU32(
+                        patched,
+                        sequenceOffset +
+                            literalIndex * sizeof(std::uint32_t)) == 0);
+        }
+
+        auto checksumCopy = patched;
+        require(gpfix::fixes::recomputeDxbcChecksum(checksumCopy));
+        require(std::equal(
+            patched.begin() + 4,
+            patched.begin() + 20,
+            checksumCopy.begin() + 4));
+
+        auto corrupted = fixture;
+        corrupted[sequenceOffset + 7 * sizeof(std::uint32_t)] ^=
+            std::byte{ 1 };
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockFocusShadowSharedLightProjection(
+            corrupted,
+            rejected));
+        require(rejected.empty());
+
+        const auto duplicate = makeFocusShadowPatchFixture(true);
+        require(!gpfix::fixes::patchStockFocusShadowSharedLightProjection(
+            duplicate,
+            rejected));
+        require(rejected.empty());
     }
 
     [[nodiscard]] std::vector<std::byte> makeRaytracePatchFixture()
@@ -1014,7 +1139,9 @@ int main()
     testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
+    testFocusShadowReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
+    testFocusShadowPatchSharesOnlyTheLightProjection();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();
     return 0;
