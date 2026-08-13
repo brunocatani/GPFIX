@@ -8,7 +8,6 @@
 
 #include <array>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
@@ -20,7 +19,6 @@ namespace gpfix::diagnostics
         constexpr UINT kDFLightConstantBufferSlot = 2;
         constexpr UINT kStereoConstantBufferSlot = 8;
         constexpr UINT kCameraConstantBufferSlot = 12;
-        constexpr std::size_t kRegisterComponentCount = 4;
         constexpr UINT kDFLightConstantBufferBytes =
             kFocusShadowDFLightRegisterCount * sizeof(FocusShadowRegister);
         constexpr UINT kStereoConstantBufferBytes =
@@ -28,11 +26,13 @@ namespace gpfix::diagnostics
         constexpr UINT kCameraConstantBufferBytes =
             kFocusShadowCameraRegisterCount * sizeof(FocusShadowRegister);
         constexpr std::uint8_t kAllBuffersReady = 0b111;
+        constexpr std::uint32_t kExecutionsBetweenFrames = 30;
 
         enum class CapturePhase : std::uint8_t
         {
             idle,
             copyIssued,
+            cooldown,
             complete,
             failed,
         };
@@ -62,16 +62,12 @@ namespace gpfix::diagnostics
         std::atomic_uint64_t pendingMaps{};
         std::atomic_uint32_t captureResult{};
         std::atomic_bool captureCopyIssued{};
-        std::atomic_bool captureValid{};
-        std::array<std::atomic_uint32_t,
-            kFocusShadowDFLightRegisterCount * kRegisterComponentCount>
-            capturedDFLightBits{};
-        std::array<std::atomic_uint32_t,
-            kFocusShadowStereoRegisterCount * kRegisterComponentCount>
-            capturedStereoBits{};
-        std::array<std::atomic_uint32_t,
-            kFocusShadowCameraRegisterCount * kRegisterComponentCount>
-            capturedCameraBits{};
+        std::atomic_bool captureValid{ true };
+        std::atomic_size_t capturedFrameCount{};
+        std::uint32_t cooldownExecutions{};
+        std::array<FocusShadowCaptureFrame,
+            kFocusShadowCaptureFrameCount>
+            capturedFrames{};
 
         [[nodiscard]] bool validConstantBuffer(
             ID3D11Buffer* buffer,
@@ -178,7 +174,8 @@ namespace gpfix::diagnostics
                 !finiteRegisters(resources.stereoValues, { 0 }) ||
                 !finiteRegisters(
                     resources.cameraValues,
-                    { 32, 33, 34, 35, 36, 37, 38, 39 })) {
+                    { 0, 1, 2, 32, 33, 34, 35, 36, 37, 38, 39,
+                        59, 60 })) {
                 return false;
             }
 
@@ -192,47 +189,6 @@ namespace gpfix::diagnostics
                 }
             }
             return projectionMagnitude > 0.0f;
-        }
-
-        template <std::size_t RegisterCount>
-        void publishRegisters(
-            const std::array<FocusShadowRegister, RegisterCount>& values,
-            std::array<std::atomic_uint32_t,
-                RegisterCount * kRegisterComponentCount>& output) noexcept
-        {
-            for (std::size_t registerIndex = 0;
-                 registerIndex < RegisterCount;
-                 ++registerIndex) {
-                for (std::size_t component = 0;
-                     component < kRegisterComponentCount;
-                     ++component) {
-                    output[registerIndex * kRegisterComponentCount + component]
-                        .store(
-                            std::bit_cast<std::uint32_t>(
-                                values[registerIndex][component]),
-                            std::memory_order_relaxed);
-                }
-            }
-        }
-
-        template <std::size_t RegisterCount>
-        void readRegisters(
-            const std::array<std::atomic_uint32_t,
-                RegisterCount * kRegisterComponentCount>& source,
-            std::array<FocusShadowRegister, RegisterCount>& output) noexcept
-        {
-            for (std::size_t registerIndex = 0;
-                 registerIndex < RegisterCount;
-                 ++registerIndex) {
-                for (std::size_t component = 0;
-                     component < kRegisterComponentCount;
-                     ++component) {
-                    output[registerIndex][component] = std::bit_cast<float>(
-                        source[registerIndex * kRegisterComponentCount +
-                               component]
-                            .load(std::memory_order_relaxed));
-                }
-            }
         }
 
         void failCapture(const HRESULT result) noexcept
@@ -401,24 +357,36 @@ namespace gpfix::diagnostics
                 return;
             }
 
-            publishRegisters(
-                captureResources.dflightValues,
-                capturedDFLightBits);
-            publishRegisters(
-                captureResources.stereoValues,
-                capturedStereoBits);
-            publishRegisters(
-                captureResources.cameraValues,
-                capturedCameraBits);
+            const auto frameIndex =
+                capturedFrameCount.load(std::memory_order_relaxed);
+            if (frameIndex >= capturedFrames.size()) {
+                failCapture(E_BOUNDS);
+                return;
+            }
+            auto& frame = capturedFrames[frameIndex];
+            frame.dflight = captureResources.dflightValues;
+            frame.stereo = captureResources.stereoValues;
+            frame.camera = captureResources.cameraValues;
+            frame.valid = validCapture(captureResources);
             captureValid.store(
-                validCapture(captureResources),
+                captureValid.load(std::memory_order_relaxed) && frame.valid,
                 std::memory_order_relaxed);
+            const auto frameCount = frameIndex + 1;
+            capturedFrameCount.store(frameCount, std::memory_order_relaxed);
             captureResult.store(
                 static_cast<std::uint32_t>(S_OK),
                 std::memory_order_relaxed);
-            capturePhase.store(
-                CapturePhase::complete,
-                std::memory_order_release);
+            captureResources = {};
+            if (frameCount == capturedFrames.size()) {
+                capturePhase.store(
+                    CapturePhase::complete,
+                    std::memory_order_release);
+            } else {
+                cooldownExecutions = kExecutionsBetweenFrames;
+                capturePhase.store(
+                    CapturePhase::cooldown,
+                    std::memory_order_release);
+            }
         }
     }
 
@@ -441,6 +409,13 @@ namespace gpfix::diagnostics
             issueCapture(context);
         } else if (phase == CapturePhase::copyIssued) {
             pollCapture(context);
+        } else if (phase == CapturePhase::cooldown) {
+            if (cooldownExecutions != 0) {
+                --cooldownExecutions;
+            }
+            if (cooldownExecutions == 0) {
+                issueCapture(context);
+            }
         }
         captureWriter.clear(std::memory_order_release);
     }
@@ -457,10 +432,10 @@ namespace gpfix::diagnostics
         output.attempts = captureAttempts.load(std::memory_order_relaxed);
         output.pendingMaps = pendingMaps.load(std::memory_order_relaxed);
         output.result = captureResult.load(std::memory_order_relaxed);
+        output.frameCount =
+            capturedFrameCount.load(std::memory_order_relaxed);
         if (output.complete) {
-            readRegisters(capturedDFLightBits, output.dflight);
-            readRegisters(capturedStereoBits, output.stereo);
-            readRegisters(capturedCameraBits, output.camera);
+            output.frames = capturedFrames;
         }
         return output;
     }

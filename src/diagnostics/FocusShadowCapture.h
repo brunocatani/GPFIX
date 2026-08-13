@@ -12,7 +12,11 @@ namespace gpfix::diagnostics
 {
     inline constexpr std::size_t kFocusShadowDFLightRegisterCount = 46;
     inline constexpr std::size_t kFocusShadowStereoRegisterCount = 1;
-    inline constexpr std::size_t kFocusShadowCameraRegisterCount = 48;
+    // The exact shader declares only the first 48 rows, but FO4VR binds an
+    // 85-row native camera allocation. Rows 59/60 are the two live eye
+    // origins, so the temporal audit retains the complete allocation.
+    inline constexpr std::size_t kFocusShadowCameraRegisterCount = 85;
+    inline constexpr std::size_t kFocusShadowCaptureFrameCount = 8;
 
     using FocusShadowRegister = std::array<float, 4>;
 
@@ -46,15 +50,9 @@ namespace gpfix::diagnostics
             identity.dxbcChecksum == kStockFocusShadowIdentity.checksum;
     }
 
-    struct FocusShadowCaptureSnapshot
+    struct FocusShadowCaptureFrame
     {
-        bool copyIssued{};
-        bool complete{};
-        bool failed{};
         bool valid{};
-        std::uint64_t attempts{};
-        std::uint64_t pendingMaps{};
-        std::uint32_t result{};
         std::array<FocusShadowRegister,
             kFocusShadowDFLightRegisterCount>
             dflight{};
@@ -66,9 +64,24 @@ namespace gpfix::diagnostics
             camera{};
     };
 
+    struct FocusShadowCaptureSnapshot
+    {
+        bool copyIssued{};
+        bool complete{};
+        bool failed{};
+        bool valid{};
+        std::uint64_t attempts{};
+        std::uint64_t pendingMaps{};
+        std::uint32_t result{};
+        std::size_t frameCount{};
+        std::array<FocusShadowCaptureFrame,
+            kFocusShadowCaptureFrameCount>
+            frames{};
+    };
+
     // Called only for an executing exact-identity stock focus-shadow pixel
-    // shader. It issues one asynchronous GPU copy and polls it without
-    // blocking the render thread.
+    // shader. It issues a bounded series of asynchronous GPU copies separated
+    // in execution time and polls them without blocking the render thread.
     void advanceFocusShadowCapture(ID3D11DeviceContext* context) noexcept;
 
     [[nodiscard]] FocusShadowCaptureSnapshot

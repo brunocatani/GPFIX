@@ -4,7 +4,6 @@
 
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
-#include "fixes/FocusShadowFix.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
@@ -141,11 +140,7 @@ namespace gpfix::render
         std::atomic_uint64_t reflectionCompositeReplacementAttempts{};
         std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
-        std::atomic_uint64_t focusShadowReplacementAttempts{};
-        std::atomic_uint64_t focusShadowReplacementAccepted{};
-        std::atomic_uint64_t focusShadowStockFallbacks{};
         std::atomic_bool focusShadowCaptureReported{};
-        std::atomic_bool focusShadowReplacementReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 10> methodDetours{};
@@ -898,19 +893,6 @@ namespace gpfix::render
                         bytecodeLength,
                         patchStorage);
             }
-            auto focusShadowSelection = fixes::FocusShadowBytecodeSelection{
-                bytecode,
-                bytecodeLength,
-                fixes::FocusShadowReplacement::none,
-                false,
-            };
-            if (!sslrSelection.targeted() &&
-                !compositeSelection.targeted()) {
-                focusShadowSelection = fixes::selectFocusShadowPixelShader(
-                    bytecode,
-                    bytecodeLength,
-                    patchStorage);
-            }
             const auto replacementCounters =
                 sslrReplacementCounters(sslrSelection.replacement);
             if (replacementCounters.attempts) {
@@ -921,20 +903,12 @@ namespace gpfix::render
                 reflectionCompositeReplacementAttempts.fetch_add(
                     1, std::memory_order_relaxed);
             }
-            if (focusShadowSelection.targeted()) {
-                focusShadowReplacementAttempts.fetch_add(
-                    1, std::memory_order_relaxed);
-            }
-            auto selectedBytecode = focusShadowSelection.targeted() ?
-                focusShadowSelection.data :
-                (compositeSelection.targeted() ?
-                        compositeSelection.data :
-                        sslrSelection.data);
-            auto selectedBytecodeLength = focusShadowSelection.targeted() ?
-                focusShadowSelection.size :
-                (compositeSelection.targeted() ?
-                        compositeSelection.size :
-                        sslrSelection.size);
+            auto selectedBytecode = compositeSelection.targeted() ?
+                compositeSelection.data :
+                sslrSelection.data;
+            auto selectedBytecodeLength = compositeSelection.targeted() ?
+                compositeSelection.size :
+                sslrSelection.size;
             auto result = originalCreatePixelShader(
                 device,
                 selectedBytecode,
@@ -978,25 +952,6 @@ namespace gpfix::render
                 }
             } else if (compositeSelection.targeted()) {
                 reflectionCompositeStockFallbacks.fetch_add(
-                    1, std::memory_order_relaxed);
-            } else if (focusShadowSelection.replaced()) {
-                if (SUCCEEDED(result)) {
-                    focusShadowReplacementAccepted.fetch_add(
-                        1, std::memory_order_relaxed);
-                } else {
-                    focusShadowStockFallbacks.fetch_add(
-                        1, std::memory_order_relaxed);
-                    selectedBytecode = bytecode;
-                    selectedBytecodeLength = bytecodeLength;
-                    result = originalCreatePixelShader(
-                        device,
-                        bytecode,
-                        bytecodeLength,
-                        linkage,
-                        shader);
-                }
-            } else if (focusShadowSelection.targeted()) {
-                focusShadowStockFallbacks.fetch_add(
                     1, std::memory_order_relaxed);
             }
             if (SUCCEEDED(result) && shader && *shader) {
@@ -1500,31 +1455,6 @@ namespace gpfix::render
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(5));
                 try {
-                    const auto focusReplacementAttempts =
-                        focusShadowReplacementAttempts.load(
-                            std::memory_order_acquire);
-                    const auto focusReplacementAccepted =
-                        focusShadowReplacementAccepted.load(
-                            std::memory_order_relaxed);
-                    const auto focusReplacementFallbacks =
-                        focusShadowStockFallbacks.load(
-                            std::memory_order_relaxed);
-                    auto replacementReportExpected = false;
-                    if (focusReplacementAttempts != 0 &&
-                        focusReplacementAccepted +
-                                focusReplacementFallbacks >=
-                            focusReplacementAttempts &&
-                        focusShadowReplacementReported.compare_exchange_strong(
-                            replacementReportExpected,
-                            true,
-                            std::memory_order_acq_rel)) {
-                        logging::info(
-                            "Focus-shadow alternate-resource replacement completed: attempts={}, accepted={}, stock fallbacks={}.",
-                            focusReplacementAttempts,
-                            focusReplacementAccepted,
-                            focusReplacementFallbacks);
-                    }
-
                     const auto focusCapture =
                         diagnostics::focusShadowCaptureSnapshot();
                     auto focusReportExpected = false;
@@ -1534,65 +1464,47 @@ namespace gpfix::render
                             true,
                             std::memory_order_acq_rel)) {
                         logging::info(
-                            "Focus-shadow GPU packet: copyIssued={}, complete={}, failed={}, valid={}, attempts={}, pendingMaps={}, result=0x{:08X}.",
+                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, frames={}, attempts={}, pendingMaps={}, result=0x{:08X}.",
                             focusCapture.copyIssued,
                             focusCapture.complete,
                             focusCapture.failed,
                             focusCapture.valid,
+                            focusCapture.frameCount,
                             focusCapture.attempts,
                             focusCapture.pendingMaps,
                             focusCapture.result);
                         if (focusCapture.complete) {
-                            const auto& b2 = focusCapture.dflight;
-                            const auto& b8 = focusCapture.stereo;
-                            const auto& b12 = focusCapture.camera;
-                            logging::info(
-                                "Focus-shadow controls: b2[0]=[{},{},{},{}], layer={}, texelScale={}, depthRanges=[[{},{}],[{},{}],[{},{}],[{},{}]], fadeDistance={}, screenScale=[{},{}], b8[0]=[{},{},{},{}].",
-                                b2[0][0], b2[0][1], b2[0][2], b2[0][3],
-                                b2[11][1], b2[37][2],
-                                b2[38][2], b2[38][3],
-                                b2[39][2], b2[39][3],
-                                b2[40][2], b2[40][3],
-                                b2[41][2], b2[41][3],
-                                b2[42][0], b2[45][0], b2[45][1],
-                                b8[0][0], b8[0][1], b8[0][2], b8[0][3]);
-                            logging::info(
-                                "Focus-shadow light projection eye0 b2[13..15]=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                                b2[13][0], b2[13][1], b2[13][2], b2[13][3],
-                                b2[14][0], b2[14][1], b2[14][2], b2[14][3],
-                                b2[15][0], b2[15][1], b2[15][2], b2[15][3]);
-                            logging::info(
-                                "Focus-shadow light projection eye1 b2[25..27]=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]], deltaW=[{},{},{}].",
-                                b2[25][0], b2[25][1], b2[25][2], b2[25][3],
-                                b2[26][0], b2[26][1], b2[26][2], b2[26][3],
-                                b2[27][0], b2[27][1], b2[27][2], b2[27][3],
-                                b2[25][3] - b2[13][3],
-                                b2[26][3] - b2[14][3],
-                                b2[27][3] - b2[15][3]);
-                            logging::info(
-                                "Focus-shadow reconstruction regular eye0 b12[32..35]=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                                b12[32][0], b12[32][1], b12[32][2], b12[32][3],
-                                b12[33][0], b12[33][1], b12[33][2], b12[33][3],
-                                b12[34][0], b12[34][1], b12[34][2], b12[34][3],
-                                b12[35][0], b12[35][1], b12[35][2], b12[35][3]);
-                            logging::info(
-                                "Focus-shadow reconstruction regular eye1 b12[36..39]=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                                b12[36][0], b12[36][1], b12[36][2], b12[36][3],
-                                b12[37][0], b12[37][1], b12[37][2], b12[37][3],
-                                b12[38][0], b12[38][1], b12[38][2], b12[38][3],
-                                b12[39][0], b12[39][1], b12[39][2], b12[39][3]);
-                            logging::info(
-                                "Focus-shadow reconstruction alternate eye0 b12[40..43]=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                                b12[40][0], b12[40][1], b12[40][2], b12[40][3],
-                                b12[41][0], b12[41][1], b12[41][2], b12[41][3],
-                                b12[42][0], b12[42][1], b12[42][2], b12[42][3],
-                                b12[43][0], b12[43][1], b12[43][2], b12[43][3]);
-                            logging::info(
-                                "Focus-shadow reconstruction alternate eye1 b12[44..47]=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                                b12[44][0], b12[44][1], b12[44][2], b12[44][3],
-                                b12[45][0], b12[45][1], b12[45][2], b12[45][3],
-                                b12[46][0], b12[46][1], b12[46][2], b12[46][3],
-                                b12[47][0], b12[47][1], b12[47][2], b12[47][3]);
+                            for (std::size_t frameIndex = 0;
+                                 frameIndex < focusCapture.frameCount;
+                                 ++frameIndex) {
+                                const auto& frame =
+                                    focusCapture.frames[frameIndex];
+                                const auto& b2 = frame.dflight;
+                                const auto& b12 = frame.camera;
+                                logging::info(
+                                    "Focus-shadow frame {} valid={} light eye0=[{},{},{},{}|{},{},{},{}|{},{},{},{}] eye1W=[{},{},{}] deltaW=[{},{},{}].",
+                                    frameIndex,
+                                    frame.valid,
+                                    b2[13][0], b2[13][1], b2[13][2], b2[13][3],
+                                    b2[14][0], b2[14][1], b2[14][2], b2[14][3],
+                                    b2[15][0], b2[15][1], b2[15][2], b2[15][3],
+                                    b2[25][3], b2[26][3], b2[27][3],
+                                    b2[25][3] - b2[13][3],
+                                    b2[26][3] - b2[14][3],
+                                    b2[27][3] - b2[15][3]);
+                                logging::info(
+                                    "Focus-shadow frame {} viewRotation=[{},{},{}|{},{},{}|{},{},{}].",
+                                    frameIndex,
+                                    b12[0][0], b12[0][1], b12[0][2],
+                                    b12[1][0], b12[1][1], b12[1][2],
+                                    b12[2][0], b12[2][1], b12[2][2]);
+                                logging::info(
+                                    "Focus-shadow frame {} eyeOrigins=[{},{},{}|{},{},{}] projectionCenters=[{},{}].",
+                                    frameIndex,
+                                    b12[59][0], b12[59][1], b12[59][2],
+                                    b12[60][0], b12[60][1], b12[60][2],
+                                    b12[32][3], b12[36][3]);
+                            }
                         }
                     }
 
@@ -1764,15 +1676,6 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .reflectionCompositeStockFallbacks =
                 reflectionCompositeStockFallbacks.load(
-                    std::memory_order_relaxed),
-            .focusShadowReplacementAttempts =
-                focusShadowReplacementAttempts.load(
-                    std::memory_order_relaxed),
-            .focusShadowReplacementAccepted =
-                focusShadowReplacementAccepted.load(
-                    std::memory_order_relaxed),
-            .focusShadowStockFallbacks =
-                focusShadowStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }

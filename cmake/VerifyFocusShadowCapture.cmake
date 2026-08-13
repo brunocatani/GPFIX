@@ -18,7 +18,8 @@ function(gpfix_verify_focus_shadow_capture
       "0xC02418F2u"
       "isStockFocusShadowPixel"
       "kFocusShadowDFLightRegisterCount = 46"
-      "kFocusShadowCameraRegisterCount = 48")
+      "kFocusShadowCameraRegisterCount = 85"
+      "kFocusShadowCaptureFrameCount = 8")
     string(FIND "${header_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -36,6 +37,8 @@ function(gpfix_verify_focus_shadow_capture
       "PSGetConstantBuffers"
       "CopyResource"
       "CapturePhase::copyIssued"
+      "CapturePhase::cooldown"
+      "kExecutionsBetweenFrames = 30"
       "CapturePhase::complete")
     string(FIND "${capture_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -49,11 +52,10 @@ function(gpfix_verify_focus_shadow_capture
       "diagnostics::isStockFocusShadowPixel(record->identity)"
       "diagnostics::advanceFocusShadowCapture(context)"
       "diagnostics::focusShadowCaptureSnapshot()"
-      "Focus-shadow GPU packet"
-      "regular eye0 b12[32..35]"
-      "regular eye1 b12[36..39]"
-      "alternate eye0 b12[40..43]"
-      "alternate eye1 b12[44..47]")
+      "Focus-shadow temporal capture"
+      "Focus-shadow frame {} valid={} light eye0"
+      "Focus-shadow frame {} viewRotation"
+      "Focus-shadow frame {} eyeOrigins")
     string(FIND "${probe_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -63,7 +65,9 @@ function(gpfix_verify_focus_shadow_capture
 
   foreach(forbidden_text IN ITEMS
       "patchStockFocusShadowSharedLightProjection"
-      "sharedLightProjection")
+      "sharedLightProjection"
+      "selectFocusShadowPixelShader"
+      "alternateShadowMapResource")
     string(FIND "${probe_text}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
