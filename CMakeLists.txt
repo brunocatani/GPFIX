@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.3.26)
+set(VERSION 0.4.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -40,6 +40,12 @@ endif()
 project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 
 set(PLUGIN_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
+set(VISUAL_POLICY_HEADER "${SOURCE_DIR}/config/VisualFeaturePolicy.h")
+set(VISUAL_POLICY_SOURCE "${SOURCE_DIR}/config/VisualFeaturePolicy.cpp")
+set(VISUAL_CONTROLLER_HEADER
+  "${SOURCE_DIR}/runtime/VisualFeatureController.h")
+set(VISUAL_CONTROLLER_SOURCE
+  "${SOURCE_DIR}/runtime/VisualFeatureController.cpp")
 set(PROBE_SOURCE "${SOURCE_DIR}/render/D3D11Probe.cpp")
 set(CATALOG_SOURCE "${SOURCE_DIR}/diagnostics/ShaderCatalog.cpp")
 set(SAO_FIX_SOURCE "${SOURCE_DIR}/fixes/SaoFix.cpp")
@@ -173,9 +179,17 @@ include("${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake")
 gpfix_verify_reflection_composite_isolation(
   "${REFLECTION_COMPOSITE_FIX_HEADER}"
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake")
+gpfix_verify_visual_feature_contract(
+  "${VISUAL_CONTROLLER_SOURCE}"
+  "${PLUGIN_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
+  "${VISUAL_POLICY_HEADER}"
+  "${VISUAL_POLICY_SOURCE}"
+  "${VISUAL_CONTROLLER_HEADER}"
+  "${VISUAL_CONTROLLER_SOURCE}"
   "${PROBE_SOURCE}"
   "${CATALOG_SOURCE}"
   "${SAO_FIX_SOURCE}"
@@ -201,7 +215,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrPrepassShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
-  "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake")
+  "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
+  "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -234,6 +249,13 @@ add_custom_target(VerifyReflectionCompositeIsolation ALL
     -P "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
   COMMENT "Verifying reloaded surface-anchored DFComposite family"
   VERBATIM)
+add_custom_target(VerifyVisualFeatureContract ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DVISUAL_CONTROLLER_SOURCE=${VISUAL_CONTROLLER_SOURCE}"
+    "-DLOADER_SOURCE=${PLUGIN_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake"
+  COMMENT "Verifying FO4VR visual feature ownership contract"
+  VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
@@ -254,6 +276,10 @@ find_package(spdlog CONFIG REQUIRED)
 add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/PCH.h"
   "${PLUGIN_SOURCE}"
+  "${VISUAL_POLICY_HEADER}"
+  "${VISUAL_POLICY_SOURCE}"
+  "${VISUAL_CONTROLLER_HEADER}"
+  "${VISUAL_CONTROLLER_SOURCE}"
   "${SOURCE_DIR}/exports.def"
   "${CATALOG_SOURCE}"
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
@@ -278,7 +304,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/support/Logger.h")
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
-  VerifySslrProductionMode VerifyReflectionCompositeIsolation)
+  VerifySslrProductionMode VerifyReflectionCompositeIsolation
+  VerifyVisualFeatureContract)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -350,6 +377,18 @@ if(BUILD_GPFIX_TESTS)
   target_compile_options(GPFIXShaderCatalogTests PRIVATE
     /sdl /utf-8 /permissive- /W4)
   add_test(NAME GPFIXShaderCatalogTests COMMAND GPFIXShaderCatalogTests)
+
+  add_executable(GPFIXVisualFeaturePolicyTests
+    "${ROOT_DIR}/tests/VisualFeaturePolicyTests.cpp"
+    "${VISUAL_POLICY_SOURCE}")
+  target_compile_features(GPFIXVisualFeaturePolicyTests PRIVATE cxx_std_23)
+  target_include_directories(
+    GPFIXVisualFeaturePolicyTests PRIVATE "${SOURCE_DIR}")
+  target_compile_options(GPFIXVisualFeaturePolicyTests PRIVATE
+    /sdl /utf-8 /permissive- /W4)
+  add_test(
+    NAME GPFIXVisualFeaturePolicyTests
+    COMMAND GPFIXVisualFeaturePolicyTests)
 
   add_executable(GPFIXReflectionCompositePatchTool
     "${ROOT_DIR}/tests/ReflectionCompositePatchTool.cpp"
