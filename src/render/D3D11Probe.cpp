@@ -1519,7 +1519,7 @@ namespace gpfix::render
                             true,
                             std::memory_order_acq_rel)) {
                         logging::info(
-                            "Focus-shadow near-depth replacement completed: attempts={}, accepted={}, stock fallbacks={}.",
+                            "Focus-shadow alternate-resource replacement completed: attempts={}, accepted={}, stock fallbacks={}.",
                             focusReplacementAttempts,
                             focusReplacementAccepted,
                             focusReplacementFallbacks);

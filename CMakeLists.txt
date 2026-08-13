@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.5.5)
+set(VERSION 0.5.6)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -200,8 +200,8 @@ gpfix_verify_focus_shadow_capture(
   "${FOCUS_SHADOW_CAPTURE_HEADER}"
   "${FOCUS_SHADOW_CAPTURE_SOURCE}"
   "${PROBE_SOURCE}")
-include("${ROOT_DIR}/cmake/VerifyFocusShadowNearDepth.cmake")
-gpfix_verify_focus_shadow_near_depth(
+include("${ROOT_DIR}/cmake/VerifyFocusShadowResource.cmake")
+gpfix_verify_focus_shadow_resource(
   "${FOCUS_SHADOW_CAPTURE_HEADER}"
   "${FOCUS_SHADOW_FIX_SOURCE}"
   "${FOCUS_SHADOW_PATCH_SOURCE}"
@@ -247,7 +247,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
   "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake"
   "${ROOT_DIR}/cmake/VerifyFocusShadowCapture.cmake"
-  "${ROOT_DIR}/cmake/VerifyFocusShadowNearDepth.cmake")
+  "${ROOT_DIR}/cmake/VerifyFocusShadowResource.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -295,14 +295,14 @@ add_custom_target(VerifyFocusShadowCapture ALL
     -P "${ROOT_DIR}/cmake/VerifyFocusShadowCapture.cmake"
   COMMENT "Verifying bounded exact-identity focus-shadow capture"
   VERBATIM)
-add_custom_target(VerifyFocusShadowNearDepth ALL
+add_custom_target(VerifyFocusShadowResource ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DFOCUS_SHADOW_CAPTURE_HEADER=${FOCUS_SHADOW_CAPTURE_HEADER}"
     "-DFOCUS_SHADOW_FIX_SOURCE=${FOCUS_SHADOW_FIX_SOURCE}"
     "-DFOCUS_SHADOW_PATCH_SOURCE=${FOCUS_SHADOW_PATCH_SOURCE}"
     "-DPROBE_SOURCE=${PROBE_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifyFocusShadowNearDepth.cmake"
-  COMMENT "Verifying exact-identity focus-shadow near-depth replacement"
+    -P "${ROOT_DIR}/cmake/VerifyFocusShadowResource.cmake"
+  COMMENT "Verifying exact-identity focus-shadow resource replacement"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -360,7 +360,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
   VerifySslrProductionMode VerifyReflectionCompositeIsolation
   VerifyVisualFeatureContract VerifyFocusShadowCapture
-  VerifyFocusShadowNearDepth)
+  VerifyFocusShadowResource)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)

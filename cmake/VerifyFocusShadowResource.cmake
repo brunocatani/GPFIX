@@ -1,10 +1,10 @@
-function(gpfix_verify_focus_shadow_near_depth
+function(gpfix_verify_focus_shadow_resource
     capture_header fix_source patch_source probe_source)
   foreach(source_path IN ITEMS
       "${capture_header}" "${fix_source}" "${patch_source}" "${probe_source}")
     if(NOT EXISTS "${source_path}")
       message(FATAL_ERROR
-        "Focus-shadow near-depth source is missing: ${source_path}")
+        "Focus-shadow resource source is missing: ${source_path}")
     endif()
   endforeach()
 
@@ -27,7 +27,8 @@ function(gpfix_verify_focus_shadow_near_depth
   file(READ "${fix_source}" fix_text)
   foreach(required_text IN ITEMS
       "diagnostics::isStockFocusShadowPixel(identity)"
-      "patchStockFocusShadowNearDepthReconstruction")
+      "patchStockFocusShadowMapResource"
+      "alternateShadowMapResource")
     string(FIND "${fix_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -37,15 +38,15 @@ function(gpfix_verify_focus_shadow_near_depth
 
   file(READ "${patch_source}" patch_text)
   foreach(required_text IN ITEMS
-      "kStockNearDepthBranch"
-      "0x3C23D70Au"
-      "kDisabledThreshold = 0xBF800000u"
-      "kThresholdWordIndex = 4"
+      "kStockShadowMapDeclaration"
+      "kStockShadowMapSample"
+      "kAlternateShadowMapSlot = 4"
+      "kExpectedSampleCount = 2"
       "recomputeDxbcChecksum")
     string(FIND "${patch_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
-        "Focus-shadow near-depth patch regression: '${required_text}' is absent")
+        "Focus-shadow resource patch regression: '${required_text}' is absent")
     endif()
   endforeach()
 
@@ -55,7 +56,7 @@ function(gpfix_verify_focus_shadow_near_depth
       "focusShadowReplacementAttempts"
       "focusShadowReplacementAccepted"
       "focusShadowStockFallbacks"
-      "Focus-shadow near-depth replacement completed")
+      "Focus-shadow alternate-resource replacement completed")
     string(FIND "${probe_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -68,7 +69,7 @@ if(DEFINED FOCUS_SHADOW_CAPTURE_HEADER AND
     DEFINED FOCUS_SHADOW_FIX_SOURCE AND
     DEFINED FOCUS_SHADOW_PATCH_SOURCE AND
     DEFINED PROBE_SOURCE)
-  gpfix_verify_focus_shadow_near_depth(
+  gpfix_verify_focus_shadow_resource(
     "${FOCUS_SHADOW_CAPTURE_HEADER}"
     "${FOCUS_SHADOW_FIX_SOURCE}"
     "${FOCUS_SHADOW_PATCH_SOURCE}"

@@ -88,11 +88,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.5.5 query ===");
+        gpfix::logging::info("=== GPFIX v0.5.6 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";
-        a_info->version = 505;
+        a_info->version = 506;
 
         if (a_f4se->IsEditor()) {
             gpfix::logging::critical("Editor runtime is unsupported.");
@@ -161,7 +161,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; visual feature gates are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and finite focus-shadow near-depth reconstruction active.");
+            "GPFIX load complete; visual feature gates are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and focus-shadow alternate-resource isolation active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());

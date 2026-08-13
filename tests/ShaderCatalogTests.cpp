@@ -293,30 +293,27 @@ namespace
     }
 
     [[nodiscard]] std::vector<std::byte>
-        makeFocusShadowNearDepthPatchFixture()
+        makeFocusShadowMapResourcePatchFixture()
     {
-        constexpr std::array<std::uint32_t, 15> stockNearDepthBranch{
-            0x0700001Du,
-            0x00100022u,
-            0x00000001u,
-            0x00004001u,
-            0x3C23D70Au,
-            0x0010002Au,
-            0x00000000u,
-            0x0304001Fu,
-            0x0010001Au,
-            0x00000001u,
-            0x07000038u,
-            0x00100022u,
-            0x00000002u,
-            0x0010002Au,
-            0x00000000u,
+        constexpr std::array<std::uint32_t, 4> stockDeclaration{
+            0x04004058u,
+            0x00107000u,
+            0x00000005u,
+            0x00005555u,
+        };
+        constexpr std::array<std::uint32_t, 2> stockSample{
+            0x00107006u,
+            0x00000005u,
         };
         std::vector<std::uint32_t> shaderWords{
             0x00000050u,
             0,
         };
-        appendWords(shaderWords, stockNearDepthBranch);
+        appendWords(shaderWords, stockDeclaration);
+        shaderWords.push_back(0x00000000u);
+        appendWords(shaderWords, stockSample);
+        shaderWords.push_back(0x00000000u);
+        appendWords(shaderWords, stockSample);
         shaderWords.push_back(0x0100003Eu);
         shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
 
@@ -352,21 +349,29 @@ namespace
         return fixture;
     }
 
-    void testFocusShadowNearDepthPatchIsNarrowAndChecksummed()
+    void testFocusShadowMapResourcePatchIsNarrowAndChecksummed()
     {
-        const auto fixture = makeFocusShadowNearDepthPatchFixture();
+        const auto fixture = makeFocusShadowMapResourcePatchFixture();
         std::vector<std::byte> patched;
         require(
-            gpfix::fixes::patchStockFocusShadowNearDepthReconstruction(
+            gpfix::fixes::patchStockFocusShadowMapResource(
                 fixture,
                 patched));
         require(patched.size() == fixture.size());
-        constexpr std::size_t thresholdOffset = 72;
-        require(readU32(fixture, thresholdOffset) == 0x3C23D70Au);
-        require(readU32(patched, thresholdOffset) == 0xBF800000u);
+        constexpr std::array<std::size_t, 3> slotOffsets{ 64, 80, 92 };
+        for (const auto offset : slotOffsets) {
+            require(readU32(fixture, offset) == 5);
+            require(readU32(patched, offset) == 4);
+        }
         for (std::size_t index = 20; index < patched.size(); ++index) {
-            if (index >= thresholdOffset &&
-                index < thresholdOffset + sizeof(std::uint32_t)) {
+            const auto isPatchedSlot = std::any_of(
+                slotOffsets.begin(),
+                slotOffsets.end(),
+                [index](const std::size_t offset) {
+                    return index >= offset &&
+                        index < offset + sizeof(std::uint32_t);
+                });
+            if (isPatchedSlot) {
                 continue;
             }
             require(patched[index] == fixture[index]);
@@ -387,14 +392,14 @@ namespace
 
         std::vector<std::byte> rejected;
         require(
-            !gpfix::fixes::patchStockFocusShadowNearDepthReconstruction(
+            !gpfix::fixes::patchStockFocusShadowMapResource(
                 patched,
                 rejected));
         require(rejected.empty());
         auto corrupted = fixture;
         corrupted[56] ^= std::byte{ 1 };
         require(
-            !gpfix::fixes::patchStockFocusShadowNearDepthReconstruction(
+            !gpfix::fixes::patchStockFocusShadowMapResource(
                 corrupted,
                 rejected));
         require(rejected.empty());
@@ -1138,7 +1143,7 @@ int main()
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
     testFocusShadowCaptureRequiresTheCompleteStockIdentity();
-    testFocusShadowNearDepthPatchIsNarrowAndChecksummed();
+    testFocusShadowMapResourcePatchIsNarrowAndChecksummed();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();

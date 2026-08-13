@@ -29,20 +29,20 @@ namespace gpfix::fixes
             static_cast<const std::byte*>(bytecode),
             bytecodeLength,
         };
-        if (patchStockFocusShadowNearDepthReconstruction(
+        if (patchStockFocusShadowMapResource(
                 stockBytes,
                 patchStorage)) {
             return {
                 patchStorage.data(),
                 patchStorage.size(),
-                FocusShadowReplacement::finiteNearDepthReconstruction,
+                FocusShadowReplacement::alternateShadowMapResource,
                 true,
             };
         }
         return {
             bytecode,
             bytecodeLength,
-            FocusShadowReplacement::finiteNearDepthReconstruction,
+            FocusShadowReplacement::alternateShadowMapResource,
             false,
         };
     }

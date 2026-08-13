@@ -2,8 +2,8 @@
 
 #include "fixes/DxbcChecksum.h"
 
-#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstring>
 #include <optional>
 
@@ -11,52 +11,41 @@ namespace gpfix::fixes
 {
     namespace
     {
-        // Exact stock sequence:
-        //
-        //   ge r1.y, 0.01, r0.z
-        //   if_nz r1.y
-        //     mul r2.y, r0.z, 100.0
-        //
-        // The captured b12[40..47] alternate matrices are NaN for both eyes.
-        // Replacing only 0.01 with -1.0 keeps this non-negative reverse-depth
-        // input on the finite regular b12[32..39] reconstruction path.
-        constexpr std::array<std::uint32_t, 15> kStockNearDepthBranch{
-            0x0700001Du,
-            0x00100022u,
-            0x00000001u,
-            0x00004001u,
-            0x3C23D70Au,
-            0x0010002Au,
-            0x00000000u,
-            0x0304001Fu,
-            0x0010001Au,
-            0x00000001u,
-            0x07000038u,
-            0x00100022u,
-            0x00000002u,
-            0x0010002Au,
-            0x00000000u,
+        // dcl_resource_texture2darray (float,float,float,float) t5
+        constexpr std::array<std::uint32_t, 4> kStockShadowMapDeclaration{
+            0x04004058u,
+            0x00107000u,
+            0x00000005u,
+            0x00005555u,
         };
-        constexpr std::size_t kThresholdWordIndex = 4;
-        constexpr std::uint32_t kDisabledThreshold = 0xBF800000u;
 
-        [[nodiscard]] std::optional<std::size_t> findUniqueBranch(
-            std::span<const std::byte> bytecode) noexcept
+        // Resource operand shared by both stock sample_c_lz instructions.
+        constexpr std::array<std::uint32_t, 2> kStockShadowMapSample{
+            0x00107006u,
+            0x00000005u,
+        };
+
+        constexpr std::size_t kDeclarationSlotWord = 2;
+        constexpr std::size_t kSampleSlotWord = 1;
+        constexpr std::uint32_t kAlternateShadowMapSlot = 4;
+        constexpr std::size_t kExpectedSampleCount = 2;
+
+        template <std::size_t SequenceSize>
+        [[nodiscard]] std::optional<std::size_t> findUniqueSequence(
+            std::span<const std::byte> bytecode,
+            const std::array<std::uint32_t, SequenceSize>& sequence) noexcept
         {
-            const auto* sequence = reinterpret_cast<const std::byte*>(
-                kStockNearDepthBranch.data());
-            constexpr auto sequenceSize =
-                kStockNearDepthBranch.size() * sizeof(std::uint32_t);
-            std::optional<std::size_t> match;
+            const auto sequenceSize = sequence.size() * sizeof(std::uint32_t);
             if (bytecode.size() < sequenceSize) {
-                return match;
+                return std::nullopt;
             }
+            std::optional<std::size_t> match;
             for (std::size_t offset = 0;
                  offset <= bytecode.size() - sequenceSize;
                  offset += sizeof(std::uint32_t)) {
                 if (std::memcmp(
                         bytecode.data() + offset,
-                        sequence,
+                        sequence.data(),
                         sequenceSize) != 0) {
                     continue;
                 }
@@ -67,16 +56,62 @@ namespace gpfix::fixes
             }
             return match;
         }
+
+        [[nodiscard]] std::optional<std::array<std::size_t, 2>>
+            findSampleOperands(std::span<const std::byte> bytecode) noexcept
+        {
+            constexpr auto sequenceSize =
+                kStockShadowMapSample.size() * sizeof(std::uint32_t);
+            if (bytecode.size() < sequenceSize) {
+                return std::nullopt;
+            }
+            std::array<std::size_t, kExpectedSampleCount> matches{};
+            std::size_t matchCount{};
+            for (std::size_t offset = 0;
+                 offset <= bytecode.size() - sequenceSize;
+                 offset += sizeof(std::uint32_t)) {
+                if (std::memcmp(
+                        bytecode.data() + offset,
+                        kStockShadowMapSample.data(),
+                        sequenceSize) != 0) {
+                    continue;
+                }
+                if (matchCount == matches.size()) {
+                    return std::nullopt;
+                }
+                matches[matchCount++] = offset;
+            }
+            if (matchCount != matches.size()) {
+                return std::nullopt;
+            }
+            return matches;
+        }
+
+        [[nodiscard]] bool writeU32(
+            std::span<std::byte> bytes,
+            const std::size_t offset,
+            const std::uint32_t value) noexcept
+        {
+            if (offset > bytes.size() ||
+                sizeof(value) > bytes.size() - offset) {
+                return false;
+            }
+            std::memcpy(bytes.data() + offset, &value, sizeof(value));
+            return true;
+        }
     }
 
-    bool patchStockFocusShadowNearDepthReconstruction(
-        std::span<const std::byte> stockBytecode,
+    bool patchStockFocusShadowMapResource(
+        const std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
         patchedBytecode.clear();
         try {
-            const auto match = findUniqueBranch(stockBytecode);
-            if (!match) {
+            const auto declaration = findUniqueSequence(
+                stockBytecode,
+                kStockShadowMapDeclaration);
+            const auto samples = findSampleOperands(stockBytecode);
+            if (!declaration || !samples) {
                 return false;
             }
 
@@ -84,12 +119,21 @@ namespace gpfix::fixes
                 stockBytecode.begin(),
                 stockBytecode.end(),
             };
-            const auto thresholdOffset = *match +
-                kThresholdWordIndex * sizeof(std::uint32_t);
-            std::memcpy(
-                candidate.data() + thresholdOffset,
-                &kDisabledThreshold,
-                sizeof(kDisabledThreshold));
+            if (!writeU32(
+                    candidate,
+                    *declaration +
+                        kDeclarationSlotWord * sizeof(std::uint32_t),
+                    kAlternateShadowMapSlot)) {
+                return false;
+            }
+            for (const auto sample : *samples) {
+                if (!writeU32(
+                        candidate,
+                        sample + kSampleSlotWord * sizeof(std::uint32_t),
+                        kAlternateShadowMapSlot)) {
+                    return false;
+                }
+            }
             if (!recomputeDxbcChecksum(candidate)) {
                 return false;
             }

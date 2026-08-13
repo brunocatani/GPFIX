@@ -9,7 +9,7 @@ namespace gpfix::fixes
     enum class FocusShadowReplacement : std::uint8_t
     {
         none,
-        finiteNearDepthReconstruction,
+        alternateShadowMapResource,
     };
 
     struct FocusShadowBytecodeSelection
