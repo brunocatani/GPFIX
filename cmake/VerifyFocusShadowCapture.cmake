@@ -62,9 +62,8 @@ function(gpfix_verify_focus_shadow_capture
   endforeach()
 
   foreach(forbidden_text IN ITEMS
-      "selectFocusShadowPixelShader"
       "patchStockFocusShadowSharedLightProjection"
-      "focusShadowReplacementAttempts")
+      "sharedLightProjection")
     string(FIND "${probe_text}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

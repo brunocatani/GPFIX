@@ -1,6 +1,7 @@
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/DxbcChecksum.h"
+#include "fixes/FocusShadowPatch.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/ReflectionCompositePatch.h"
 #include "fixes/SaoFix.h"
@@ -289,6 +290,114 @@ namespace
         const std::array<std::uint32_t, Size>& source)
     {
         destination.insert(destination.end(), source.begin(), source.end());
+    }
+
+    [[nodiscard]] std::vector<std::byte>
+        makeFocusShadowNearDepthPatchFixture()
+    {
+        constexpr std::array<std::uint32_t, 15> stockNearDepthBranch{
+            0x0700001Du,
+            0x00100022u,
+            0x00000001u,
+            0x00004001u,
+            0x3C23D70Au,
+            0x0010002Au,
+            0x00000000u,
+            0x0304001Fu,
+            0x0010001Au,
+            0x00000001u,
+            0x07000038u,
+            0x00100022u,
+            0x00000002u,
+            0x0010002Au,
+            0x00000000u,
+        };
+        std::vector<std::uint32_t> shaderWords{
+            0x00000050u,
+            0,
+        };
+        appendWords(shaderWords, stockNearDepthBranch);
+        shaderWords.push_back(0x0100003Eu);
+        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
+
+        constexpr std::size_t chunkCount = 2;
+        constexpr std::size_t headerSize = 32 + chunkCount * 4;
+        const auto shaderSize = shaderWords.size() * sizeof(std::uint32_t);
+        const auto shaderOffset = headerSize;
+        const auto statOffset = shaderOffset + 8 + shaderSize;
+        const auto totalSize = statOffset + 12;
+        std::vector<std::byte> fixture(totalSize);
+        fixture[0] = std::byte{ 'D' };
+        fixture[1] = std::byte{ 'X' };
+        fixture[2] = std::byte{ 'B' };
+        fixture[3] = std::byte{ 'C' };
+        writeU32(fixture, 20, 1);
+        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
+        writeU32(fixture, 28, chunkCount);
+        writeU32(fixture, 32, static_cast<std::uint32_t>(shaderOffset));
+        writeU32(fixture, 36, static_cast<std::uint32_t>(statOffset));
+        writeU32(fixture, shaderOffset, 0x58454853u);
+        writeU32(
+            fixture,
+            shaderOffset + 4,
+            static_cast<std::uint32_t>(shaderSize));
+        std::memcpy(
+            fixture.data() + shaderOffset + 8,
+            shaderWords.data(),
+            shaderSize);
+        writeU32(fixture, statOffset, 0x54415453u);
+        writeU32(fixture, statOffset + 4, 4);
+        writeU32(fixture, statOffset + 8, 0x12345678u);
+        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
+        return fixture;
+    }
+
+    void testFocusShadowNearDepthPatchIsNarrowAndChecksummed()
+    {
+        const auto fixture = makeFocusShadowNearDepthPatchFixture();
+        std::vector<std::byte> patched;
+        require(
+            gpfix::fixes::patchStockFocusShadowNearDepthReconstruction(
+                fixture,
+                patched));
+        require(patched.size() == fixture.size());
+        constexpr std::size_t thresholdOffset = 72;
+        require(readU32(fixture, thresholdOffset) == 0x3C23D70Au);
+        require(readU32(patched, thresholdOffset) == 0xBF800000u);
+        for (std::size_t index = 20; index < patched.size(); ++index) {
+            if (index >= thresholdOffset &&
+                index < thresholdOffset + sizeof(std::uint32_t)) {
+                continue;
+            }
+            require(patched[index] == fixture[index]);
+        }
+
+        const auto patchedChecksum = std::array<std::byte, 16>{
+            patched[4], patched[5], patched[6], patched[7],
+            patched[8], patched[9], patched[10], patched[11],
+            patched[12], patched[13], patched[14], patched[15],
+            patched[16], patched[17], patched[18], patched[19],
+        };
+        auto checksumCopy = patched;
+        require(gpfix::fixes::recomputeDxbcChecksum(checksumCopy));
+        require(std::equal(
+            patchedChecksum.begin(),
+            patchedChecksum.end(),
+            checksumCopy.begin() + 4));
+
+        std::vector<std::byte> rejected;
+        require(
+            !gpfix::fixes::patchStockFocusShadowNearDepthReconstruction(
+                patched,
+                rejected));
+        require(rejected.empty());
+        auto corrupted = fixture;
+        corrupted[56] ^= std::byte{ 1 };
+        require(
+            !gpfix::fixes::patchStockFocusShadowNearDepthReconstruction(
+                corrupted,
+                rejected));
+        require(rejected.empty());
     }
 
     [[nodiscard]] std::vector<std::byte> makeRaytracePatchFixture()
@@ -1029,6 +1138,7 @@ int main()
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
     testFocusShadowCaptureRequiresTheCompleteStockIdentity();
+    testFocusShadowNearDepthPatchIsNarrowAndChecksummed();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();
