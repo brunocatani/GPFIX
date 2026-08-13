@@ -22,14 +22,8 @@ function(gpfix_verify_probe_contract source_path)
       "RtlCaptureStackBackTrace"
       "0x027DE930"
       "0x027DF780"
-      "std::array<MethodDetour, 12>"
-      "DYNAMIC CYCLOPEAN-RAY CUBEMAP DIAGNOSTIC IS ACTIVE"
-      "kMapVtableIndex = 14"
-      "kUnmapVtableIndex = 15"
-      "D3D11_MAP_WRITE_DISCARD"
-      "PSGetConstantBuffers(12, 1"
-      "cameraBufferCaptureState"
-      "reportCameraBufferCapture"
+      "std::array<MethodDetour, 10>"
+      "RELOADED SURFACE-ANCHORED CUBEMAP DIAGNOSTIC IS ACTIVE"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)
@@ -44,7 +38,11 @@ function(gpfix_verify_probe_contract source_path)
       "CreateTexture2D("
       "CopyResource("
       "UpdateSubresource("
-      "OMSetRenderTargets(")
+      "OMSetRenderTargets("
+      "hookMap"
+      "hookUnmap"
+      "cameraBufferCaptureState"
+      "reportCameraBufferCapture")
     string(FIND "${probe_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

@@ -24,13 +24,18 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "0x7BDA24FCu"
       "kStockCubemapSample"
       "kStockRegularCameraDeclaration"
+      "kSurfaceAnchoredRegularCameraDeclaration"
       "kConditionalCameraDeclaration"
       "kStockEyeMatrixOffset"
+      "kStockRegularCompressedMatrices"
+      "kStockConditionalCompressedMatrices"
       "kStockEyeLocalIndex"
       "kStockRegularPositionReconstruction"
-      "kRegularCyclopeanRaySetup"
+      "kRegularSurfaceRaySetup"
+      "kRegularSurfaceAnchorCorrection"
       "kStockConditionalPositionReconstruction"
-      "kConditionalCyclopeanRaySetup"
+      "kConditionalSurfaceRaySetup"
+      "kConditionalSurfaceAnchorCorrection"
       "kStockRegularReflectionDot"
       "kStockConditionalReflectionDot"
       "kStockSslrAlphaBlend"
@@ -44,12 +49,14 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "0x8D000048u"
       "0x0500001Au"
       "0x00208E46u"
+      "0x06208E46u"
       "0x00000020u"
-      "0x00000024u"
+      "0x0000003Bu"
+      "0x0000003Cu"
       "0xBF800000u"
       "0x05000036u"
       "0x00102072u"
-      "patchStockReflectionCompositeCyclopeanRayCubemap"
+      "patchStockReflectionCompositeSurfaceAnchoredCubemap"
       "recomputeDxbcChecksum(candidate)"
       "patchedBytecode.clear()")
     string(FIND
@@ -59,6 +66,19 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Reflection-composite isolation regression: '${required_text}' is absent")
+    endif()
+  endforeach()
+  foreach(forbidden_text IN ITEMS
+      "kRegularCyclopeanRaySetup"
+      "kConditionalCyclopeanRaySetup"
+      "patchStockReflectionCompositeCyclopeanRayCubemap")
+    string(FIND
+      "${header_source}\n${patch_source}"
+      "${forbidden_text}"
+      found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Reflection-composite stale path regression: '${forbidden_text}' remains")
     endif()
   endforeach()
 endfunction()

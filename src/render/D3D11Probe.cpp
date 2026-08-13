@@ -63,15 +63,6 @@ namespace gpfix::render
             ID3D11ComputeShader*,
             ID3D11ClassInstance* const*,
             UINT);
-        using MapFunction = HRESULT(STDMETHODCALLTYPE*)(
-            ID3D11DeviceContext*,
-            ID3D11Resource*,
-            UINT,
-            D3D11_MAP,
-            UINT,
-            D3D11_MAPPED_SUBRESOURCE*);
-        using UnmapFunction = void(STDMETHODCALLTYPE*)(
-            ID3D11DeviceContext*, ID3D11Resource*, UINT);
         using DrawIndexedFunction = void(STDMETHODCALLTYPE*)(
             ID3D11DeviceContext*, UINT, UINT, INT);
         using DrawFunction = void(STDMETHODCALLTYPE*)(
@@ -91,8 +82,6 @@ namespace gpfix::render
         constexpr std::size_t kPSSetShaderVtableIndex = 9;
         constexpr std::size_t kDrawIndexedVtableIndex = 12;
         constexpr std::size_t kDrawVtableIndex = 13;
-        constexpr std::size_t kMapVtableIndex = 14;
-        constexpr std::size_t kUnmapVtableIndex = 15;
         constexpr std::size_t kDrawIndexedInstancedVtableIndex = 20;
         constexpr std::size_t kDrawInstancedVtableIndex = 21;
         constexpr std::size_t kDispatchVtableIndex = 41;
@@ -122,8 +111,6 @@ namespace gpfix::render
         CreateComputeShaderFunction originalCreateComputeShader{};
         PSSetShaderFunction originalPSSetShader{};
         CSSetShaderFunction originalCSSetShader{};
-        MapFunction originalMap{};
-        UnmapFunction originalUnmap{};
         DrawIndexedFunction originalDrawIndexed{};
         DrawFunction originalDraw{};
         DrawIndexedInstancedFunction originalDrawIndexedInstanced{};
@@ -154,31 +141,9 @@ namespace gpfix::render
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
-        std::array<MethodDetour, 12> methodDetours{};
+        std::array<MethodDetour, 10> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
-
-        constexpr std::size_t kMaxCameraBufferCaptureBytes = 4096;
-        constexpr std::size_t kMaxReportedCameraRows = 77;
-        // Non-owning COM identity only. It is learned from a live bound buffer
-        // and never dereferenced; Map supplies the later live resource.
-        std::atomic_uintptr_t trackedCameraBuffer{};
-        std::atomic_uint32_t trackedCameraBufferSize{};
-        std::array<std::byte, kMaxCameraBufferCaptureBytes>
-            cameraBufferCaptureBytes{};
-        std::atomic_uint32_t cameraBufferCaptureSize{};
-        std::atomic_uint8_t cameraBufferCaptureState{};
-
-        struct PendingCameraBufferMap
-        {
-            // Valid only between a successful Map and the matching Unmap on
-            // this immediate-context thread. No pointer survives Unmap.
-            ID3D11Resource* resource{};
-            const void* data{};
-            std::uint32_t size{};
-        };
-
-        thread_local PendingCameraBufferMap pendingCameraBufferMap{};
 
         struct FunctionRange
         {
@@ -812,49 +777,6 @@ namespace gpfix::render
             }
         }
 
-        [[nodiscard]] bool isReflectionCompositeDiagnostic(
-            const diagnostics::ShaderRecord& record) noexcept
-        {
-            constexpr std::array<std::uint64_t, 4> sizes{
-                9540,
-                9756,
-                11400,
-                11616,
-            };
-            return record.stage == diagnostics::ShaderStage::pixel &&
-                std::ranges::find(sizes, record.identity.bytecodeSize) !=
-                    sizes.end();
-        }
-
-        void trackReflectionCameraBuffer(
-            ID3D11DeviceContext* context,
-            const diagnostics::ShaderRecord& record) noexcept
-        {
-            if (!isReflectionCompositeDiagnostic(record) ||
-                cameraBufferCaptureState.load(std::memory_order_acquire) != 0) {
-                return;
-            }
-            ID3D11Buffer* buffer = nullptr;
-            context->PSGetConstantBuffers(12, 1, &buffer);
-            if (!buffer) {
-                return;
-            }
-            D3D11_BUFFER_DESC description{};
-            buffer->GetDesc(&description);
-            constexpr std::uint32_t minimumSize = 51 * 4 * sizeof(float);
-            if (description.ByteWidth >= minimumSize &&
-                description.ByteWidth <= kMaxCameraBufferCaptureBytes &&
-                description.ByteWidth % (4 * sizeof(float)) == 0) {
-                trackedCameraBufferSize.store(
-                    description.ByteWidth,
-                    std::memory_order_relaxed);
-                trackedCameraBuffer.store(
-                    reinterpret_cast<std::uintptr_t>(buffer),
-                    std::memory_order_release);
-            }
-            buffer->Release();
-        }
-
         void recordPixelExecution(ID3D11DeviceContext* context) noexcept
         {
             auto* record = activePixelShader;
@@ -862,7 +784,6 @@ namespace gpfix::render
                 return;
             }
             record->executions.fetch_add(1, std::memory_order_relaxed);
-            trackReflectionCameraBuffer(context, *record);
             std::uint8_t expected{};
             if (record->captureState.compare_exchange_strong(
                     expected,
@@ -870,86 +791,6 @@ namespace gpfix::render
                     std::memory_order_acq_rel)) {
                 capturePixelContract(context, record->contract);
                 record->captureState.store(2, std::memory_order_release);
-            }
-        }
-
-        HRESULT STDMETHODCALLTYPE hookMap(
-            ID3D11DeviceContext* context,
-            ID3D11Resource* resource,
-            UINT subresource,
-            D3D11_MAP mapType,
-            UINT mapFlags,
-            D3D11_MAPPED_SUBRESOURCE* mapped) noexcept
-        {
-            if (!originalMap) {
-                return E_UNEXPECTED;
-            }
-            pendingCameraBufferMap = {};
-            const auto result = originalMap(
-                context,
-                resource,
-                subresource,
-                mapType,
-                mapFlags,
-                mapped);
-            if (FAILED(result) || !resource || !mapped || !mapped->pData ||
-                subresource != 0 ||
-                cameraBufferCaptureState.load(std::memory_order_acquire) != 0 ||
-                (mapType != D3D11_MAP_WRITE &&
-                    mapType != D3D11_MAP_WRITE_DISCARD &&
-                    mapType != D3D11_MAP_WRITE_NO_OVERWRITE)) {
-                return result;
-            }
-
-            ID3D11Buffer* buffer = nullptr;
-            if (FAILED(resource->QueryInterface(
-                    __uuidof(ID3D11Buffer),
-                    reinterpret_cast<void**>(&buffer))) ||
-                !buffer) {
-                return result;
-            }
-            D3D11_BUFFER_DESC description{};
-            buffer->GetDesc(&description);
-            const auto matchesTrackedBuffer =
-                reinterpret_cast<std::uintptr_t>(buffer) ==
-                    trackedCameraBuffer.load(std::memory_order_acquire) &&
-                description.ByteWidth == trackedCameraBufferSize.load(
-                    std::memory_order_relaxed) &&
-                description.ByteWidth <= cameraBufferCaptureBytes.size();
-            buffer->Release();
-            if (matchesTrackedBuffer) {
-                pendingCameraBufferMap = {
-                    resource,
-                    mapped->pData,
-                    description.ByteWidth,
-                };
-            }
-            return result;
-        }
-
-        void STDMETHODCALLTYPE hookUnmap(
-            ID3D11DeviceContext* context,
-            ID3D11Resource* resource,
-            UINT subresource) noexcept
-        {
-            if (resource && subresource == 0 &&
-                pendingCameraBufferMap.resource == resource &&
-                pendingCameraBufferMap.data &&
-                pendingCameraBufferMap.size <=
-                    cameraBufferCaptureBytes.size() &&
-                cameraBufferCaptureState.load(std::memory_order_acquire) == 0) {
-                std::memcpy(
-                    cameraBufferCaptureBytes.data(),
-                    pendingCameraBufferMap.data,
-                    pendingCameraBufferMap.size);
-                cameraBufferCaptureSize.store(
-                    pendingCameraBufferMap.size,
-                    std::memory_order_relaxed);
-                cameraBufferCaptureState.store(1, std::memory_order_release);
-            }
-            pendingCameraBufferMap = {};
-            if (originalUnmap) {
-                originalUnmap(context, resource, subresource);
             }
         }
 
@@ -1280,7 +1121,7 @@ namespace gpfix::render
             return text ? text : "MH_UNKNOWN_STATUS";
         }
 
-        void rollbackDetours(std::array<MethodDetour, 12>& detours) noexcept
+        void rollbackDetours(std::array<MethodDetour, 10>& detours) noexcept
         {
             methodHooksInstalled.store(false, std::memory_order_release);
             for (auto& detour : detours) {
@@ -1297,8 +1138,6 @@ namespace gpfix::render
             originalCreateComputeShader = nullptr;
             originalPSSetShader = nullptr;
             originalCSSetShader = nullptr;
-            originalMap = nullptr;
-            originalUnmap = nullptr;
             originalDrawIndexed = nullptr;
             originalDraw = nullptr;
             originalDrawIndexedInstanced = nullptr;
@@ -1344,14 +1183,6 @@ namespace gpfix::render
                     "CSSetShader",
                     contextVtable[kCSSetShaderVtableIndex],
                     reinterpret_cast<void*>(&hookCSSetShader) },
-                MethodDetour{
-                    "Map",
-                    contextVtable[kMapVtableIndex],
-                    reinterpret_cast<void*>(&hookMap) },
-                MethodDetour{
-                    "Unmap",
-                    contextVtable[kUnmapVtableIndex],
-                    reinterpret_cast<void*>(&hookUnmap) },
                 MethodDetour{
                     "DrawIndexed",
                     contextVtable[kDrawIndexedVtableIndex],
@@ -1431,21 +1262,18 @@ namespace gpfix::render
                 reinterpret_cast<PSSetShaderFunction>(detours[3].trampoline);
             originalCSSetShader =
                 reinterpret_cast<CSSetShaderFunction>(detours[4].trampoline);
-            originalMap = reinterpret_cast<MapFunction>(detours[5].trampoline);
-            originalUnmap = reinterpret_cast<UnmapFunction>(
-                detours[6].trampoline);
             originalDrawIndexed =
-                reinterpret_cast<DrawIndexedFunction>(detours[7].trampoline);
+                reinterpret_cast<DrawIndexedFunction>(detours[5].trampoline);
             originalDraw =
-                reinterpret_cast<DrawFunction>(detours[8].trampoline);
+                reinterpret_cast<DrawFunction>(detours[6].trampoline);
             originalDrawIndexedInstanced =
                 reinterpret_cast<DrawIndexedInstancedFunction>(
-                    detours[9].trampoline);
+                    detours[7].trampoline);
             originalDrawInstanced =
                 reinterpret_cast<DrawInstancedFunction>(
-                    detours[10].trampoline);
+                    detours[8].trampoline);
             originalDispatch =
-                reinterpret_cast<DispatchFunction>(detours[11].trampoline);
+                reinterpret_cast<DispatchFunction>(detours[9].trampoline);
             for (const auto& detour : detours) {
                 const auto status = MH_QueueEnableHook(detour.target);
                 if (status != MH_OK) {
@@ -1478,11 +1306,9 @@ namespace gpfix::render
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
+                "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::warn(
-                "DYNAMIC CYCLOPEAN-RAY CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations reconstruct one packed-eye-local incident ray from the center of both ordinary inverse projections, retain decoded G-buffer normals and shared inverse-view rotation, then write processed cube RGB directly with SSLR and later output modulation excluded.");
-            logging::warn(
-                "ONE-SHOT CB12 CAPTURE IS ARMED: the next mapped camera buffer used by a packed-eye DFComposite shader will be copied before Unmap and reported out of band.");
+                "RELOADED SURFACE-ANCHORED CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations reload the selected ordinary inverse projection after stock register destruction, reconstruct the eye-relative surface, shift it to the live eye-origin midpoint, retain decoded G-buffer normals and shared inverse-view rotation, then write processed cube RGB directly with SSLR and later output modulation excluded.");
             return true;
         }
 
@@ -1614,41 +1440,6 @@ namespace gpfix::render
                 unorderedAccess);
         }
 
-        void reportCameraBufferCapture()
-        {
-            std::uint8_t expected = 1;
-            if (!cameraBufferCaptureState.compare_exchange_strong(
-                    expected,
-                    2,
-                    std::memory_order_acq_rel)) {
-                return;
-            }
-            const auto byteCount = cameraBufferCaptureSize.load(
-                std::memory_order_relaxed);
-            const auto rowCount = std::min(
-                static_cast<std::size_t>(byteCount / (4 * sizeof(float))),
-                kMaxReportedCameraRows);
-            logging::info(
-                "CB12_CAPTURE bytes={} rows={} (float4 rows follow).",
-                byteCount,
-                rowCount);
-            for (std::size_t rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
-                std::array<float, 4> row{};
-                std::memcpy(
-                    row.data(),
-                    cameraBufferCaptureBytes.data() +
-                        rowIndex * 4 * sizeof(float),
-                    sizeof(row));
-                logging::info(
-                    "CB12[{}]=({:.9g},{:.9g},{:.9g},{:.9g})",
-                    rowIndex,
-                    row[0],
-                    row[1],
-                    row[2],
-                    row[3]);
-            }
-        }
-
         void reporterMain() noexcept
         {
             // F4SE plugins are process-lifetime modules. This bounded reporter
@@ -1657,7 +1448,6 @@ namespace gpfix::render
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(5));
                 try {
-                    reportCameraBufferCapture();
                     const auto count = shaderCatalog.publishedCount();
                     for (std::size_t index = 0; index < count; ++index) {
                         auto* record = shaderCatalog.recordAt(index);
