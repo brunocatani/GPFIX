@@ -23,7 +23,7 @@ function(gpfix_verify_probe_contract source_path)
       "0x027DE930"
       "0x027DF780"
       "std::array<MethodDetour, 10>"
-      "CONSTANT-INCIDENT CUBEMAP DIAGNOSTIC IS ACTIVE"
+      "DYNAMIC CYCLOPEAN-RAY CUBEMAP DIAGNOSTIC IS ACTIVE"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)

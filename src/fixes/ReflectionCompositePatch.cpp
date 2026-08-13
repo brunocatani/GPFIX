@@ -19,10 +19,9 @@ namespace gpfix::fixes
         constexpr std::uint32_t kShexTag = 0x58454853u;
         constexpr std::uint32_t kShdrTag = 0x52444853u;
 
-        // The regular DFComposite permutations originally declare only rows
-        // 0..50 even though the live camera buffer also contains both current
-        // eye origins at rows 59 and 60. Expand the declaration without
-        // changing the bound buffer or any resource signature.
+        // Exact regular and conditional camera-buffer declarations. The
+        // cyclopean ray uses only the already-declared inverse projections at
+        // rows 32..39.
         constexpr std::array<std::uint32_t, 4>
             kStockRegularCameraDeclaration{
                 0x04000859u,
@@ -30,15 +29,6 @@ namespace gpfix::fixes
                 0x0000000Cu,
                 0x00000033u,
             };
-        constexpr std::array<std::uint32_t, 4>
-            kCyclopeanRegularCameraDeclaration{
-                0x04000859u,
-                0x00208E46u,
-                0x0000000Cu,
-                0x0000003Du,
-            };
-
-        // Conditional siblings already expose all required camera rows.
         constexpr std::array<std::uint32_t, 4>
             kConditionalCameraDeclaration{
                 0x04000859u,
@@ -77,29 +67,6 @@ namespace gpfix::fixes
             0x00000002u,
         };
 
-        // Derive the 0-or-4 matrix offset from packed render-target X:
-        // ge  r1.w, r0.x, l(0.5)
-        // and r1.w, r1.w, l(4)
-        // The comparison produces 0 or 0xffffffff; masking produces the exact
-        // dynamic CB12 row offset expected by the stock shader.
-        constexpr std::array<std::uint32_t, 14>
-            kPackedEyeMatrixOffset{
-                0x0700001Du,
-                0x00100082u,
-                0x00000001u,
-                0x0010000Au,
-                0x00000000u,
-                0x00004001u,
-                0x3F000000u,
-                0x07000001u,
-                0x00100082u,
-                0x00000001u,
-                0x0010003Au,
-                0x00000001u,
-                0x00004001u,
-                0x00000004u,
-            };
-
         // Stock local-X eye selector:
         // mov r0.z, v1.x
         constexpr std::array<std::uint32_t, 5> kStockEyeLocalIndex{
@@ -108,18 +75,6 @@ namespace gpfix::fixes
             0x00000000u,
             0x0010100Au,
             0x00000001u,
-        };
-
-        // Recover the 0-or-1 local-X selector from the matrix offset:
-        // ushr r0.z, r1.w, l(2)
-        constexpr std::array<std::uint32_t, 7> kPackedEyeLocalIndex{
-            0x07000055u,
-            0x00100042u,
-            0x00000000u,
-            0x0010003Au,
-            0x00000001u,
-            0x00004001u,
-            0x00000002u,
         };
 
         // Exact stock position reconstruction immediately before the regular
@@ -135,34 +90,45 @@ namespace gpfix::fixes
                 0x00000000u,
             };
 
-        // Restore the selected eye's origin relative to the midpoint before
-        // normalization. CB12[59]/[60] are the live current eye origins;
-        // CB12[0..2] rotate their world-space difference into the shared view
-        // basis. The existing immediate constants are +0.5/-0.5, selected by
-        // the packed-X-derived eye bit retained in r1.w.
-        constexpr std::array<std::uint32_t, 56>
-            kRegularCyclopeanOriginCorrection{
-                // ushr r0.z, r1.w, l(2)
-                0x07000055u, 0x00100042u, 0x00000000u, 0x0010003Au,
-                0x00000001u, 0x00004001u, 0x00000002u,
-                // add r5.xyz, cb12[59].xyzx, -cb12[60].xyzx
-                0x0A000000u, 0x00100072u, 0x00000005u, 0x00208246u,
-                0x0000000Cu, 0x0000003Bu, 0x80208246u, 0x00000041u,
-                0x0000000Cu, 0x0000003Cu,
-                // mul r5.xyz, r5.xyzx, icb[r0.z + 0].xxxx
-                0x08000038u, 0x00100072u, 0x00000005u, 0x00100246u,
-                0x00000005u, 0x00909006u, 0x0010002Au, 0x00000000u,
-                // dp3 r6.xyz, cb12[0..2].xyzx, r5.xyzx
-                0x08000010u, 0x00100012u, 0x00000006u, 0x00208246u,
-                0x0000000Cu, 0x00000000u, 0x00100246u, 0x00000005u,
-                0x08000010u, 0x00100022u, 0x00000006u, 0x00208246u,
-                0x0000000Cu, 0x00000001u, 0x00100246u, 0x00000005u,
-                0x08000010u, 0x00100042u, 0x00000006u, 0x00208246u,
-                0x0000000Cu, 0x00000002u, 0x00100246u, 0x00000005u,
-                // add r4.xyz, r4.xyzx, r6.xyzx
-                0x07000000u, 0x00100072u, 0x00000004u, 0x00100246u,
-                0x00000004u, 0x00100246u, 0x00000006u,
-            };
+        // Recompute the regular incident ray from a true packed-eye-local X
+        // and the sum of the two ordinary inverse projections. Summing rather
+        // than averaging is exact here because the subsequent homogeneous
+        // divide cancels the common factor. This also bypasses the non-finite
+        // compressed-near matrices at CB12[40..47].
+        constexpr std::array<std::uint32_t, 85> kRegularCyclopeanRaySetup{
+            // mul r4.x, r0.x, l(2)
+            0x07000038u, 0x00100012u, 0x00000004u, 0x0010000Au,
+            0x00000000u, 0x00004001u, 0x40000000u,
+            // frc r4.x, r4.x
+            0x0500001Au, 0x00100012u, 0x00000004u, 0x0010000Au,
+            0x00000004u,
+            // mad r4.x, r4.x, l(2), l(-1)
+            0x09000032u, 0x00100012u, 0x00000004u, 0x0010000Au,
+            0x00000004u, 0x00004001u, 0x40000000u, 0x00004001u,
+            0xBF800000u,
+            // add r5..r8, cb12[32..35], cb12[36..39]
+            0x09000000u, 0x001000F2u, 0x00000005u, 0x00208E46u,
+            0x0000000Cu, 0x00000020u, 0x00208E46u, 0x0000000Cu,
+            0x00000024u,
+            0x09000000u, 0x001000F2u, 0x00000006u, 0x00208E46u,
+            0x0000000Cu, 0x00000021u, 0x00208E46u, 0x0000000Cu,
+            0x00000025u,
+            0x09000000u, 0x001000F2u, 0x00000007u, 0x00208E46u,
+            0x0000000Cu, 0x00000022u, 0x00208E46u, 0x0000000Cu,
+            0x00000026u,
+            0x09000000u, 0x001000F2u, 0x00000008u, 0x00208E46u,
+            0x0000000Cu, 0x00000023u, 0x00208E46u, 0x0000000Cu,
+            0x00000027u,
+            // dp4 r5.xyz/r0.z, summed inverse projection, r4.xyzw
+            0x07000011u, 0x00100012u, 0x00000005u, 0x00100D86u,
+            0x00000005u, 0x00100E46u, 0x00000004u,
+            0x07000011u, 0x00100022u, 0x00000005u, 0x00100D86u,
+            0x00000006u, 0x00100E46u, 0x00000004u,
+            0x07000011u, 0x00100042u, 0x00000005u, 0x00100D86u,
+            0x00000007u, 0x00100E46u, 0x00000004u,
+            0x07000011u, 0x00100042u, 0x00000000u, 0x00100D86u,
+            0x00000008u, 0x00100E46u, 0x00000004u,
+        };
 
         constexpr std::array<std::uint32_t, 7>
             kStockConditionalPositionReconstruction{
@@ -175,10 +141,8 @@ namespace gpfix::fixes
                 0x00000000u,
             };
 
-        // The final dot product between the live incident vector and the
-        // decoded G-buffer normal. Inserting immediately before this exact
-        // instruction keeps the sampled normal live while replacing only the
-        // incident-vector input.
+        // Exact final dot products between the reconstructed incident vector
+        // and decoded G-buffer normal.
         constexpr std::array<std::uint32_t, 7> kStockRegularReflectionDot{
             0x07000010u,
             0x00100042u,
@@ -187,18 +151,6 @@ namespace gpfix::fixes
             0x00000004u,
             0x00100246u,
             0x0000000Au,
-        };
-
-        // mov r4.xyw, l(0, 0, 0, -1)
-        constexpr std::array<std::uint32_t, 8> kRegularConstantIncident{
-            0x08000036u,
-            0x001000B2u,
-            0x00000004u,
-            0x00004002u,
-            0x00000000u,
-            0x00000000u,
-            0x00000000u,
-            0xBF800000u,
         };
 
         constexpr std::array<std::uint32_t, 7>
@@ -212,40 +164,40 @@ namespace gpfix::fixes
                 0x00000007u,
             };
 
-        // mov r6.xyz, l(0, 0, -1, 0)
-        constexpr std::array<std::uint32_t, 8> kConditionalConstantIncident{
-            0x08000036u,
-            0x00100072u,
-            0x00000006u,
-            0x00004002u,
-            0x00000000u,
-            0x00000000u,
-            0xBF800000u,
-            0x00000000u,
-        };
-
-        constexpr std::array<std::uint32_t, 56>
-            kConditionalCyclopeanOriginCorrection{
-                // ushr r0.w, r1.w, l(2)
-                0x07000055u, 0x00100082u, 0x00000000u, 0x0010003Au,
-                0x00000001u, 0x00004001u, 0x00000002u,
-                // add r4.xyz, cb12[59].xyzx, -cb12[60].xyzx
-                0x0A000000u, 0x00100072u, 0x00000004u, 0x00208246u,
-                0x0000000Cu, 0x0000003Bu, 0x80208246u, 0x00000041u,
-                0x0000000Cu, 0x0000003Cu,
-                // mul r4.xyz, r4.xyzx, icb[r0.w + 0].xxxx
-                0x08000038u, 0x00100072u, 0x00000004u, 0x00100246u,
-                0x00000004u, 0x00909006u, 0x0010003Au, 0x00000000u,
-                // dp3 r5.xyz, cb12[0..2].xyzx, r4.xyzx
-                0x08000010u, 0x00100012u, 0x00000005u, 0x00208246u,
-                0x0000000Cu, 0x00000000u, 0x00100246u, 0x00000004u,
-                0x08000010u, 0x00100022u, 0x00000005u, 0x00208246u,
-                0x0000000Cu, 0x00000001u, 0x00100246u, 0x00000004u,
-                0x08000010u, 0x00100042u, 0x00000005u, 0x00208246u,
-                0x0000000Cu, 0x00000002u, 0x00100246u, 0x00000004u,
-                // add r3.xyz, r3.xyzx, r5.xyzx
-                0x07000000u, 0x00100072u, 0x00000003u, 0x00100246u,
-                0x00000003u, 0x00100246u, 0x00000005u,
+        constexpr std::array<std::uint32_t, 85>
+            kConditionalCyclopeanRaySetup{
+                // mul r3.x, r0.x, l(2)
+                0x07000038u, 0x00100012u, 0x00000003u, 0x0010000Au,
+                0x00000000u, 0x00004001u, 0x40000000u,
+                // frc r3.x, r3.x
+                0x0500001Au, 0x00100012u, 0x00000003u, 0x0010000Au,
+                0x00000003u,
+                // mad r3.x, r3.x, l(2), l(-1)
+                0x09000032u, 0x00100012u, 0x00000003u, 0x0010000Au,
+                0x00000003u, 0x00004001u, 0x40000000u, 0x00004001u,
+                0xBF800000u,
+                // add r4..r7, cb12[32..35], cb12[36..39]
+                0x09000000u, 0x001000F2u, 0x00000004u, 0x00208E46u,
+                0x0000000Cu, 0x00000020u, 0x00208E46u, 0x0000000Cu,
+                0x00000024u,
+                0x09000000u, 0x001000F2u, 0x00000005u, 0x00208E46u,
+                0x0000000Cu, 0x00000021u, 0x00208E46u, 0x0000000Cu,
+                0x00000025u,
+                0x09000000u, 0x001000F2u, 0x00000006u, 0x00208E46u,
+                0x0000000Cu, 0x00000022u, 0x00208E46u, 0x0000000Cu,
+                0x00000026u,
+                0x09000000u, 0x001000F2u, 0x00000007u, 0x00208E46u,
+                0x0000000Cu, 0x00000023u, 0x00208E46u, 0x0000000Cu,
+                0x00000027u,
+                // dp4 r4.xyz/r0.w, summed inverse projection, r3.xyzw
+                0x07000011u, 0x00100012u, 0x00000004u, 0x00100D86u,
+                0x00000004u, 0x00100E46u, 0x00000003u,
+                0x07000011u, 0x00100022u, 0x00000004u, 0x00100D86u,
+                0x00000005u, 0x00100E46u, 0x00000003u,
+                0x07000011u, 0x00100042u, 0x00000004u, 0x00100D86u,
+                0x00000006u, 0x00100E46u, 0x00000003u,
+                0x07000011u, 0x00100082u, 0x00000000u, 0x00100D86u,
+                0x00000007u, 0x00100E46u, 0x00000003u,
             };
 
         // Stock instructions immediately after the t14 sample:
@@ -488,7 +440,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeConstantIncidentCubemap(
+    bool patchStockReflectionCompositeCyclopeanRayCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -619,38 +571,9 @@ namespace gpfix::fixes
                     words.begin() + *blendPosition +
                         kStockSslrAlphaBlend.size());
                 words.insert(
-                    words.begin() + *regularReflectionDotPosition,
-                    kRegularConstantIncident.begin(),
-                    kRegularConstantIncident.end());
-                words.insert(
-                    words.begin() + *regularReconstructionPosition +
-                        kStockRegularPositionReconstruction.size(),
-                    kRegularCyclopeanOriginCorrection.begin(),
-                    kRegularCyclopeanOriginCorrection.end());
-                words.erase(
-                    words.begin() + *eyeLocalPosition,
-                    words.begin() + *eyeLocalPosition +
-                        kStockEyeLocalIndex.size());
-                words.insert(
-                    words.begin() + *eyeLocalPosition,
-                    kPackedEyeLocalIndex.begin(),
-                    kPackedEyeLocalIndex.end());
-                words.erase(
-                    words.begin() + *eyeMatrixPosition,
-                    words.begin() + *eyeMatrixPosition +
-                        kStockEyeMatrixOffset.size());
-                words.insert(
-                    words.begin() + *eyeMatrixPosition,
-                    kPackedEyeMatrixOffset.begin(),
-                    kPackedEyeMatrixOffset.end());
-                words.erase(
-                    words.begin() + *regularCameraDeclarationPosition,
-                    words.begin() + *regularCameraDeclarationPosition +
-                        kStockRegularCameraDeclaration.size());
-                words.insert(
-                    words.begin() + *regularCameraDeclarationPosition,
-                    kCyclopeanRegularCameraDeclaration.begin(),
-                    kCyclopeanRegularCameraDeclaration.end());
+                    words.begin() + *regularReconstructionPosition,
+                    kRegularCyclopeanRaySetup.begin(),
+                    kRegularCyclopeanRaySetup.end());
             } else {
                 words.erase(
                     words.begin() + *conditionalOutputPosition,
@@ -669,30 +592,9 @@ namespace gpfix::fixes
                     kConditionalCubemapStage.begin(),
                     kConditionalCubemapStage.end());
                 words.insert(
-                    words.begin() + *conditionalReflectionDotPosition,
-                    kConditionalConstantIncident.begin(),
-                    kConditionalConstantIncident.end());
-                words.insert(
-                    words.begin() + *conditionalReconstructionPosition +
-                        kStockConditionalPositionReconstruction.size(),
-                    kConditionalCyclopeanOriginCorrection.begin(),
-                    kConditionalCyclopeanOriginCorrection.end());
-                words.erase(
-                    words.begin() + *eyeLocalPosition,
-                    words.begin() + *eyeLocalPosition +
-                        kStockEyeLocalIndex.size());
-                words.insert(
-                    words.begin() + *eyeLocalPosition,
-                    kPackedEyeLocalIndex.begin(),
-                    kPackedEyeLocalIndex.end());
-                words.erase(
-                    words.begin() + *eyeMatrixPosition,
-                    words.begin() + *eyeMatrixPosition +
-                        kStockEyeMatrixOffset.size());
-                words.insert(
-                    words.begin() + *eyeMatrixPosition,
-                    kPackedEyeMatrixOffset.begin(),
-                    kPackedEyeMatrixOffset.end());
+                    words.begin() + *conditionalReconstructionPosition,
+                    kConditionalCyclopeanRaySetup.begin(),
+                    kConditionalCyclopeanRaySetup.end());
             }
             if (words.size() >
                 (std::numeric_limits<std::uint32_t>::max)()) {
