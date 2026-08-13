@@ -19,15 +19,22 @@ namespace gpfix::fixes
         constexpr std::uint32_t kShexTag = 0x58454853u;
         constexpr std::uint32_t kShdrTag = 0x52444853u;
 
-        // Exact regular and conditional camera-buffer declarations. The
-        // cyclopean ray uses only the already-declared inverse projections at
-        // rows 32..39.
+        // The regular shaders originally expose only rows 0..50. Surface-
+        // anchored reconstruction additionally needs the live eye origins at
+        // rows 59 and 60. Conditional siblings already expose the full range.
         constexpr std::array<std::uint32_t, 4>
             kStockRegularCameraDeclaration{
                 0x04000859u,
                 0x00208E46u,
                 0x0000000Cu,
                 0x00000033u,
+            };
+        constexpr std::array<std::uint32_t, 4>
+            kSurfaceAnchoredRegularCameraDeclaration{
+                0x04000859u,
+                0x00208E46u,
+                0x0000000Cu,
+                0x0000003Du,
             };
         constexpr std::array<std::uint32_t, 4>
             kConditionalCameraDeclaration{
@@ -67,6 +74,47 @@ namespace gpfix::fixes
             0x00000002u,
         };
 
+        // Re-derive the 0-or-4 inverse-projection offset from the packed
+        // render-target X while r1.w is still dedicated to matrix selection.
+        // This avoids relying on EYEINDEX and remains valid after r1.w is
+        // subsequently reused for material roughness.
+        constexpr std::array<std::uint32_t, 14> kPackedEyeMatrixOffset{
+            // ge r1.w, r0.x, l(0.5)
+            0x0700001Du, 0x00100082u, 0x00000001u, 0x0010000Au,
+            0x00000000u, 0x00004001u, 0x3F000000u,
+            // and r1.w, r1.w, l(4)
+            0x07000001u, 0x00100082u, 0x00000001u, 0x0010003Au,
+            0x00000001u, 0x00004001u, 0x00000004u,
+        };
+
+        // The stock depth<=0.01 branch loads CB12[40..47]. Live capture found
+        // every one of those rows non-finite. Match the complete four-load
+        // families so only their base rows can be redirected to the valid
+        // ordinary inverse projections at CB12[32..39].
+        constexpr std::array<std::uint32_t, 32>
+            kStockRegularCompressedMatrices{
+                0x08000036u, 0x001000F2u, 0x00000005u, 0x06208E46u,
+                0x0000000Cu, 0x00000028u, 0x0010003Au, 0x00000001u,
+                0x08000036u, 0x001000F2u, 0x00000006u, 0x06208E46u,
+                0x0000000Cu, 0x00000029u, 0x0010003Au, 0x00000001u,
+                0x08000036u, 0x001000F2u, 0x00000007u, 0x06208E46u,
+                0x0000000Cu, 0x0000002Au, 0x0010003Au, 0x00000001u,
+                0x08000036u, 0x001000F2u, 0x00000008u, 0x06208E46u,
+                0x0000000Cu, 0x0000002Bu, 0x0010003Au, 0x00000001u,
+            };
+
+        constexpr std::array<std::uint32_t, 32>
+            kStockConditionalCompressedMatrices{
+                0x08000036u, 0x001000F2u, 0x00000004u, 0x06208E46u,
+                0x0000000Cu, 0x00000028u, 0x0010003Au, 0x00000001u,
+                0x08000036u, 0x001000F2u, 0x00000005u, 0x06208E46u,
+                0x0000000Cu, 0x00000029u, 0x0010003Au, 0x00000001u,
+                0x08000036u, 0x001000F2u, 0x00000006u, 0x06208E46u,
+                0x0000000Cu, 0x0000002Au, 0x0010003Au, 0x00000001u,
+                0x08000036u, 0x001000F2u, 0x00000007u, 0x06208E46u,
+                0x0000000Cu, 0x0000002Bu, 0x0010003Au, 0x00000001u,
+            };
+
         // Stock local-X eye selector:
         // mov r0.z, v1.x
         constexpr std::array<std::uint32_t, 5> kStockEyeLocalIndex{
@@ -90,12 +138,11 @@ namespace gpfix::fixes
                 0x00000000u,
             };
 
-        // Recompute the regular incident ray from a true packed-eye-local X
-        // and the sum of the two ordinary inverse projections. Summing rather
-        // than averaging is exact here because the subsequent homogeneous
-        // divide cancels the common factor. This also bypasses the non-finite
-        // compressed-near matrices at CB12[40..47].
-        constexpr std::array<std::uint32_t, 85> kRegularCyclopeanRaySetup{
+        // Recompute with true packed-eye-local X and the selected ordinary
+        // inverse projection already resident in r5..r8. Unlike the previous
+        // center-projection ray, this retains depth so the later eye-origin
+        // correction can recover one shared physical surface point.
+        constexpr std::array<std::uint32_t, 49> kRegularSurfaceRaySetup{
             // mul r4.x, r0.x, l(2)
             0x07000038u, 0x00100012u, 0x00000004u, 0x0010000Au,
             0x00000000u, 0x00004001u, 0x40000000u,
@@ -106,20 +153,7 @@ namespace gpfix::fixes
             0x09000032u, 0x00100012u, 0x00000004u, 0x0010000Au,
             0x00000004u, 0x00004001u, 0x40000000u, 0x00004001u,
             0xBF800000u,
-            // add r5..r8, cb12[32..35], cb12[36..39]
-            0x09000000u, 0x001000F2u, 0x00000005u, 0x00208E46u,
-            0x0000000Cu, 0x00000020u, 0x00208E46u, 0x0000000Cu,
-            0x00000024u,
-            0x09000000u, 0x001000F2u, 0x00000006u, 0x00208E46u,
-            0x0000000Cu, 0x00000021u, 0x00208E46u, 0x0000000Cu,
-            0x00000025u,
-            0x09000000u, 0x001000F2u, 0x00000007u, 0x00208E46u,
-            0x0000000Cu, 0x00000022u, 0x00208E46u, 0x0000000Cu,
-            0x00000026u,
-            0x09000000u, 0x001000F2u, 0x00000008u, 0x00208E46u,
-            0x0000000Cu, 0x00000023u, 0x00208E46u, 0x0000000Cu,
-            0x00000027u,
-            // dp4 r5.xyz/r0.z, summed inverse projection, r4.xyzw
+            // dp4 r5.xyz/r0.z, selected inverse projection, r4.xyzw
             0x07000011u, 0x00100012u, 0x00000005u, 0x00100D86u,
             0x00000005u, 0x00100E46u, 0x00000004u,
             0x07000011u, 0x00100022u, 0x00000005u, 0x00100D86u,
@@ -129,6 +163,37 @@ namespace gpfix::fixes
             0x07000011u, 0x00100042u, 0x00000000u, 0x00100D86u,
             0x00000008u, 0x00100E46u, 0x00000004u,
         };
+
+        // Convert eye-relative reconstructed position into a position from
+        // the midpoint between both live eye origins. The eye decision is
+        // intentionally recomputed from packed X here: r1.w no longer owns
+        // the earlier matrix selector at this point in the stock shader.
+        constexpr std::array<std::uint32_t, 63>
+            kRegularSurfaceAnchorCorrection{
+                // ge r0.z, r0.x, l(0.5)
+                0x0700001Du, 0x00100042u, 0x00000000u, 0x0010000Au,
+                0x00000000u, 0x00004001u, 0x3F000000u,
+                // and r0.z, r0.z, l(1)
+                0x07000001u, 0x00100042u, 0x00000000u, 0x0010002Au,
+                0x00000000u, 0x00004001u, 0x00000001u,
+                // add r5.xyz, cb12[59].xyzx, -cb12[60].xyzx
+                0x0A000000u, 0x00100072u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x0000003Bu, 0x80208246u, 0x00000041u,
+                0x0000000Cu, 0x0000003Cu,
+                // mul r5.xyz, r5.xyzx, icb[r0.z + 0].xxxx
+                0x08000038u, 0x00100072u, 0x00000005u, 0x00100246u,
+                0x00000005u, 0x00909006u, 0x0010002Au, 0x00000000u,
+                // dp3 r6.xyz, cb12[0..2].xyzx, r5.xyzx
+                0x08000010u, 0x00100012u, 0x00000006u, 0x00208246u,
+                0x0000000Cu, 0x00000000u, 0x00100246u, 0x00000005u,
+                0x08000010u, 0x00100022u, 0x00000006u, 0x00208246u,
+                0x0000000Cu, 0x00000001u, 0x00100246u, 0x00000005u,
+                0x08000010u, 0x00100042u, 0x00000006u, 0x00208246u,
+                0x0000000Cu, 0x00000002u, 0x00100246u, 0x00000005u,
+                // add r4.xyz, r4.xyzx, r6.xyzx
+                0x07000000u, 0x00100072u, 0x00000004u, 0x00100246u,
+                0x00000004u, 0x00100246u, 0x00000006u,
+            };
 
         constexpr std::array<std::uint32_t, 7>
             kStockConditionalPositionReconstruction{
@@ -164,8 +229,8 @@ namespace gpfix::fixes
                 0x00000007u,
             };
 
-        constexpr std::array<std::uint32_t, 85>
-            kConditionalCyclopeanRaySetup{
+        constexpr std::array<std::uint32_t, 49>
+            kConditionalSurfaceRaySetup{
                 // mul r3.x, r0.x, l(2)
                 0x07000038u, 0x00100012u, 0x00000003u, 0x0010000Au,
                 0x00000000u, 0x00004001u, 0x40000000u,
@@ -176,20 +241,7 @@ namespace gpfix::fixes
                 0x09000032u, 0x00100012u, 0x00000003u, 0x0010000Au,
                 0x00000003u, 0x00004001u, 0x40000000u, 0x00004001u,
                 0xBF800000u,
-                // add r4..r7, cb12[32..35], cb12[36..39]
-                0x09000000u, 0x001000F2u, 0x00000004u, 0x00208E46u,
-                0x0000000Cu, 0x00000020u, 0x00208E46u, 0x0000000Cu,
-                0x00000024u,
-                0x09000000u, 0x001000F2u, 0x00000005u, 0x00208E46u,
-                0x0000000Cu, 0x00000021u, 0x00208E46u, 0x0000000Cu,
-                0x00000025u,
-                0x09000000u, 0x001000F2u, 0x00000006u, 0x00208E46u,
-                0x0000000Cu, 0x00000022u, 0x00208E46u, 0x0000000Cu,
-                0x00000026u,
-                0x09000000u, 0x001000F2u, 0x00000007u, 0x00208E46u,
-                0x0000000Cu, 0x00000023u, 0x00208E46u, 0x0000000Cu,
-                0x00000027u,
-                // dp4 r4.xyz/r0.w, summed inverse projection, r3.xyzw
+                // dp4 r4.xyz/r0.w, selected inverse projection, r3.xyzw
                 0x07000011u, 0x00100012u, 0x00000004u, 0x00100D86u,
                 0x00000004u, 0x00100E46u, 0x00000003u,
                 0x07000011u, 0x00100022u, 0x00000004u, 0x00100D86u,
@@ -198,6 +250,33 @@ namespace gpfix::fixes
                 0x00000006u, 0x00100E46u, 0x00000003u,
                 0x07000011u, 0x00100082u, 0x00000000u, 0x00100D86u,
                 0x00000007u, 0x00100E46u, 0x00000003u,
+            };
+
+        constexpr std::array<std::uint32_t, 63>
+            kConditionalSurfaceAnchorCorrection{
+                // ge r0.w, r0.x, l(0.5)
+                0x0700001Du, 0x00100082u, 0x00000000u, 0x0010000Au,
+                0x00000000u, 0x00004001u, 0x3F000000u,
+                // and r0.w, r0.w, l(1)
+                0x07000001u, 0x00100082u, 0x00000000u, 0x0010003Au,
+                0x00000000u, 0x00004001u, 0x00000001u,
+                // add r4.xyz, cb12[59].xyzx, -cb12[60].xyzx
+                0x0A000000u, 0x00100072u, 0x00000004u, 0x00208246u,
+                0x0000000Cu, 0x0000003Bu, 0x80208246u, 0x00000041u,
+                0x0000000Cu, 0x0000003Cu,
+                // mul r4.xyz, r4.xyzx, icb[r0.w + 0].xxxx
+                0x08000038u, 0x00100072u, 0x00000004u, 0x00100246u,
+                0x00000004u, 0x00909006u, 0x0010003Au, 0x00000000u,
+                // dp3 r5.xyz, cb12[0..2].xyzx, r4.xyzx
+                0x08000010u, 0x00100012u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x00000000u, 0x00100246u, 0x00000004u,
+                0x08000010u, 0x00100022u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x00000001u, 0x00100246u, 0x00000004u,
+                0x08000010u, 0x00100042u, 0x00000005u, 0x00208246u,
+                0x0000000Cu, 0x00000002u, 0x00100246u, 0x00000004u,
+                // add r3.xyz, r3.xyzx, r5.xyzx
+                0x07000000u, 0x00100072u, 0x00000003u, 0x00100246u,
+                0x00000003u, 0x00100246u, 0x00000005u,
             };
 
         // Stock instructions immediately after the t14 sample:
@@ -440,7 +519,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockReflectionCompositeCyclopeanRayCubemap(
+    bool patchStockReflectionCompositeSurfaceAnchoredCubemap(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -488,6 +567,12 @@ namespace gpfix::fixes
             const auto eyeLocalPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockEyeLocalIndex);
+            const auto regularCompressedPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockRegularCompressedMatrices);
+            const auto conditionalCompressedPosition = findUniqueSequence(
+                std::span<const std::uint32_t>{ words },
+                kStockConditionalCompressedMatrices);
             const auto blendPosition = findUniqueSequence(
                 std::span<const std::uint32_t>{ words },
                 kStockSslrAlphaBlend);
@@ -517,7 +602,8 @@ namespace gpfix::fixes
                 kStockConditionalReflectionDot);
             const auto regularLayout = samplePosition &&
                 regularCameraDeclarationPosition && eyeMatrixPosition &&
-                eyeLocalPosition && regularReconstructionPosition &&
+                eyeLocalPosition && regularCompressedPosition &&
+                regularReconstructionPosition &&
                 regularReflectionDotPosition && blendPosition &&
                 outputPosition &&
                 *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
@@ -536,7 +622,8 @@ namespace gpfix::fixes
                     *outputPosition;
             const auto conditionalLayout = conditionalCubemapPosition &&
                 conditionalCameraDeclarationPosition && eyeMatrixPosition &&
-                eyeLocalPosition && conditionalReconstructionPosition &&
+                eyeLocalPosition && conditionalCompressedPosition &&
+                conditionalReconstructionPosition &&
                 conditionalReflectionDotPosition &&
                 conditionalSamplePosition && conditionalOutputPosition &&
                 *eyeMatrixPosition + kStockEyeMatrixOffset.size() <=
@@ -571,9 +658,22 @@ namespace gpfix::fixes
                     words.begin() + *blendPosition +
                         kStockSslrAlphaBlend.size());
                 words.insert(
+                    words.begin() + *regularReconstructionPosition +
+                        kStockRegularPositionReconstruction.size(),
+                    kRegularSurfaceAnchorCorrection.begin(),
+                    kRegularSurfaceAnchorCorrection.end());
+                words.insert(
                     words.begin() + *regularReconstructionPosition,
-                    kRegularCyclopeanRaySetup.begin(),
-                    kRegularCyclopeanRaySetup.end());
+                    kRegularSurfaceRaySetup.begin(),
+                    kRegularSurfaceRaySetup.end());
+                std::copy(
+                    kSurfaceAnchoredRegularCameraDeclaration.begin(),
+                    kSurfaceAnchoredRegularCameraDeclaration.end(),
+                    words.begin() + *regularCameraDeclarationPosition);
+                words[*regularCompressedPosition + 5] = 32;
+                words[*regularCompressedPosition + 13] = 33;
+                words[*regularCompressedPosition + 21] = 34;
+                words[*regularCompressedPosition + 29] = 35;
             } else {
                 words.erase(
                     words.begin() + *conditionalOutputPosition,
@@ -592,10 +692,27 @@ namespace gpfix::fixes
                     kConditionalCubemapStage.begin(),
                     kConditionalCubemapStage.end());
                 words.insert(
+                    words.begin() + *conditionalReconstructionPosition +
+                        kStockConditionalPositionReconstruction.size(),
+                    kConditionalSurfaceAnchorCorrection.begin(),
+                    kConditionalSurfaceAnchorCorrection.end());
+                words.insert(
                     words.begin() + *conditionalReconstructionPosition,
-                    kConditionalCyclopeanRaySetup.begin(),
-                    kConditionalCyclopeanRaySetup.end());
+                    kConditionalSurfaceRaySetup.begin(),
+                    kConditionalSurfaceRaySetup.end());
+                words[*conditionalCompressedPosition + 5] = 32;
+                words[*conditionalCompressedPosition + 13] = 33;
+                words[*conditionalCompressedPosition + 21] = 34;
+                words[*conditionalCompressedPosition + 29] = 35;
             }
+            words.erase(
+                words.begin() + *eyeMatrixPosition,
+                words.begin() + *eyeMatrixPosition +
+                    kStockEyeMatrixOffset.size());
+            words.insert(
+                words.begin() + *eyeMatrixPosition,
+                kPackedEyeMatrixOffset.begin(),
+                kPackedEyeMatrixOffset.end());
             if (words.size() >
                 (std::numeric_limits<std::uint32_t>::max)()) {
                 return false;
