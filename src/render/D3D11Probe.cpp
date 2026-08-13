@@ -1308,7 +1308,7 @@ namespace gpfix::render
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
             logging::warn(
-                "SURFACE-ANCHORED CYCLOPEAN CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations select ordinary inverse projection from packed X, reconstruct the eye-relative surface, add the selected eye offset from the head midpoint, retain decoded G-buffer normals and shared inverse-view rotation, then write processed cube RGB directly with SSLR and later output modulation excluded.");
+                "SURFACE-ANCHORED CYCLOPEAN CUBEMAP DIAGNOSTIC IS ACTIVE: four exact live DFComposite permutations select ordinary inverse projection from packed X, reconstruct the eye-relative surface, pair packed-left/right projection groups with eye-origin rows 60/59 respectively, retain decoded G-buffer normals and shared inverse-view rotation, then write processed cube RGB directly with SSLR and later output modulation excluded.");
             return true;
         }
 

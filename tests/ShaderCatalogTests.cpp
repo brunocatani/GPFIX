@@ -578,8 +578,8 @@ namespace
         require(readU32(patched, surfaceAnchorOffset) == 0x0700001Du);
         require(readU32(patched, surfaceAnchorOffset + 28) == 0x07000001u);
         require(readU32(patched, surfaceAnchorOffset + 56) == 0x0A000000u);
-        require(readU32(patched, surfaceAnchorOffset + 76) == 59);
-        require(readU32(patched, surfaceAnchorOffset + 92) == 60);
+        require(readU32(patched, surfaceAnchorOffset + 76) == 60);
+        require(readU32(patched, surfaceAnchorOffset + 92) == 59);
         constexpr std::size_t reflectionDotOffset =
             surfaceAnchorOffset + 63 * sizeof(std::uint32_t);
         require(readU32(patched, reflectionDotOffset) == 0x07000010u);
@@ -874,8 +874,8 @@ namespace
         require(readU32(patched, surfaceAnchorOffset) == 0x0700001Du);
         require(readU32(patched, surfaceAnchorOffset + 28) == 0x07000001u);
         require(readU32(patched, surfaceAnchorOffset + 56) == 0x0A000000u);
-        require(readU32(patched, surfaceAnchorOffset + 76) == 59);
-        require(readU32(patched, surfaceAnchorOffset + 92) == 60);
+        require(readU32(patched, surfaceAnchorOffset + 76) == 60);
+        require(readU32(patched, surfaceAnchorOffset + 92) == 59);
         constexpr std::size_t reflectionDotOffset =
             surfaceAnchorOffset + 63 * sizeof(std::uint32_t);
         require(readU32(patched, reflectionDotOffset) == 0x07000010u);
