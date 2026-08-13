@@ -29,6 +29,25 @@ namespace gpfix::diagnostics
         constexpr std::uint8_t kAllBuffersReady = 0b111;
         constexpr std::uint32_t kExecutionsBetweenFrames = 12;
         constexpr std::size_t kTrackedShadowMapCount = 8;
+        constexpr std::uintptr_t kFocusShadowProducerRva = 0x29126C0;
+        constexpr std::array<std::uint8_t, 24>
+            kFocusShadowProducerEntry{
+                0x48, 0x8B, 0xC4,
+                0x48, 0x89, 0x58, 0x10,
+                0x48, 0x89, 0x70, 0x18,
+                0x48, 0x89, 0x78, 0x20,
+                0x55,
+                0x41, 0x54,
+                0x41, 0x55,
+                0x41, 0x56,
+                0x41, 0x57,
+            };
+
+        using FocusShadowProducerFunction = void(__fastcall*)(
+            std::uintptr_t,
+            const float*,
+            const float*,
+            std::uintptr_t);
 
         enum class CapturePhase : std::uint8_t
         {
@@ -57,6 +76,7 @@ namespace gpfix::diagnostics
                 cameraValues{};
             std::uint64_t executionOrdinal{};
             FocusShadowResourceBinding shadowMap{};
+            FocusShadowProducerSnapshot producer{};
         };
 
         CaptureResources captureResources;
@@ -76,6 +96,193 @@ namespace gpfix::diagnostics
             kTrackedShadowMapCount>
             trackedShadowMaps{};
         std::size_t trackedShadowMapCount{};
+        FocusShadowProducerFunction originalFocusShadowProducer{};
+        void* focusShadowProducerTarget{};
+        std::atomic_bool focusShadowProducerInstalled{};
+        std::atomic_uint64_t focusShadowProducerAttempts{};
+        std::atomic_uint64_t focusShadowProducerCaptures{};
+        std::atomic_flag focusShadowProducerWriter = ATOMIC_FLAG_INIT;
+        FocusShadowProducerSnapshot latestFocusShadowProducer{};
+
+        [[nodiscard]] bool executableRange(
+            const void* address,
+            const std::size_t bytes) noexcept
+        {
+            if (!address || bytes == 0) {
+                return false;
+            }
+            MEMORY_BASIC_INFORMATION information{};
+            if (VirtualQuery(
+                    address,
+                    &information,
+                    sizeof(information)) != sizeof(information) ||
+                information.State != MEM_COMMIT ||
+                (information.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) {
+                return false;
+            }
+            const auto protection = information.Protect & 0xFFu;
+            const auto executable = protection == PAGE_EXECUTE ||
+                protection == PAGE_EXECUTE_READ ||
+                protection == PAGE_EXECUTE_READWRITE ||
+                protection == PAGE_EXECUTE_WRITECOPY;
+            if (!executable) {
+                return false;
+            }
+            const auto start = reinterpret_cast<std::uintptr_t>(address);
+            const auto regionStart = reinterpret_cast<std::uintptr_t>(
+                information.BaseAddress);
+            if (start < regionStart || start > UINTPTR_MAX - bytes) {
+                return false;
+            }
+            const auto regionEnd = regionStart + information.RegionSize;
+            return start + bytes <= regionEnd;
+        }
+
+        template <std::size_t Size>
+        [[nodiscard]] bool finiteValues(
+            const std::array<float, Size>& values) noexcept
+        {
+            for (const auto value : values) {
+                if (!std::isfinite(value)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool validProducerSnapshot(
+            const FocusShadowProducerSnapshot& snapshot) noexcept
+        {
+            if (!finiteValues(snapshot.lightBasis0) ||
+                !finiteValues(snapshot.lightBasis1) ||
+                !finiteValues(snapshot.currentCameraPosition) ||
+                !finiteValues(snapshot.lightPositionA) ||
+                !finiteValues(snapshot.lightPositionB) ||
+                !std::isfinite(snapshot.lightRange) ||
+                snapshot.lightRange <= 0.0F ||
+                !finiteValues(snapshot.shadowCameraPosition) ||
+                !finiteValues(snapshot.shadowEntryPosition) ||
+                !finiteValues(snapshot.shadowEntryExtent)) {
+                return false;
+            }
+            for (const auto& row : snapshot.shadowProjection) {
+                if (!finiteValues(row)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void __fastcall hookFocusShadowProducer(
+            const std::uintptr_t shadowEntry,
+            const float* lightBasis0,
+            const float* lightBasis1,
+            const std::uintptr_t currentCamera) noexcept
+        {
+            const auto captureId = focusShadowProducerAttempts.fetch_add(
+                1,
+                std::memory_order_relaxed) + 1;
+            if (!originalFocusShadowProducer) {
+                return;
+            }
+            originalFocusShadowProducer(
+                shadowEntry,
+                lightBasis0,
+                lightBasis1,
+                currentCamera);
+            if (!shadowEntry || !lightBasis0 || !lightBasis1 ||
+                !currentCamera) {
+                return;
+            }
+
+            std::uintptr_t focusLight{};
+            std::uintptr_t shadowRecord{};
+            std::uintptr_t shadowCamera{};
+            std::memcpy(
+                &focusLight,
+                reinterpret_cast<const void*>(shadowEntry + 0x1F8),
+                sizeof(focusLight));
+            std::memcpy(
+                &shadowRecord,
+                reinterpret_cast<const void*>(shadowEntry + 0x198),
+                sizeof(shadowRecord));
+            if (!focusLight || !shadowRecord) {
+                return;
+            }
+            std::memcpy(
+                &shadowCamera,
+                reinterpret_cast<const void*>(shadowRecord + 0x40),
+                sizeof(shadowCamera));
+            if (!shadowCamera) {
+                return;
+            }
+
+            FocusShadowProducerSnapshot candidate;
+            candidate.available = true;
+            candidate.captureId = captureId;
+            std::memcpy(
+                candidate.lightBasis0.data(),
+                lightBasis0,
+                sizeof(candidate.lightBasis0));
+            std::memcpy(
+                candidate.lightBasis1.data(),
+                lightBasis1,
+                sizeof(candidate.lightBasis1));
+            std::memcpy(
+                candidate.currentCameraPosition.data(),
+                reinterpret_cast<const void*>(currentCamera + 0xA0),
+                sizeof(candidate.currentCameraPosition));
+            std::memcpy(
+                candidate.lightPositionA.data(),
+                reinterpret_cast<const void*>(focusLight + 0xA0),
+                sizeof(candidate.lightPositionA));
+            std::memcpy(
+                candidate.lightPositionB.data(),
+                reinterpret_cast<const void*>(focusLight + 0xB0),
+                sizeof(candidate.lightPositionB));
+            std::memcpy(
+                &candidate.lightRange,
+                reinterpret_cast<const void*>(focusLight + 0xBC),
+                sizeof(candidate.lightRange));
+            std::memcpy(
+                candidate.shadowCameraPosition.data(),
+                reinterpret_cast<const void*>(shadowCamera + 0x60),
+                sizeof(candidate.shadowCameraPosition));
+            std::memcpy(
+                candidate.shadowEntryPosition.data(),
+                reinterpret_cast<const void*>(shadowEntry + 0xA0),
+                sizeof(candidate.shadowEntryPosition));
+            std::memcpy(
+                candidate.shadowEntryExtent.data(),
+                reinterpret_cast<const void*>(shadowEntry + 0xAC),
+                sizeof(candidate.shadowEntryExtent));
+            std::memcpy(
+                candidate.shadowProjection.data(),
+                reinterpret_cast<const void*>(shadowEntry + 0x60),
+                sizeof(candidate.shadowProjection));
+            candidate.valid = validProducerSnapshot(candidate);
+
+            if (focusShadowProducerWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                return;
+            }
+            latestFocusShadowProducer = candidate;
+            focusShadowProducerCaptures.fetch_add(1, std::memory_order_relaxed);
+            focusShadowProducerWriter.clear(std::memory_order_release);
+        }
+
+        [[nodiscard]] FocusShadowProducerSnapshot
+            focusShadowProducerSnapshot() noexcept
+        {
+            FocusShadowProducerSnapshot output;
+            if (focusShadowProducerWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                return output;
+            }
+            output = latestFocusShadowProducer;
+            focusShadowProducerWriter.clear(std::memory_order_release);
+            return output;
+        }
 
         [[nodiscard]] std::uint32_t identifyShadowMap(
             ID3D11ShaderResourceView* view) noexcept
@@ -240,7 +447,9 @@ namespace gpfix::diagnostics
         [[nodiscard]] bool validCapture(
             const CaptureResources& resources) noexcept
         {
-            if (!resources.shadowMap.present ||
+            if (!resources.producer.available ||
+                !resources.producer.valid ||
+                !resources.shadowMap.present ||
                 resources.shadowMap.ordinal == 0 ||
                 resources.shadowMap.ordinal == 0xFFFFFFFFu ||
                 resources.shadowMap.viewDimension !=
@@ -328,6 +537,7 @@ namespace gpfix::diagnostics
                 captureAttempts.load(std::memory_order_relaxed);
             captureResources.shadowMap = describeShadowMap(
                 nativeShadowMap.Get());
+            captureResources.producer = focusShadowProducerSnapshot();
 
             D3D11_BUFFER_DESC dflightDescription{};
             D3D11_BUFFER_DESC stereoDescription{};
@@ -468,6 +678,7 @@ namespace gpfix::diagnostics
             auto& frame = capturedFrames[frameIndex];
             frame.executionOrdinal = captureResources.executionOrdinal;
             frame.shadowMap = captureResources.shadowMap;
+            frame.producer = captureResources.producer;
             frame.dflight = captureResources.dflightValues;
             frame.stereo = captureResources.stereoValues;
             frame.camera = captureResources.cameraValues;
@@ -524,6 +735,55 @@ namespace gpfix::diagnostics
         captureWriter.clear(std::memory_order_release);
     }
 
+    bool installFocusShadowProducerCapture() noexcept
+    {
+        if (focusShadowProducerInstalled.load(std::memory_order_acquire)) {
+            return true;
+        }
+        const auto module = reinterpret_cast<std::uintptr_t>(
+            GetModuleHandleW(nullptr));
+        if (!module || module > UINTPTR_MAX - kFocusShadowProducerRva) {
+            return false;
+        }
+        auto* target = reinterpret_cast<void*>(
+            module + kFocusShadowProducerRva);
+        if (!executableRange(target, kFocusShadowProducerEntry.size()) ||
+            std::memcmp(
+                target,
+                kFocusShadowProducerEntry.data(),
+                kFocusShadowProducerEntry.size()) != 0) {
+            return false;
+        }
+
+        void* trampoline{};
+        const auto createStatus = MH_CreateHook(
+            target,
+            reinterpret_cast<void*>(&hookFocusShadowProducer),
+            &trampoline);
+        if (createStatus != MH_OK || !executableRange(trampoline, 1)) {
+            if (createStatus == MH_OK) {
+                (void)MH_RemoveHook(target);
+            }
+            return false;
+        }
+        originalFocusShadowProducer =
+            reinterpret_cast<FocusShadowProducerFunction>(trampoline);
+        const auto enableStatus = MH_EnableHook(target);
+        if (enableStatus != MH_OK ||
+            std::memcmp(
+                target,
+                kFocusShadowProducerEntry.data(),
+                kFocusShadowProducerEntry.size()) == 0) {
+            (void)MH_DisableHook(target);
+            (void)MH_RemoveHook(target);
+            originalFocusShadowProducer = nullptr;
+            return false;
+        }
+        focusShadowProducerTarget = target;
+        focusShadowProducerInstalled.store(true, std::memory_order_release);
+        return true;
+    }
+
     FocusShadowCaptureSnapshot focusShadowCaptureSnapshot() noexcept
     {
         FocusShadowCaptureSnapshot output;
@@ -533,8 +793,15 @@ namespace gpfix::diagnostics
         output.complete = phase == CapturePhase::complete;
         output.failed = phase == CapturePhase::failed;
         output.valid = captureValid.load(std::memory_order_relaxed);
+        output.producerHookInstalled =
+            focusShadowProducerInstalled.load(std::memory_order_acquire) &&
+            focusShadowProducerTarget != nullptr;
         output.attempts = captureAttempts.load(std::memory_order_relaxed);
         output.pendingMaps = pendingMaps.load(std::memory_order_relaxed);
+        output.producerAttempts =
+            focusShadowProducerAttempts.load(std::memory_order_relaxed);
+        output.producerCaptures =
+            focusShadowProducerCaptures.load(std::memory_order_relaxed);
         output.result = captureResult.load(std::memory_order_relaxed);
         output.frameCount =
             capturedFrameCount.load(std::memory_order_relaxed);

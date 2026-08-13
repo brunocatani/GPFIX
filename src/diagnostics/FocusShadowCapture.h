@@ -36,6 +36,23 @@ namespace gpfix::diagnostics
         std::uint32_t resourceArraySize{};
     };
 
+    struct FocusShadowProducerSnapshot
+    {
+        bool available{};
+        bool valid{};
+        std::uint64_t captureId{};
+        std::array<float, 3> lightBasis0{};
+        std::array<float, 3> lightBasis1{};
+        std::array<float, 3> currentCameraPosition{};
+        std::array<float, 3> lightPositionA{};
+        std::array<float, 3> lightPositionB{};
+        float lightRange{};
+        std::array<float, 3> shadowCameraPosition{};
+        std::array<float, 3> shadowEntryPosition{};
+        std::array<float, 3> shadowEntryExtent{};
+        std::array<FocusShadowRegister, 3> shadowProjection{};
+    };
+
     struct FocusShadowIdentity
     {
         std::size_t bytecodeSize{};
@@ -71,6 +88,7 @@ namespace gpfix::diagnostics
         bool valid{};
         std::uint64_t executionOrdinal{};
         FocusShadowResourceBinding shadowMap{};
+        FocusShadowProducerSnapshot producer{};
         std::array<FocusShadowRegister,
             kFocusShadowDFLightRegisterCount>
             dflight{};
@@ -88,8 +106,11 @@ namespace gpfix::diagnostics
         bool complete{};
         bool failed{};
         bool valid{};
+        bool producerHookInstalled{};
         std::uint64_t attempts{};
         std::uint64_t pendingMaps{};
+        std::uint64_t producerAttempts{};
+        std::uint64_t producerCaptures{};
         std::uint32_t result{};
         std::size_t frameCount{};
         std::array<FocusShadowCaptureFrame,
@@ -101,6 +122,11 @@ namespace gpfix::diagnostics
     // shader. It issues a bounded series of asynchronous GPU copies separated
     // in execution time and polls them without blocking the render thread.
     void advanceFocusShadowCapture(ID3D11DeviceContext* context) noexcept;
+
+    // Installed only after MinHook ownership is established for the D3D11
+    // boundary. The target RVA and entry bytes are exact Fallout4VR 1.2.72
+    // identities verified against the local executable.
+    [[nodiscard]] bool installFocusShadowProducerCapture() noexcept;
 
     [[nodiscard]] FocusShadowCaptureSnapshot
         focusShadowCaptureSnapshot() noexcept;

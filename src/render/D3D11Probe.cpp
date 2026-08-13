@@ -1312,6 +1312,13 @@ namespace gpfix::render
                     return false;
                 }
             }
+            if (diagnostics::installFocusShadowProducerCapture()) {
+                logging::info(
+                    "Installed exact Fallout4VR focus-shadow light-camera producer capture.");
+            } else {
+                logging::critical(
+                    "Focus-shadow producer identity/hook gate failed; GPU capture remains available but producer correlation is disabled.");
+            }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
                 "Installed and ownership-verified ten-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
@@ -1465,14 +1472,17 @@ namespace gpfix::render
                             true,
                             std::memory_order_acq_rel)) {
                         logging::info(
-                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, frames={}, attempts={}, pendingMaps={}, result=0x{:08X}.",
+                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, producerHook={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, result=0x{:08X}.",
                             focusCapture.copyIssued,
                             focusCapture.complete,
                             focusCapture.failed,
                             focusCapture.valid,
+                            focusCapture.producerHookInstalled,
                             focusCapture.frameCount,
                             focusCapture.attempts,
                             focusCapture.pendingMaps,
+                            focusCapture.producerAttempts,
+                            focusCapture.producerCaptures,
                             focusCapture.result);
                         if (focusCapture.complete) {
                             for (std::size_t frameIndex = 0;
@@ -1483,6 +1493,7 @@ namespace gpfix::render
                                 const auto& b2 = frame.dflight;
                                 const auto& b12 = frame.camera;
                                 const auto& shadowMap = frame.shadowMap;
+                                const auto& producer = frame.producer;
                                 logging::info(
                                     "Focus-shadow frame {} execution={} layer={} resource={} present={} view=vf{}/dim{} mip{}+{} slice{}+{} texture=rf{} {}x{} a{}.",
                                     frameIndex,
@@ -1500,6 +1511,52 @@ namespace gpfix::render
                                     shadowMap.width,
                                     shadowMap.height,
                                     shadowMap.resourceArraySize);
+                                logging::info(
+                                    "Focus-shadow frame {} producer available={} valid={} capture={} basis=[{},{},{}|{},{},{}] current=[{},{},{}] lightA=[{},{},{}] lightB=[{},{},{}] range={}.",
+                                    frameIndex,
+                                    producer.available,
+                                    producer.valid,
+                                    producer.captureId,
+                                    producer.lightBasis0[0],
+                                    producer.lightBasis0[1],
+                                    producer.lightBasis0[2],
+                                    producer.lightBasis1[0],
+                                    producer.lightBasis1[1],
+                                    producer.lightBasis1[2],
+                                    producer.currentCameraPosition[0],
+                                    producer.currentCameraPosition[1],
+                                    producer.currentCameraPosition[2],
+                                    producer.lightPositionA[0],
+                                    producer.lightPositionA[1],
+                                    producer.lightPositionA[2],
+                                    producer.lightPositionB[0],
+                                    producer.lightPositionB[1],
+                                    producer.lightPositionB[2],
+                                    producer.lightRange);
+                                logging::info(
+                                    "Focus-shadow frame {} producer shadowCamera=[{},{},{}] entryPosition=[{},{},{}] extent=[{},{},{}] projection=[{},{},{},{}|{},{},{},{}|{},{},{},{}].",
+                                    frameIndex,
+                                    producer.shadowCameraPosition[0],
+                                    producer.shadowCameraPosition[1],
+                                    producer.shadowCameraPosition[2],
+                                    producer.shadowEntryPosition[0],
+                                    producer.shadowEntryPosition[1],
+                                    producer.shadowEntryPosition[2],
+                                    producer.shadowEntryExtent[0],
+                                    producer.shadowEntryExtent[1],
+                                    producer.shadowEntryExtent[2],
+                                    producer.shadowProjection[0][0],
+                                    producer.shadowProjection[0][1],
+                                    producer.shadowProjection[0][2],
+                                    producer.shadowProjection[0][3],
+                                    producer.shadowProjection[1][0],
+                                    producer.shadowProjection[1][1],
+                                    producer.shadowProjection[1][2],
+                                    producer.shadowProjection[1][3],
+                                    producer.shadowProjection[2][0],
+                                    producer.shadowProjection[2][1],
+                                    producer.shadowProjection[2][2],
+                                    producer.shadowProjection[2][3]);
                                 logging::info(
                                     "Focus-shadow frame {} valid={} light eye0=[{},{},{},{}|{},{},{},{}|{},{},{},{}] eye1W=[{},{},{}] deltaW=[{},{},{}].",
                                     frameIndex,
