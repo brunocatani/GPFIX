@@ -234,6 +234,8 @@ namespace gpfix::diagnostics
             std::uintptr_t focusLight{};
             std::uintptr_t shadowRecord{};
             std::uintptr_t shadowCamera{};
+            std::uintptr_t primaryAccumulator{};
+            std::uintptr_t secondaryAccumulator{};
             std::memcpy(
                 &focusLight,
                 reinterpret_cast<const void*>(shadowEntry + 0x1F8),
@@ -252,10 +254,24 @@ namespace gpfix::diagnostics
             if (!shadowCamera) {
                 return;
             }
+            std::memcpy(
+                &primaryAccumulator,
+                reinterpret_cast<const void*>(shadowRecord + 0x50),
+                sizeof(primaryAccumulator));
+            std::memcpy(
+                &secondaryAccumulator,
+                reinterpret_cast<const void*>(shadowRecord + 0x58),
+                sizeof(secondaryAccumulator));
 
             FocusShadowProducerSnapshot candidate;
             candidate.available = true;
             candidate.captureId = captureId;
+            candidate.shadowEntry = shadowEntry;
+            candidate.focusLight = focusLight;
+            candidate.shadowRecord = shadowRecord;
+            candidate.shadowCamera = shadowCamera;
+            candidate.primaryAccumulator = primaryAccumulator;
+            candidate.secondaryAccumulator = secondaryAccumulator;
             std::memcpy(
                 candidate.lightBasis0.data(),
                 lightBasis0,

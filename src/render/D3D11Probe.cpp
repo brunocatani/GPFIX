@@ -1749,6 +1749,15 @@ namespace gpfix::render
                                     producer.lightPositionB[2],
                                     producer.lightRange);
                                 logging::info(
+                                    "Focus-shadow frame {} producer identity entry=0x{:X} light=0x{:X} record=0x{:X} camera=0x{:X} accumulators=[0x{:X},0x{:X}].",
+                                    frameIndex,
+                                    producer.shadowEntry,
+                                    producer.focusLight,
+                                    producer.shadowRecord,
+                                    producer.shadowCamera,
+                                    producer.primaryAccumulator,
+                                    producer.secondaryAccumulator);
+                                logging::info(
                                     "Focus-shadow frame {} producer shadowCamera=[{},{},{}] entryPosition=[{},{},{}] extent=[{},{},{}] projection=[{},{},{},{}|{},{},{},{}|{},{},{},{}].",
                                     frameIndex,
                                     producer.shadowCameraPosition[0],
@@ -1793,8 +1802,9 @@ namespace gpfix::render
                                         roundedLayer);
                                 }
                                 logging::info(
-                                    "Focus-shadow frame {} parameters r37=[{},{},{},{}] layer=[{},{},{},{}] r42=[{},{},{},{}] r45=[{},{},{},{}].",
+                                    "Focus-shadow frame {} parameters r0=[{},{},{},{}] r37=[{},{},{},{}] layer=[{},{},{},{}] r42=[{},{},{},{}] r45=[{},{},{},{}].",
                                     frameIndex,
+                                    b2[0][0], b2[0][1], b2[0][2], b2[0][3],
                                     b2[37][0], b2[37][1], b2[37][2], b2[37][3],
                                     b2[layerRegister][0],
                                     b2[layerRegister][1],

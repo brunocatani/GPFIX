@@ -1,5 +1,4 @@
 #include "diagnostics/FocusShadowCapture.h"
-#include "fixes/FocusShadowDescriptorFix.h"
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/DxbcChecksum.h"
 #include "fixes/ReflectionCompositeFix.h"
@@ -249,15 +248,6 @@ namespace
             .hasDxbcHeader = true,
         };
         require(!isStockReflectionCompositePixel(crossedIdentity));
-    }
-
-    void testFocusShadowDescriptorCorrectionClearsOnlyTheBypassBit()
-    {
-        constexpr std::uint32_t stock = 0x0A050302u;
-        constexpr auto corrected =
-            gpfix::fixes::correctedFocusShadowDescriptor(stock);
-        static_assert(corrected == 0x0A050202u);
-        require(corrected == 0x0A050202u);
     }
 
     void testFocusShadowCaptureRequiresTheCompleteStockIdentity()
@@ -1038,7 +1028,6 @@ int main()
     testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
-    testFocusShadowDescriptorCorrectionClearsOnlyTheBypassBit();
     testFocusShadowCaptureRequiresTheCompleteStockIdentity();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();

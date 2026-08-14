@@ -74,6 +74,12 @@ namespace gpfix::diagnostics
         bool available{};
         bool valid{};
         std::uint64_t captureId{};
+        std::uintptr_t shadowEntry{};
+        std::uintptr_t focusLight{};
+        std::uintptr_t shadowRecord{};
+        std::uintptr_t shadowCamera{};
+        std::uintptr_t primaryAccumulator{};
+        std::uintptr_t secondaryAccumulator{};
         std::array<float, 3> lightBasis0{};
         std::array<float, 3> lightBasis1{};
         std::array<float, 3> currentCameraPosition{};
