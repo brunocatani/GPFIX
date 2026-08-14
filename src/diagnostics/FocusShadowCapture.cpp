@@ -70,21 +70,26 @@ namespace gpfix::diagnostics
                 0x41, 0x56,
                 0x48, 0x83, 0xEC, 0x20,
             };
-        constexpr std::array<std::uint8_t, 16>
+        constexpr std::array<std::uint8_t, 17>
             kFocusShadowTaskPrepareEntry{
-                0x53,
+                0x40, 0x53,
                 0x48, 0x83, 0xEC, 0x30,
                 0x48, 0x8B, 0xD9,
                 0x48, 0x8B, 0xD1,
                 0x48, 0x8D, 0x4C, 0x24, 0x20,
             };
-        constexpr std::array<std::uint8_t, 12>
+        constexpr std::array<std::uint8_t, 13>
             kFocusShadowTaskExecuteEntry{
-                0x53,
+                0x40, 0x53,
                 0x48, 0x83, 0xEC, 0x20,
                 0x48, 0x8B, 0x59, 0x08,
                 0x48, 0x8B, 0xCB,
             };
+        static_assert(
+            kFocusShadowTaskPrepareEntry[0] == 0x40 &&
+            kFocusShadowTaskPrepareEntry[1] == 0x53 &&
+            kFocusShadowTaskExecuteEntry[0] == 0x40 &&
+            kFocusShadowTaskExecuteEntry[1] == 0x53);
 
         struct NativeEntryIdentity
         {
