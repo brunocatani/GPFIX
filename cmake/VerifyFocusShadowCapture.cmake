@@ -103,7 +103,9 @@ function(gpfix_verify_focus_shadow_capture
       "Focus-shadow frame {} valid={} light eye0"
       "Focus-shadow frame {} parameters r0="
       "Focus-shadow frame {} viewRotation"
-      "Focus-shadow frame {} eyeOrigins")
+      "Focus-shadow frame {} eyeOrigins"
+      "Focus-shadow frame {} regularReconstruction eye0="
+      "Focus-shadow frame {} regularReconstruction eye1=")
     string(FIND "${probe_text}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
