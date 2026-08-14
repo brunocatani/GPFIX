@@ -232,6 +232,7 @@ namespace gpfix::diagnostics
         std::uint64_t focusQueueCalls{};
         std::uint64_t focusTasksRegistered{};
         std::uint64_t focusTasksExecuted{};
+        std::uint64_t focusMapPublishCalls{};
         std::uint64_t shadowMapTasksExecuted{};
         std::uint64_t droppedFocusTasks{};
         std::uint64_t droppedTaskTargetPaths{};

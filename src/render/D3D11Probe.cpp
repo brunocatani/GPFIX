@@ -1660,7 +1660,7 @@ namespace gpfix::render
                             true,
                             std::memory_order_acq_rel)) {
                         logging::info(
-                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, captureHooks={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, focusQueueCalls={}, tasksRegistered={}, tasksExecuted={}, mapTasksExecuted={}, taskTargetPaths={}, droppedTasks={}, droppedTargetPaths={}, drawsWithoutTarget={}, result=0x{:08X}.",
+                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, captureHooks={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, focusQueueCalls={}, tasksRegistered={}, tasksExecuted={}, mapPublishCalls={}, mapTasksExecuted={}, taskTargetPaths={}, droppedTasks={}, droppedTargetPaths={}, drawsWithoutTarget={}, result=0x{:08X}.",
                             focusCapture.copyIssued,
                             focusCapture.complete,
                             focusCapture.failed,
@@ -1674,6 +1674,7 @@ namespace gpfix::render
                             focusCapture.focusQueueCalls,
                             focusCapture.focusTasksRegistered,
                             focusCapture.focusTasksExecuted,
+                            focusCapture.focusMapPublishCalls,
                             focusCapture.shadowMapTasksExecuted,
                             focusCapture.taskTargetPathCount,
                             focusCapture.droppedFocusTasks,
