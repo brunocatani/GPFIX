@@ -1,12 +1,14 @@
 #include "PCH.h"
 
 #include "diagnostics/FocusShadowCapture.h"
+#include "support/Logger.h"
 
 #include <d3d11.h>
 #include <dxgi.h>
 #include <intrin.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -83,6 +85,35 @@ namespace gpfix::diagnostics
                 0x48, 0x8B, 0x59, 0x08,
                 0x48, 0x8B, 0xCB,
             };
+
+        struct NativeEntryIdentity
+        {
+            bool executable{};
+            bool matches{};
+            std::array<std::uint64_t, 4> liveWords{};
+        };
+
+        [[nodiscard]] bool executableRange(
+            const void* address,
+            std::size_t size) noexcept;
+
+        [[nodiscard]] NativeEntryIdentity inspectNativeEntry(
+            const void* target,
+            const std::uint8_t* expected,
+            const std::size_t size) noexcept
+        {
+            NativeEntryIdentity identity{};
+            identity.executable = executableRange(target, size);
+            if (!identity.executable) {
+                return identity;
+            }
+            std::memcpy(
+                identity.liveWords.data(),
+                target,
+                (std::min)(size, sizeof(identity.liveWords)));
+            identity.matches = std::memcmp(target, expected, size) == 0;
+            return identity;
+        }
 
         using FocusShadowProducerFunction = void(__fastcall*)(
             std::uintptr_t,
@@ -1596,28 +1627,55 @@ namespace gpfix::diagnostics
             reinterpret_cast<void*>(module + kFocusShadowTaskPrepareRva),
             reinterpret_cast<void*>(module + kFocusShadowTaskExecuteRva),
         };
-        const auto matchesEntry = [](const void* target,
-                                      const std::uint8_t* entry,
-                                      const std::size_t size) noexcept {
-            return executableRange(target, size) &&
-                std::memcmp(target, entry, size) == 0;
+        const std::array<const char*, 4> targetNames{
+            "producer",
+            "queue",
+            "task-prepare",
+            "task-execute",
         };
-        if (!matchesEntry(
+        const std::array<std::uintptr_t, 4> targetRvas{
+            kFocusShadowProducerRva,
+            kFocusShadowQueueRva,
+            kFocusShadowTaskPrepareRva,
+            kFocusShadowTaskExecuteRva,
+        };
+        const std::array<NativeEntryIdentity, 4> identities{
+            inspectNativeEntry(
                 targets[0],
                 kFocusShadowProducerEntry.data(),
-                kFocusShadowProducerEntry.size()) ||
-            !matchesEntry(
+                kFocusShadowProducerEntry.size()),
+            inspectNativeEntry(
                 targets[1],
                 kFocusShadowQueueEntry.data(),
-                kFocusShadowQueueEntry.size()) ||
-            !matchesEntry(
+                kFocusShadowQueueEntry.size()),
+            inspectNativeEntry(
                 targets[2],
                 kFocusShadowTaskPrepareEntry.data(),
-                kFocusShadowTaskPrepareEntry.size()) ||
-            !matchesEntry(
+                kFocusShadowTaskPrepareEntry.size()),
+            inspectNativeEntry(
                 targets[3],
                 kFocusShadowTaskExecuteEntry.data(),
-                kFocusShadowTaskExecuteEntry.size())) {
+                kFocusShadowTaskExecuteEntry.size()),
+        };
+        if (std::any_of(
+                identities.begin(),
+                identities.end(),
+                [](const NativeEntryIdentity& identity) noexcept {
+                    return !identity.matches;
+                })) {
+            for (std::size_t index = 0; index < identities.size(); ++index) {
+                const auto& identity = identities[index];
+                logging::critical(
+                    "Focus-shadow native entry {} RVA 0x{:X}: executable={}, matches={}, live=[{:016X} {:016X} {:016X} {:016X}].",
+                    targetNames[index],
+                    targetRvas[index],
+                    identity.executable,
+                    identity.matches,
+                    identity.liveWords[0],
+                    identity.liveWords[1],
+                    identity.liveWords[2],
+                    identity.liveWords[3]);
+            }
             return false;
         }
 
@@ -1636,6 +1694,13 @@ namespace gpfix::diagnostics
                 &trampolines[createdCount]);
             if (status != MH_OK ||
                 !executableRange(trampolines[createdCount], 1)) {
+                logging::critical(
+                    "Focus-shadow native hook creation failed for {} RVA 0x{:X}: status={}, trampolineExecutable={}.",
+                    targetNames[createdCount],
+                    targetRvas[createdCount],
+                    static_cast<int>(status),
+                    status == MH_OK &&
+                        executableRange(trampolines[createdCount], 1));
                 if (status == MH_OK) {
                     ++createdCount;
                 }
@@ -1660,14 +1725,20 @@ namespace gpfix::diagnostics
         focusShadowModuleBase = module;
         focusShadowHookTargets = targets;
 
-        bool queued = true;
-        for (const auto target : targets) {
-            if (MH_QueueEnableHook(target) != MH_OK) {
-                queued = false;
+        auto queueStatus = MH_OK;
+        std::size_t queueIndex{};
+        for (; queueIndex < targets.size(); ++queueIndex) {
+            queueStatus = MH_QueueEnableHook(targets[queueIndex]);
+            if (queueStatus != MH_OK) {
                 break;
             }
         }
-        const auto applied = queued && MH_ApplyQueued() == MH_OK;
+        auto applyStatus = MH_OK;
+        if (queueStatus == MH_OK) {
+            applyStatus = MH_ApplyQueued();
+        }
+        const auto applied =
+            queueStatus == MH_OK && applyStatus == MH_OK;
         const auto producerPatched =
             std::memcmp(
                 targets[0],
@@ -1690,6 +1761,15 @@ namespace gpfix::diagnostics
                 kFocusShadowTaskExecuteEntry.size()) != 0;
         if (!applied || !producerPatched || !queuePatched ||
             !preparePatched || !executePatched) {
+            logging::critical(
+                "Focus-shadow native hook activation failed: queueIndex={}, queueStatus={}, applyStatus={}, patched=[{},{},{},{}].",
+                queueIndex,
+                static_cast<int>(queueStatus),
+                static_cast<int>(applyStatus),
+                producerPatched,
+                queuePatched,
+                preparePatched,
+                executePatched);
             for (const auto target : targets) {
                 (void)MH_DisableHook(target);
                 (void)MH_RemoveHook(target);
