@@ -84,6 +84,9 @@ namespace gpfix::diagnostics
             FocusShadowResourceBinding alternateShadowMap{};
             FocusShadowDepthTarget recentDepthTarget{};
             FocusShadowDepthTarget shadowMapDepthTarget{};
+            std::array<FocusShadowDepthSlice,
+                kFocusShadowArraySliceCount>
+                shadowMapDepthSlices{};
             FocusShadowProducerSnapshot producer{};
         };
 
@@ -113,15 +116,22 @@ namespace gpfix::diagnostics
         std::atomic_uint64_t depthTargetSequence{};
         std::atomic_uint64_t depthDrawSequence{};
         std::atomic_uint32_t currentDepthTargetResource{};
+        std::atomic_uint32_t currentDepthTargetFirstSlice{};
+        std::atomic_uint32_t currentDepthTargetArraySize{};
         FocusShadowDepthTarget latestDepthTarget{};
         std::array<FocusShadowDepthTarget,
             kTrackedShadowTextureCount>
             latestDepthTargetsByResource{};
+        std::array<std::array<FocusShadowDepthSlice,
+                       kFocusShadowArraySliceCount>,
+            kTrackedShadowTextureCount>
+            latestDepthSlicesByResource{};
         FocusShadowProducerFunction originalFocusShadowProducer{};
         void* focusShadowProducerTarget{};
         std::atomic_bool focusShadowProducerInstalled{};
         std::atomic_uint64_t focusShadowProducerAttempts{};
         std::atomic_uint64_t focusShadowProducerCaptures{};
+        std::atomic_uint64_t currentFocusShadowProducerId{};
         std::atomic_flag focusShadowProducerWriter = ATOMIC_FLAG_INIT;
         FocusShadowProducerSnapshot latestFocusShadowProducer{};
 
@@ -288,6 +298,9 @@ namespace gpfix::diagnostics
                 return;
             }
             latestFocusShadowProducer = candidate;
+            currentFocusShadowProducerId.store(
+                captureId,
+                std::memory_order_release);
             focusShadowProducerCaptures.fetch_add(1, std::memory_order_relaxed);
             focusShadowProducerWriter.clear(std::memory_order_release);
         }
@@ -418,6 +431,9 @@ namespace gpfix::diagnostics
         {
             FocusShadowDepthTarget recent{};
             FocusShadowDepthTarget matching{};
+            std::array<FocusShadowDepthSlice,
+                kFocusShadowArraySliceCount>
+                matchingSlices{};
         };
 
         [[nodiscard]] FocusShadowDepthTargetSnapshot
@@ -433,6 +449,8 @@ namespace gpfix::diagnostics
             if (resourceOrdinal != 0 &&
                 resourceOrdinal <= latestDepthTargetsByResource.size()) {
                 output.matching = latestDepthTargetsByResource[
+                    resourceOrdinal - 1];
+                output.matchingSlices = latestDepthSlicesByResource[
                     resourceOrdinal - 1];
             }
             depthTargetWriter.clear(std::memory_order_release);
@@ -630,6 +648,8 @@ namespace gpfix::diagnostics
                 captureResources.shadowMap.resourceOrdinal);
             captureResources.recentDepthTarget = depthTargets.recent;
             captureResources.shadowMapDepthTarget = depthTargets.matching;
+            captureResources.shadowMapDepthSlices =
+                depthTargets.matchingSlices;
             captureResources.producer = focusShadowProducerSnapshot();
 
             D3D11_BUFFER_DESC dflightDescription{};
@@ -776,6 +796,8 @@ namespace gpfix::diagnostics
             frame.recentDepthTarget = captureResources.recentDepthTarget;
             frame.shadowMapDepthTarget =
                 captureResources.shadowMapDepthTarget;
+            frame.shadowMapDepthSlices =
+                captureResources.shadowMapDepthSlices;
             frame.producer = captureResources.producer;
             frame.dflight = captureResources.dflightValues;
             frame.stereo = captureResources.stereoValues;
@@ -812,6 +834,8 @@ namespace gpfix::diagnostics
             return;
         }
         currentDepthTargetResource.store(0, std::memory_order_release);
+        currentDepthTargetFirstSlice.store(0, std::memory_order_release);
+        currentDepthTargetArraySize.store(0, std::memory_order_release);
         if (!depthTarget) {
             return;
         }
@@ -880,7 +904,28 @@ namespace gpfix::diagnostics
         candidate.lastDrawSequence = previous.lastDrawSequence;
         latestDepthTarget = candidate;
         latestDepthTargetsByResource[resourceIndex] = candidate;
+        auto& slices = latestDepthSlicesByResource[resourceIndex];
+        const auto sliceEnd = (std::min)(
+            candidate.firstArraySlice + candidate.viewArraySize,
+            static_cast<std::uint32_t>(slices.size()));
+        const auto producerId = currentFocusShadowProducerId.load(
+            std::memory_order_acquire);
+        for (auto slice = candidate.firstArraySlice;
+             slice < sliceEnd;
+             ++slice) {
+            auto& state = slices[slice];
+            state.present = true;
+            ++state.bindCount;
+            state.lastBindSequence = candidate.sequence;
+            state.producerAtLastBind = producerId;
+        }
         depthTargetWriter.clear(std::memory_order_release);
+        currentDepthTargetFirstSlice.store(
+            candidate.firstArraySlice,
+            std::memory_order_release);
+        currentDepthTargetArraySize.store(
+            candidate.viewArraySize,
+            std::memory_order_release);
         currentDepthTargetResource.store(
             candidate.resourceOrdinal,
             std::memory_order_release);
@@ -895,8 +940,13 @@ namespace gpfix::diagnostics
         }
         const auto resourceOrdinal = currentDepthTargetResource.load(
             std::memory_order_acquire);
+        const auto firstSlice = currentDepthTargetFirstSlice.load(
+            std::memory_order_acquire);
+        const auto arraySize = currentDepthTargetArraySize.load(
+            std::memory_order_acquire);
         if (resourceOrdinal == 0 ||
-            resourceOrdinal > latestDepthTargetsByResource.size()) {
+            resourceOrdinal > latestDepthTargetsByResource.size() ||
+            arraySize == 0) {
             return;
         }
         const auto drawSequence = depthDrawSequence.fetch_add(
@@ -914,6 +964,20 @@ namespace gpfix::diagnostics
             if (latestDepthTarget.resourceOrdinal == resourceOrdinal) {
                 latestDepthTarget.drawCount = resourceTarget.drawCount;
                 latestDepthTarget.lastDrawSequence = drawSequence;
+            }
+            auto& slices = latestDepthSlicesByResource[
+                resourceOrdinal - 1];
+            const auto sliceEnd = (std::min)(
+                firstSlice + arraySize,
+                static_cast<std::uint32_t>(slices.size()));
+            const auto producerId = currentFocusShadowProducerId.load(
+                std::memory_order_acquire);
+            for (auto slice = firstSlice; slice < sliceEnd; ++slice) {
+                auto& state = slices[slice];
+                state.present = true;
+                ++state.drawCount;
+                state.lastDrawSequence = drawSequence;
+                state.producerAtLastDraw = producerId;
             }
         }
         depthTargetWriter.clear(std::memory_order_release);

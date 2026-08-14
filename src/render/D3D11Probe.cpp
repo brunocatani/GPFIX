@@ -1652,6 +1652,40 @@ namespace gpfix::render
                                     shadowDepthTarget.resourceOrdinal != 0 &&
                                         shadowDepthTarget.resourceOrdinal ==
                                             shadowMap.resourceOrdinal);
+                                const auto& slices =
+                                    frame.shadowMapDepthSlices;
+                                logging::info(
+                                    "Focus-shadow frame {} sliceEpochs currentProducer={} s0=[present={},binds={},draws={},sequences={}/{},producers={}/{}] s1=[present={},binds={},draws={},sequences={}/{},producers={}/{}] s2=[present={},binds={},draws={},sequences={}/{},producers={}/{}] s3=[present={},binds={},draws={},sequences={}/{},producers={}/{}].",
+                                    frameIndex,
+                                    producer.captureId,
+                                    slices[0].present,
+                                    slices[0].bindCount,
+                                    slices[0].drawCount,
+                                    slices[0].lastBindSequence,
+                                    slices[0].lastDrawSequence,
+                                    slices[0].producerAtLastBind,
+                                    slices[0].producerAtLastDraw,
+                                    slices[1].present,
+                                    slices[1].bindCount,
+                                    slices[1].drawCount,
+                                    slices[1].lastBindSequence,
+                                    slices[1].lastDrawSequence,
+                                    slices[1].producerAtLastBind,
+                                    slices[1].producerAtLastDraw,
+                                    slices[2].present,
+                                    slices[2].bindCount,
+                                    slices[2].drawCount,
+                                    slices[2].lastBindSequence,
+                                    slices[2].lastDrawSequence,
+                                    slices[2].producerAtLastBind,
+                                    slices[2].producerAtLastDraw,
+                                    slices[3].present,
+                                    slices[3].bindCount,
+                                    slices[3].drawCount,
+                                    slices[3].lastBindSequence,
+                                    slices[3].lastDrawSequence,
+                                    slices[3].producerAtLastBind,
+                                    slices[3].producerAtLastDraw);
                                 logging::info(
                                     "Focus-shadow frame {} producer available={} valid={} capture={} basis=[{},{},{}|{},{},{}] current=[{},{},{}] lightA=[{},{},{}] lightB=[{},{},{}] range={}.",
                                     frameIndex,

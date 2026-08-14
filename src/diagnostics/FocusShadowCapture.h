@@ -18,6 +18,7 @@ namespace gpfix::diagnostics
     // origins, so the temporal audit retains the complete allocation.
     inline constexpr std::size_t kFocusShadowCameraRegisterCount = 85;
     inline constexpr std::size_t kFocusShadowCaptureFrameCount = 12;
+    inline constexpr std::size_t kFocusShadowArraySliceCount = 4;
 
     using FocusShadowRegister = std::array<float, 4>;
 
@@ -55,6 +56,17 @@ namespace gpfix::diagnostics
         std::uint32_t width{};
         std::uint32_t height{};
         std::uint32_t resourceArraySize{};
+    };
+
+    struct FocusShadowDepthSlice
+    {
+        bool present{};
+        std::uint64_t bindCount{};
+        std::uint64_t drawCount{};
+        std::uint64_t lastBindSequence{};
+        std::uint64_t lastDrawSequence{};
+        std::uint64_t producerAtLastBind{};
+        std::uint64_t producerAtLastDraw{};
     };
 
     struct FocusShadowProducerSnapshot
@@ -112,6 +124,9 @@ namespace gpfix::diagnostics
         FocusShadowResourceBinding alternateShadowMap{};
         FocusShadowDepthTarget recentDepthTarget{};
         FocusShadowDepthTarget shadowMapDepthTarget{};
+        std::array<FocusShadowDepthSlice,
+            kFocusShadowArraySliceCount>
+            shadowMapDepthSlices{};
         FocusShadowProducerSnapshot producer{};
         std::array<FocusShadowRegister,
             kFocusShadowDFLightRegisterCount>
