@@ -10,6 +10,7 @@ namespace gpfix::diagnostics
 {
     enum class ShaderStage : std::uint8_t
     {
+        vertex,
         pixel,
         compute,
     };

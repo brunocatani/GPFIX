@@ -83,6 +83,8 @@ namespace gpfix::diagnostics
                 kFocusShadowCameraRegisterCount>
                 cameraValues{};
             std::uint64_t executionOrdinal{};
+            FocusShadowDrawCall draw{};
+            FocusShadowVertexShaderBinding vertexShader{};
             FocusShadowResourceBinding sceneDepth{};
             FocusShadowResourceBinding shadowMap{};
             FocusShadowResourceBinding alternateShadowMap{};
@@ -634,7 +636,10 @@ namespace gpfix::diagnostics
             capturePhase.store(CapturePhase::failed, std::memory_order_release);
         }
 
-        void issueCapture(ID3D11DeviceContext* context) noexcept
+        void issueCapture(
+            ID3D11DeviceContext* context,
+            const FocusShadowDrawCall& draw,
+            const FocusShadowVertexShaderBinding& vertexShader) noexcept
         {
             if (context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
                 return;
@@ -677,6 +682,8 @@ namespace gpfix::diagnostics
 
             captureResources.executionOrdinal =
                 captureAttempts.load(std::memory_order_relaxed);
+            captureResources.draw = draw;
+            captureResources.vertexShader = vertexShader;
             captureResources.sceneDepth = describeShadowMap(
                 nativeSceneDepth.Get());
             captureResources.shadowMap = describeShadowMap(
@@ -832,6 +839,8 @@ namespace gpfix::diagnostics
             }
             auto& frame = capturedFrames[frameIndex];
             frame.executionOrdinal = captureResources.executionOrdinal;
+            frame.draw = captureResources.draw;
+            frame.vertexShader = captureResources.vertexShader;
             frame.sceneDepth = captureResources.sceneDepth;
             frame.shadowMap = captureResources.shadowMap;
             frame.alternateShadowMap =
@@ -1039,7 +1048,17 @@ namespace gpfix::diagnostics
         depthTargetWriter.clear(std::memory_order_release);
     }
 
-    void advanceFocusShadowCapture(ID3D11DeviceContext* context) noexcept
+    bool focusShadowCaptureNeedsDrawContract() noexcept
+    {
+        const auto phase = capturePhase.load(std::memory_order_acquire);
+        return phase != CapturePhase::complete &&
+            phase != CapturePhase::failed;
+    }
+
+    void advanceFocusShadowCapture(
+        ID3D11DeviceContext* context,
+        const FocusShadowDrawCall& draw,
+        const FocusShadowVertexShaderBinding& vertexShader) noexcept
     {
         if (!context) {
             return;
@@ -1055,7 +1074,7 @@ namespace gpfix::diagnostics
         captureAttempts.fetch_add(1, std::memory_order_relaxed);
         phase = capturePhase.load(std::memory_order_relaxed);
         if (phase == CapturePhase::idle) {
-            issueCapture(context);
+            issueCapture(context, draw, vertexShader);
         } else if (phase == CapturePhase::copyIssued) {
             pollCapture(context);
         } else if (phase == CapturePhase::cooldown) {
@@ -1063,7 +1082,7 @@ namespace gpfix::diagnostics
                 --cooldownExecutions;
             }
             if (cooldownExecutions == 0) {
-                issueCapture(context);
+                issueCapture(context, draw, vertexShader);
             }
         }
         captureWriter.clear(std::memory_order_release);

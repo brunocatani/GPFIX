@@ -22,6 +22,30 @@ namespace gpfix::diagnostics
 
     using FocusShadowRegister = std::array<float, 4>;
 
+    enum class FocusShadowDrawForm : std::uint8_t
+    {
+        draw,
+        drawIndexed,
+        drawInstanced,
+        drawIndexedInstanced,
+    };
+
+    struct FocusShadowDrawCall
+    {
+        FocusShadowDrawForm form{ FocusShadowDrawForm::draw };
+        std::uint32_t elementCount{};
+        std::uint32_t instanceCount{ 1 };
+        std::uint32_t startElement{};
+        std::int32_t baseVertex{};
+        std::uint32_t startInstance{};
+    };
+
+    struct FocusShadowVertexShaderBinding
+    {
+        bool present{};
+        ShaderIdentity identity{};
+    };
+
     struct FocusShadowResourceBinding
     {
         bool present{};
@@ -126,6 +150,8 @@ namespace gpfix::diagnostics
     {
         bool valid{};
         std::uint64_t executionOrdinal{};
+        FocusShadowDrawCall draw{};
+        FocusShadowVertexShaderBinding vertexShader{};
         FocusShadowResourceBinding sceneDepth{};
         FocusShadowResourceBinding shadowMap{};
         FocusShadowResourceBinding alternateShadowMap{};
@@ -168,7 +194,12 @@ namespace gpfix::diagnostics
     // Called only for an executing exact-identity stock focus-shadow pixel
     // shader. It issues a bounded series of asynchronous GPU copies separated
     // in execution time and polls them without blocking the render thread.
-    void advanceFocusShadowCapture(ID3D11DeviceContext* context) noexcept;
+    [[nodiscard]] bool focusShadowCaptureNeedsDrawContract() noexcept;
+
+    void advanceFocusShadowCapture(
+        ID3D11DeviceContext* context,
+        const FocusShadowDrawCall& draw,
+        const FocusShadowVertexShaderBinding& vertexShader) noexcept;
 
     // Installed only after MinHook ownership is established for the D3D11
     // boundary. The target RVA and entry bytes are exact Fallout4VR 1.2.72

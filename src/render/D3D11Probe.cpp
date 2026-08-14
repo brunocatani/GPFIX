@@ -801,15 +801,38 @@ namespace gpfix::render
             }
         }
 
-        void recordPixelExecution(ID3D11DeviceContext* context) noexcept
+        void recordPixelExecution(
+            ID3D11DeviceContext* context,
+            const diagnostics::FocusShadowDrawCall& draw) noexcept
         {
             auto* record = activePixelShader;
             if (!record || !context) {
                 return;
             }
             record->executions.fetch_add(1, std::memory_order_relaxed);
-            if (diagnostics::isStockFocusShadowPixel(record->identity)) {
-                diagnostics::advanceFocusShadowCapture(context);
+            if (diagnostics::isStockFocusShadowPixel(record->identity) &&
+                diagnostics::focusShadowCaptureNeedsDrawContract()) {
+                diagnostics::FocusShadowVertexShaderBinding vertexShader;
+                ID3D11VertexShader* acquiredVertexShader{};
+                context->VSGetShader(
+                    &acquiredVertexShader,
+                    nullptr,
+                    nullptr);
+                if (acquiredVertexShader) {
+                    if (const auto* vertexRecord =
+                            shaderCatalog.find(acquiredVertexShader);
+                        vertexRecord &&
+                        vertexRecord->stage ==
+                            diagnostics::ShaderStage::vertex) {
+                        vertexShader.present = true;
+                        vertexShader.identity = vertexRecord->identity;
+                    }
+                    acquiredVertexShader->Release();
+                }
+                diagnostics::advanceFocusShadowCapture(
+                    context,
+                    draw,
+                    vertexShader);
             }
             std::uint8_t expected{};
             if (record->captureState.compare_exchange_strong(
@@ -855,6 +878,8 @@ namespace gpfix::render
             const auto selection = fixes::selectSslrVertexShader(
                 bytecode,
                 bytecodeLength);
+            auto selectedBytecode = selection.data;
+            auto selectedBytecodeLength = selection.size;
             if (selection.targeted()) {
                 sslrBlurVertexReplacementAttempts.fetch_add(
                     1, std::memory_order_relaxed);
@@ -872,6 +897,8 @@ namespace gpfix::render
                 } else {
                     sslrBlurVertexStockFallbacks.fetch_add(
                         1, std::memory_order_relaxed);
+                    selectedBytecode = bytecode;
+                    selectedBytecodeLength = bytecodeLength;
                     result = originalCreateVertexShader(
                         device,
                         bytecode,
@@ -882,6 +909,13 @@ namespace gpfix::render
             } else if (selection.targeted()) {
                 sslrBlurVertexStockFallbacks.fetch_add(
                     1, std::memory_order_relaxed);
+            }
+            if (SUCCEEDED(result) && shader && *shader) {
+                (void)shaderCatalog.registerShader(
+                    *shader,
+                    diagnostics::ShaderStage::vertex,
+                    selectedBytecode,
+                    selectedBytecodeLength);
             }
             return result;
         }
@@ -1078,7 +1112,15 @@ namespace gpfix::render
             INT baseVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
-            recordPixelExecution(context);
+            recordPixelExecution(
+                context,
+                diagnostics::FocusShadowDrawCall{
+                    .form = diagnostics::FocusShadowDrawForm::drawIndexed,
+                    .elementCount = indexCount,
+                    .instanceCount = 1,
+                    .startElement = startIndex,
+                    .baseVertex = baseVertex,
+                });
             if (originalDrawIndexed) {
                 originalDrawIndexed(context, indexCount, startIndex, baseVertex);
             }
@@ -1090,7 +1132,14 @@ namespace gpfix::render
             UINT startVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
-            recordPixelExecution(context);
+            recordPixelExecution(
+                context,
+                diagnostics::FocusShadowDrawCall{
+                    .form = diagnostics::FocusShadowDrawForm::draw,
+                    .elementCount = vertexCount,
+                    .instanceCount = 1,
+                    .startElement = startVertex,
+                });
             if (originalDraw) {
                 originalDraw(context, vertexCount, startVertex);
             }
@@ -1105,7 +1154,17 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
-            recordPixelExecution(context);
+            recordPixelExecution(
+                context,
+                diagnostics::FocusShadowDrawCall{
+                    .form = diagnostics::FocusShadowDrawForm::
+                        drawIndexedInstanced,
+                    .elementCount = indexCount,
+                    .instanceCount = instanceCount,
+                    .startElement = startIndex,
+                    .baseVertex = baseVertex,
+                    .startInstance = startInstance,
+                });
             if (originalDrawIndexedInstanced) {
                 originalDrawIndexedInstanced(
                     context,
@@ -1125,7 +1184,15 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
-            recordPixelExecution(context);
+            recordPixelExecution(
+                context,
+                diagnostics::FocusShadowDrawCall{
+                    .form = diagnostics::FocusShadowDrawForm::drawInstanced,
+                    .elementCount = vertexCount,
+                    .instanceCount = instanceCount,
+                    .startElement = startVertex,
+                    .startInstance = startInstance,
+                });
             if (originalDrawInstanced) {
                 originalDrawInstanced(
                     context,
@@ -1481,6 +1548,38 @@ namespace gpfix::render
                 resource.viewDimension);
         }
 
+        [[nodiscard]] const char* shaderStageName(
+            const diagnostics::ShaderStage stage) noexcept
+        {
+            switch (stage) {
+            case diagnostics::ShaderStage::vertex:
+                return "VS";
+            case diagnostics::ShaderStage::pixel:
+                return "PS";
+            case diagnostics::ShaderStage::compute:
+                return "CS";
+            default:
+                return "unknown";
+            }
+        }
+
+        [[nodiscard]] const char* focusShadowDrawFormName(
+            const diagnostics::FocusShadowDrawForm form) noexcept
+        {
+            switch (form) {
+            case diagnostics::FocusShadowDrawForm::draw:
+                return "Draw";
+            case diagnostics::FocusShadowDrawForm::drawIndexed:
+                return "DrawIndexed";
+            case diagnostics::FocusShadowDrawForm::drawInstanced:
+                return "DrawInstanced";
+            case diagnostics::FocusShadowDrawForm::drawIndexedInstanced:
+                return "DrawIndexedInstanced";
+            default:
+                return "unknown";
+            }
+        }
+
         void reportRecord(const diagnostics::ShaderRecord& record)
         {
             std::string resources;
@@ -1501,7 +1600,7 @@ namespace gpfix::render
                 std::memory_order_acquire);
             logging::info(
                 "SHADER stage={} semantic={} hash={:016X} bytes={} dxbc={} checksum={:08X}{:08X}{:08X}{:08X} binds={} executions={} viewport=({:.1f},{:.1f} {:.1f}x{:.1f} count={} sideBySide={}) dispatch={}x{}x{} color=vf{}/rf{} {}x{} a{} s{} depth=vf{}/rf{} {}x{} a{} s{} srvs=[{}] uavs=[{}]",
-                record.stage == diagnostics::ShaderStage::pixel ? "PS" : "CS",
+                shaderStageName(record.stage),
                 shaderSemanticName(semantic),
                 record.identity.hash,
                 record.identity.bytecodeSize,
@@ -1585,6 +1684,27 @@ namespace gpfix::render
                                 const auto& shadowDepthTarget =
                                     frame.shadowMapDepthTarget;
                                 const auto& producer = frame.producer;
+                                const auto& draw = frame.draw;
+                                const auto& vertex = frame.vertexShader;
+                                const auto& vertexChecksum =
+                                    vertex.identity.dxbcChecksum;
+                                logging::info(
+                                    "Focus-shadow frame {} draw form={} elements={} instances={} startElement={} baseVertex={} startInstance={} vertex=[present={},bytes={},hash=0x{:016X},dxbc={},checksum={:08X}{:08X}{:08X}{:08X}].",
+                                    frameIndex,
+                                    focusShadowDrawFormName(draw.form),
+                                    draw.elementCount,
+                                    draw.instanceCount,
+                                    draw.startElement,
+                                    draw.baseVertex,
+                                    draw.startInstance,
+                                    vertex.present,
+                                    vertex.identity.bytecodeSize,
+                                    vertex.identity.hash,
+                                    vertex.identity.hasDxbcHeader,
+                                    vertexChecksum[0],
+                                    vertexChecksum[1],
+                                    vertexChecksum[2],
+                                    vertexChecksum[3]);
                                 logging::info(
                                     "Focus-shadow frame {} execution={} layer={} t5=[srv={},resource={},present={},vf{}/dim{},mip{}+{},slice{}+{},rf{} {}x{} a{}] t4=[srv={},resource={},present={},vf{}/dim{},slice{}+{}].",
                                     frameIndex,
