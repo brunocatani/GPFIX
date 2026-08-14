@@ -4,6 +4,7 @@
 
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/FocusShadowResourceFix.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
@@ -845,6 +846,13 @@ namespace gpfix::render
             }
         }
 
+        [[nodiscard]] bool activeStockFocusShadowPixel() noexcept
+        {
+            return activePixelShader &&
+                diagnostics::isStockFocusShadowPixel(
+                    activePixelShader->identity);
+        }
+
         void recordComputeExecution(
             ID3D11DeviceContext* context,
             UINT x,
@@ -1113,6 +1121,9 @@ namespace gpfix::render
             INT baseVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            fixes::ScopedFocusShadowMapBinding focusMapBinding(
+                context,
+                activeStockFocusShadowPixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1133,6 +1144,9 @@ namespace gpfix::render
             UINT startVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            fixes::ScopedFocusShadowMapBinding focusMapBinding(
+                context,
+                activeStockFocusShadowPixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1155,6 +1169,9 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            fixes::ScopedFocusShadowMapBinding focusMapBinding(
+                context,
+                activeStockFocusShadowPixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1185,6 +1202,9 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            fixes::ScopedFocusShadowMapBinding focusMapBinding(
+                context,
+                activeStockFocusShadowPixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1653,6 +1673,8 @@ namespace gpfix::render
                 try {
                     const auto focusCapture =
                         diagnostics::focusShadowCaptureSnapshot();
+                    const auto focusResourceFix =
+                        fixes::focusShadowResourceFixSnapshot();
                     auto focusReportExpected = false;
                     if ((focusCapture.complete || focusCapture.failed) &&
                         focusShadowCaptureReported.compare_exchange_strong(
@@ -1681,6 +1703,19 @@ namespace gpfix::render
                             focusCapture.droppedTaskTargetPaths,
                             focusCapture.focusTaskDrawsWithoutTarget,
                             focusCapture.result);
+                        logging::info(
+                            "Focus-shadow resource correction: exactTargets={}, viewsCreated={}, createFailures={}, lockDrops={}, bindingAttempts={}, applied={}, alreadyCorrect={}, unavailable={}, restored={}, createResult=0x{:08X}, resource=0x{:X}.",
+                            focusResourceFix.exactTargetsObserved,
+                            focusResourceFix.viewsCreated,
+                            focusResourceFix.createFailures,
+                            focusResourceFix.lockDrops,
+                            focusResourceFix.bindingAttempts,
+                            focusResourceFix.bindingsApplied,
+                            focusResourceFix.bindingsAlreadyCorrect,
+                            focusResourceFix.bindingsUnavailable,
+                            focusResourceFix.bindingsRestored,
+                            focusResourceFix.lastCreateResult,
+                            focusResourceFix.resourceIdentity);
                         for (std::size_t pathIndex = 0;
                              pathIndex < focusCapture.taskTargetPathCount;
                              ++pathIndex) {

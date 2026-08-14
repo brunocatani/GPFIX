@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "diagnostics/FocusShadowCapture.h"
+#include "fixes/FocusShadowResourceFix.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -248,6 +249,7 @@ namespace gpfix::diagnostics
         std::atomic_uint64_t focusShadowProducerAttempts{};
         std::atomic_uint64_t focusShadowProducerCaptures{};
         std::atomic_uint64_t currentFocusShadowProducerId{};
+        std::atomic_uintptr_t currentFocusShadowEntry{};
         std::atomic_flag focusShadowProducerWriter = ATOMIC_FLAG_INIT;
         FocusShadowProducerSnapshot latestFocusShadowProducer{};
 
@@ -374,6 +376,9 @@ namespace gpfix::diagnostics
                 lightBasis0,
                 lightBasis1,
                 currentCamera);
+            currentFocusShadowEntry.store(
+                shadowEntry,
+                std::memory_order_release);
             const auto phase = capturePhase.load(std::memory_order_acquire);
             if (phase == CapturePhase::complete ||
                 phase == CapturePhase::failed) {
@@ -501,16 +506,9 @@ namespace gpfix::diagnostics
             if (!originalFocusShadowMapPublish) {
                 return;
             }
-            bool matchedFocusEntry{};
-            const auto phase = capturePhase.load(std::memory_order_acquire);
-            if (shadowEntry && phase != CapturePhase::complete &&
-                phase != CapturePhase::failed) {
-                const auto producer = focusShadowProducerSnapshot();
-                matchedFocusEntry = producer.available && producer.valid &&
-                    producer.shadowEntry == shadowEntry &&
-                    producer.captureId == currentFocusShadowProducerId.load(
-                        std::memory_order_acquire);
-            }
+            const auto matchedFocusEntry = shadowEntry &&
+                shadowEntry == currentFocusShadowEntry.load(
+                    std::memory_order_acquire);
             const auto previousScope = creatingFocusMapTask;
             if (matchedFocusEntry) {
                 creatingFocusMapTask = true;
@@ -1521,6 +1519,10 @@ namespace gpfix::diagnostics
         ID3D11RenderTargetView* const* renderTargets,
         ID3D11DepthStencilView* depthTarget) noexcept
     {
+        if (activeFocusTask.active &&
+            activeFocusTask.kind == FocusShadowTaskKind::shadowMapMode1E) {
+            fixes::observeExactFocusShadowMapTarget(depthTarget);
+        }
         const auto phase = capturePhase.load(std::memory_order_acquire);
         if (phase == CapturePhase::complete ||
             phase == CapturePhase::failed) {

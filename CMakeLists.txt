@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.5.24)
+set(VERSION 0.5.25)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -63,6 +63,10 @@ set(FOCUS_SHADOW_CAPTURE_HEADER
   "${SOURCE_DIR}/diagnostics/FocusShadowCapture.h")
 set(FOCUS_SHADOW_CAPTURE_SOURCE
   "${SOURCE_DIR}/diagnostics/FocusShadowCapture.cpp")
+set(FOCUS_SHADOW_RESOURCE_FIX_HEADER
+  "${SOURCE_DIR}/fixes/FocusShadowResourceFix.h")
+set(FOCUS_SHADOW_RESOURCE_FIX_SOURCE
+  "${SOURCE_DIR}/fixes/FocusShadowResourceFix.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -192,6 +196,12 @@ gpfix_verify_focus_shadow_capture(
   "${FOCUS_SHADOW_CAPTURE_HEADER}"
   "${FOCUS_SHADOW_CAPTURE_SOURCE}"
   "${PROBE_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyFocusShadowResourceFix.cmake")
+gpfix_verify_focus_shadow_resource_fix(
+  "${FOCUS_SHADOW_RESOURCE_FIX_HEADER}"
+  "${FOCUS_SHADOW_RESOURCE_FIX_SOURCE}"
+  "${FOCUS_SHADOW_CAPTURE_SOURCE}"
+  "${PROBE_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
@@ -215,6 +225,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
   "${FOCUS_SHADOW_CAPTURE_HEADER}"
   "${FOCUS_SHADOW_CAPTURE_SOURCE}"
+  "${FOCUS_SHADOW_RESOURCE_FIX_HEADER}"
+  "${FOCUS_SHADOW_RESOURCE_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
@@ -229,6 +241,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
   "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake"
   "${ROOT_DIR}/cmake/VerifyFocusShadowCapture.cmake")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ROOT_DIR}/cmake/VerifyFocusShadowResourceFix.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -276,6 +290,15 @@ add_custom_target(VerifyFocusShadowCapture ALL
     -P "${ROOT_DIR}/cmake/VerifyFocusShadowCapture.cmake"
   COMMENT "Verifying bounded exact-identity focus-shadow capture"
   VERBATIM)
+add_custom_target(VerifyFocusShadowResourceFix ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFOCUS_SHADOW_RESOURCE_FIX_HEADER=${FOCUS_SHADOW_RESOURCE_FIX_HEADER}"
+    "-DFOCUS_SHADOW_RESOURCE_FIX_SOURCE=${FOCUS_SHADOW_RESOURCE_FIX_SOURCE}"
+    "-DFOCUS_SHADOW_CAPTURE_SOURCE=${FOCUS_SHADOW_CAPTURE_SOURCE}"
+    "-DPROBE_SOURCE=${PROBE_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyFocusShadowResourceFix.cmake"
+  COMMENT "Verifying exact focus-shadow resource correction"
+  VERBATIM)
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
@@ -310,6 +333,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${FOCUS_SHADOW_CAPTURE_SOURCE}"
   "${FOCUS_SHADOW_CAPTURE_HEADER}"
+  "${FOCUS_SHADOW_RESOURCE_FIX_SOURCE}"
+  "${FOCUS_SHADOW_RESOURCE_FIX_HEADER}"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
@@ -327,6 +352,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
   VerifySslrProductionMode VerifyReflectionCompositeIsolation
   VerifyVisualFeatureContract VerifyFocusShadowCapture)
+add_dependencies(${PROJECT_NAME} VerifyFocusShadowResourceFix)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
