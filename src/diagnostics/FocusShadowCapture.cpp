@@ -45,6 +45,7 @@ namespace gpfix::diagnostics
         constexpr std::uintptr_t kFocusShadowQueueRva = 0x28BC4B0;
         constexpr std::uintptr_t kFocusShadowTaskPrepareRva = 0x28AAC40;
         constexpr std::uintptr_t kFocusShadowTaskExecuteRva = 0x28CB530;
+        constexpr std::uintptr_t kFocusShadowMapTaskExecuteRva = 0x28CB6C0;
         constexpr std::uintptr_t kFocusShadowSetQueueReturnRva = 0x28480E9;
         constexpr std::uintptr_t kFocusShadowClearQueueReturnRva = 0x284810B;
         constexpr std::uintptr_t kRenderBatchDescriptorOffset = 0x480;
@@ -85,11 +86,21 @@ namespace gpfix::diagnostics
                 0x48, 0x8B, 0x59, 0x08,
                 0x48, 0x8B, 0xCB,
             };
+        constexpr std::array<std::uint8_t, 17>
+            kFocusShadowMapTaskExecuteEntry{
+                0x40, 0x53,
+                0x48, 0x83, 0xEC, 0x20,
+                0x48, 0x8B, 0x59, 0x08,
+                0x0F, 0xB6, 0x51, 0x10,
+                0x48, 0x8B, 0xCB,
+            };
         static_assert(
             kFocusShadowTaskPrepareEntry[0] == 0x40 &&
             kFocusShadowTaskPrepareEntry[1] == 0x53 &&
             kFocusShadowTaskExecuteEntry[0] == 0x40 &&
-            kFocusShadowTaskExecuteEntry[1] == 0x53);
+            kFocusShadowTaskExecuteEntry[1] == 0x53 &&
+            kFocusShadowMapTaskExecuteEntry[0] == 0x40 &&
+            kFocusShadowMapTaskExecuteEntry[1] == 0x53);
 
         struct NativeEntryIdentity
         {
@@ -133,6 +144,8 @@ namespace gpfix::diagnostics
         using FocusShadowTaskPrepareFunction = void(__fastcall*)(
             std::uintptr_t);
         using FocusShadowTaskExecuteFunction = void(__fastcall*)(
+            std::uintptr_t);
+        using FocusShadowMapTaskExecuteFunction = void(__fastcall*)(
             std::uintptr_t);
 
         enum class CapturePhase : std::uint8_t
@@ -215,7 +228,8 @@ namespace gpfix::diagnostics
         FocusShadowQueueFunction originalFocusShadowQueue{};
         FocusShadowTaskPrepareFunction originalFocusShadowTaskPrepare{};
         FocusShadowTaskExecuteFunction originalFocusShadowTaskExecute{};
-        std::array<void*, 4> focusShadowHookTargets{};
+        FocusShadowMapTaskExecuteFunction originalFocusShadowMapTaskExecute{};
+        std::array<void*, 5> focusShadowHookTargets{};
         std::atomic_bool focusShadowCaptureHooksInstalled{};
         std::uintptr_t focusShadowModuleBase{};
         std::atomic_uint64_t focusShadowProducerAttempts{};
@@ -252,6 +266,7 @@ namespace gpfix::diagnostics
         std::atomic_uint64_t focusQueueCalls{};
         std::atomic_uint64_t focusTasksRegistered{};
         std::atomic_uint64_t focusTasksExecuted{};
+        std::atomic_uint64_t shadowMapTasksExecuted{};
         std::atomic_uint64_t droppedFocusTasks{};
         std::atomic_uint64_t droppedTaskTargetPaths{};
         std::atomic_uint64_t focusTaskDrawsWithoutTarget{};
@@ -617,6 +632,46 @@ namespace gpfix::diagnostics
             activeFocusTask = previousTask;
         }
 
+        void __fastcall hookFocusShadowMapTaskExecute(
+            const std::uintptr_t callable) noexcept
+        {
+            if (!originalFocusShadowMapTaskExecute) {
+                return;
+            }
+            std::uintptr_t taskOwner{};
+            std::uint8_t mode{};
+            if (callable) {
+                std::memcpy(
+                    &taskOwner,
+                    reinterpret_cast<const void*>(callable + 0x8),
+                    sizeof(taskOwner));
+                std::memcpy(
+                    &mode,
+                    reinterpret_cast<const void*>(callable + 0x10),
+                    sizeof(mode));
+            }
+            const auto phase = capturePhase.load(std::memory_order_acquire);
+            if (!taskOwner || mode != 0x1E ||
+                phase == CapturePhase::complete ||
+                phase == CapturePhase::failed) {
+                originalFocusShadowMapTaskExecute(callable);
+                return;
+            }
+
+            ActiveFocusTask candidate;
+            candidate.active = true;
+            candidate.kind = FocusShadowTaskKind::shadowMapMode1E;
+            candidate.task = taskOwner;
+            candidate.descriptorFlags = mode;
+            candidate.producer = currentFocusShadowProducerId.load(
+                std::memory_order_acquire);
+            const auto previousTask = activeFocusTask;
+            activeFocusTask = candidate;
+            shadowMapTasksExecuted.fetch_add(1, std::memory_order_relaxed);
+            originalFocusShadowMapTaskExecute(callable);
+            activeFocusTask = previousTask;
+        }
+
         [[nodiscard]] std::uint32_t identifyShadowMap(
             ID3D11ShaderResourceView* view) noexcept
         {
@@ -833,6 +888,7 @@ namespace gpfix::diagnostics
             if (!activeFocusTask.active) {
                 return;
             }
+            activeFocusTask.currentTargetPath = SIZE_MAX;
             FocusShadowTaskTargetPath candidate;
             candidate.kind = activeFocusTask.kind;
             candidate.descriptorFlags = activeFocusTask.descriptorFlags;
@@ -841,7 +897,20 @@ namespace gpfix::diagnostics
             candidate.occurrences = 1;
             candidate.firstProducer = activeFocusTask.producer;
             candidate.lastProducer = activeFocusTask.producer;
+            candidate.firstTaskOwner = activeFocusTask.task;
+            candidate.lastTaskOwner = activeFocusTask.task;
             candidate.depthTarget = describeTaskDepthTarget(depthTarget);
+            if (candidate.kind == FocusShadowTaskKind::shadowMapMode1E &&
+                (!candidate.depthTarget.present ||
+                    candidate.depthTarget.viewDimension !=
+                        D3D11_DSV_DIMENSION_TEXTURE2DARRAY ||
+                    candidate.depthTarget.resourceFormat !=
+                        DXGI_FORMAT_R16_TYPELESS ||
+                    candidate.depthTarget.width != 8192 ||
+                    candidate.depthTarget.height != 8192 ||
+                    candidate.depthTarget.resourceArraySize != 4)) {
+                return;
+            }
             const auto retainedCount = (std::min)(
                 static_cast<std::size_t>(renderTargetViewCount),
                 candidate.renderTargets.size());
@@ -867,6 +936,7 @@ namespace gpfix::diagnostics
                 }
                 ++path.occurrences;
                 path.lastProducer = candidate.lastProducer;
+                path.lastTaskOwner = candidate.lastTaskOwner;
                 activeFocusTask.currentTargetPath = index;
                 taskTargetPathWriter.clear(std::memory_order_release);
                 return;
@@ -1622,29 +1692,33 @@ namespace gpfix::diagnostics
         if (!module || module > UINTPTR_MAX - kFocusShadowProducerRva ||
             module > UINTPTR_MAX - kFocusShadowQueueRva ||
             module > UINTPTR_MAX - kFocusShadowTaskPrepareRva ||
-            module > UINTPTR_MAX - kFocusShadowTaskExecuteRva) {
+            module > UINTPTR_MAX - kFocusShadowTaskExecuteRva ||
+            module > UINTPTR_MAX - kFocusShadowMapTaskExecuteRva) {
             return false;
         }
 
-        const std::array<void*, 4> targets{
+        const std::array<void*, 5> targets{
             reinterpret_cast<void*>(module + kFocusShadowProducerRva),
             reinterpret_cast<void*>(module + kFocusShadowQueueRva),
             reinterpret_cast<void*>(module + kFocusShadowTaskPrepareRva),
             reinterpret_cast<void*>(module + kFocusShadowTaskExecuteRva),
+            reinterpret_cast<void*>(module + kFocusShadowMapTaskExecuteRva),
         };
-        const std::array<const char*, 4> targetNames{
+        const std::array<const char*, 5> targetNames{
             "producer",
             "queue",
             "task-prepare",
             "task-execute",
+            "map-task-execute",
         };
-        const std::array<std::uintptr_t, 4> targetRvas{
+        const std::array<std::uintptr_t, 5> targetRvas{
             kFocusShadowProducerRva,
             kFocusShadowQueueRva,
             kFocusShadowTaskPrepareRva,
             kFocusShadowTaskExecuteRva,
+            kFocusShadowMapTaskExecuteRva,
         };
-        const std::array<NativeEntryIdentity, 4> identities{
+        const std::array<NativeEntryIdentity, 5> identities{
             inspectNativeEntry(
                 targets[0],
                 kFocusShadowProducerEntry.data(),
@@ -1661,6 +1735,10 @@ namespace gpfix::diagnostics
                 targets[3],
                 kFocusShadowTaskExecuteEntry.data(),
                 kFocusShadowTaskExecuteEntry.size()),
+            inspectNativeEntry(
+                targets[4],
+                kFocusShadowMapTaskExecuteEntry.data(),
+                kFocusShadowMapTaskExecuteEntry.size()),
         };
         if (std::any_of(
                 identities.begin(),
@@ -1684,13 +1762,14 @@ namespace gpfix::diagnostics
             return false;
         }
 
-        const std::array<void*, 4> detours{
+        const std::array<void*, 5> detours{
             reinterpret_cast<void*>(&hookFocusShadowProducer),
             reinterpret_cast<void*>(&hookFocusShadowQueue),
             reinterpret_cast<void*>(&hookFocusShadowTaskPrepare),
             reinterpret_cast<void*>(&hookFocusShadowTaskExecute),
+            reinterpret_cast<void*>(&hookFocusShadowMapTaskExecute),
         };
-        std::array<void*, 4> trampolines{};
+        std::array<void*, 5> trampolines{};
         std::size_t createdCount{};
         for (; createdCount < targets.size(); ++createdCount) {
             const auto status = MH_CreateHook(
@@ -1727,6 +1806,9 @@ namespace gpfix::diagnostics
             reinterpret_cast<FocusShadowTaskPrepareFunction>(trampolines[2]);
         originalFocusShadowTaskExecute =
             reinterpret_cast<FocusShadowTaskExecuteFunction>(trampolines[3]);
+        originalFocusShadowMapTaskExecute =
+            reinterpret_cast<FocusShadowMapTaskExecuteFunction>(
+                trampolines[4]);
         focusShadowModuleBase = module;
         focusShadowHookTargets = targets;
 
@@ -1764,17 +1846,23 @@ namespace gpfix::diagnostics
                 targets[3],
                 kFocusShadowTaskExecuteEntry.data(),
                 kFocusShadowTaskExecuteEntry.size()) != 0;
+        const auto mapExecutePatched =
+            std::memcmp(
+                targets[4],
+                kFocusShadowMapTaskExecuteEntry.data(),
+                kFocusShadowMapTaskExecuteEntry.size()) != 0;
         if (!applied || !producerPatched || !queuePatched ||
-            !preparePatched || !executePatched) {
+            !preparePatched || !executePatched || !mapExecutePatched) {
             logging::critical(
-                "Focus-shadow native hook activation failed: queueIndex={}, queueStatus={}, applyStatus={}, patched=[{},{},{},{}].",
+                "Focus-shadow native hook activation failed: queueIndex={}, queueStatus={}, applyStatus={}, patched=[{},{},{},{},{}].",
                 queueIndex,
                 static_cast<int>(queueStatus),
                 static_cast<int>(applyStatus),
                 producerPatched,
                 queuePatched,
                 preparePatched,
-                executePatched);
+                executePatched,
+                mapExecutePatched);
             for (const auto target : targets) {
                 (void)MH_DisableHook(target);
                 (void)MH_RemoveHook(target);
@@ -1783,6 +1871,7 @@ namespace gpfix::diagnostics
             originalFocusShadowQueue = nullptr;
             originalFocusShadowTaskPrepare = nullptr;
             originalFocusShadowTaskExecute = nullptr;
+            originalFocusShadowMapTaskExecute = nullptr;
             focusShadowHookTargets = {};
             focusShadowModuleBase = 0;
             return false;
@@ -1808,7 +1897,8 @@ namespace gpfix::diagnostics
             focusShadowHookTargets[0] != nullptr &&
             focusShadowHookTargets[1] != nullptr &&
             focusShadowHookTargets[2] != nullptr &&
-            focusShadowHookTargets[3] != nullptr;
+            focusShadowHookTargets[3] != nullptr &&
+            focusShadowHookTargets[4] != nullptr;
         output.attempts = captureAttempts.load(std::memory_order_relaxed);
         output.pendingMaps = pendingMaps.load(std::memory_order_relaxed);
         output.producerAttempts =
@@ -1820,6 +1910,8 @@ namespace gpfix::diagnostics
         output.focusTasksRegistered = focusTasksRegistered.load(
             std::memory_order_relaxed);
         output.focusTasksExecuted = focusTasksExecuted.load(
+            std::memory_order_relaxed);
+        output.shadowMapTasksExecuted = shadowMapTasksExecuted.load(
             std::memory_order_relaxed);
         output.droppedFocusTasks = droppedFocusTasks.load(
             std::memory_order_relaxed);

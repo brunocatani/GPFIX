@@ -101,6 +101,7 @@ namespace gpfix::diagnostics
         unknown,
         descriptorBitSet,
         descriptorBitClear,
+        shadowMapMode1E,
     };
 
     struct FocusShadowTaskView
@@ -129,6 +130,8 @@ namespace gpfix::diagnostics
         std::uint64_t drawCalls{};
         std::uint64_t firstProducer{};
         std::uint64_t lastProducer{};
+        std::uintptr_t firstTaskOwner{};
+        std::uintptr_t lastTaskOwner{};
         FocusShadowTaskView depthTarget{};
         std::array<FocusShadowTaskView,
             kFocusShadowTaskRenderTargetCount>
@@ -229,6 +232,7 @@ namespace gpfix::diagnostics
         std::uint64_t focusQueueCalls{};
         std::uint64_t focusTasksRegistered{};
         std::uint64_t focusTasksExecuted{};
+        std::uint64_t shadowMapTasksExecuted{};
         std::uint64_t droppedFocusTasks{};
         std::uint64_t droppedTaskTargetPaths{};
         std::uint64_t focusTaskDrawsWithoutTarget{};

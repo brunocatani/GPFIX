@@ -1660,7 +1660,7 @@ namespace gpfix::render
                             true,
                             std::memory_order_acq_rel)) {
                         logging::info(
-                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, captureHooks={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, focusQueueCalls={}, tasksRegistered={}, tasksExecuted={}, taskTargetPaths={}, droppedTasks={}, droppedTargetPaths={}, drawsWithoutTarget={}, result=0x{:08X}.",
+                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, captureHooks={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, focusQueueCalls={}, tasksRegistered={}, tasksExecuted={}, mapTasksExecuted={}, taskTargetPaths={}, droppedTasks={}, droppedTargetPaths={}, drawsWithoutTarget={}, result=0x{:08X}.",
                             focusCapture.copyIssued,
                             focusCapture.complete,
                             focusCapture.failed,
@@ -1674,6 +1674,7 @@ namespace gpfix::render
                             focusCapture.focusQueueCalls,
                             focusCapture.focusTasksRegistered,
                             focusCapture.focusTasksExecuted,
+                            focusCapture.shadowMapTasksExecuted,
                             focusCapture.taskTargetPathCount,
                             focusCapture.droppedFocusTasks,
                             focusCapture.droppedTaskTargetPaths,
@@ -1691,10 +1692,13 @@ namespace gpfix::render
                                 path.kind == diagnostics::FocusShadowTaskKind::
                                                  descriptorBitClear ?
                                 "bit8-clear" :
+                                path.kind == diagnostics::FocusShadowTaskKind::
+                                                 shadowMapMode1E ?
+                                "shadow-map-mode-1e" :
                                 "unknown";
                             const auto& depth = path.depthTarget;
                             logging::info(
-                                "Focus-shadow exact-task target path {} kind={} flags=0x{:X} thread={} occurrences={} draws={} producers={}->{} rtvCount={} dsv=[present={},resource={},vf{}/dim{},mip{},slice{}+{},rf{} {}x{} a{} samples={}].",
+                                "Focus-shadow exact-task target path {} kind={} flags=0x{:X} thread={} occurrences={} draws={} producers={}->{} taskOwners=0x{:X}->0x{:X} rtvCount={} dsv=[present={},resource={},vf{}/dim{},mip{},slice{}+{},rf{} {}x{} a{} samples={}].",
                                 pathIndex,
                                 kind,
                                 path.descriptorFlags,
@@ -1703,6 +1707,8 @@ namespace gpfix::render
                                 path.drawCalls,
                                 path.firstProducer,
                                 path.lastProducer,
+                                path.firstTaskOwner,
+                                path.lastTaskOwner,
                                 path.renderTargetViewCount,
                                 depth.present,
                                 depth.resourceOrdinal,
