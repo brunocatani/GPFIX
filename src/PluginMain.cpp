@@ -1,5 +1,6 @@
 #include "PCH.h"
 
+#include "fixes/FocusShadowDescriptorFix.h"
 #include "render/D3D11Probe.h"
 #include "runtime/VisualFeatureController.h"
 #include "support/Logger.h"
@@ -8,7 +9,7 @@ extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData
     F4SEPlugin_Version = []() noexcept {
         F4SE::PluginVersionData version{};
         version.PluginName("GPFIX");
-        version.PluginVersion(REL::Version(0, 5, 11));
+        version.PluginVersion(REL::Version(0, 5, 14));
         version.AuthorName("GPFIX");
         return version;
     }();
@@ -85,11 +86,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.5.13 query ===");
+        gpfix::logging::info("=== GPFIX v0.5.14 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";
-        a_info->version = 511;
+        a_info->version = 514;
 
         if (a_f4se->IsEditor()) {
             gpfix::logging::critical("Editor runtime is unsupported.");
@@ -144,6 +145,10 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 "Visual feature ownership contract failed; refusing to load rather than writing unverified Fallout4VR state.");
             return false;
         }
+        if (!gpfix::fixes::installFocusShadowDescriptorFix()) {
+            gpfix::logging::critical(
+                "Focus-shadow descriptor correction failed closed; the remaining GPFIX features continue unchanged.");
+        }
         if (!gpfix::render::installEarlyD3D11Probe()) {
             gpfix::logging::critical(
                 "Independent D3D11 ownership gate failed; GPFIX remains loaded and rendering stays untouched.");
@@ -158,7 +163,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; visual feature gates are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and bounded stock focus-shadow temporal capture active.");
+            "GPFIX load complete; visual feature gates are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and an exact focus-shadow packet-bypass correction with bounded capture active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());
