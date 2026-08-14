@@ -85,7 +85,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
             return false;
         }
         (void)gpfix::logging::init();
-        gpfix::logging::info("=== GPFIX v0.5.12 query ===");
+        gpfix::logging::info("=== GPFIX v0.5.13 query ===");
 
         a_info->infoVersion = F4SE::PluginInfo::kVersion;
         a_info->name = "GPFIX";

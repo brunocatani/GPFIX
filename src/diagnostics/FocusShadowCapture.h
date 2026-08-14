@@ -120,9 +120,11 @@ namespace gpfix::diagnostics
     {
         bool valid{};
         std::uint64_t executionOrdinal{};
+        FocusShadowResourceBinding sceneDepth{};
         FocusShadowResourceBinding shadowMap{};
         FocusShadowResourceBinding alternateShadowMap{};
         FocusShadowDepthTarget recentDepthTarget{};
+        FocusShadowDepthTarget sceneDepthTarget{};
         FocusShadowDepthTarget shadowMapDepthTarget{};
         std::array<FocusShadowDepthSlice,
             kFocusShadowArraySliceCount>
@@ -167,8 +169,9 @@ namespace gpfix::diagnostics
     // identities verified against the local executable.
     [[nodiscard]] bool installFocusShadowProducerCapture() noexcept;
 
-    // Called from the exact SDK-verified OMSetRenderTargets boundary. Only
-    // matching 8192x8192x4 shadow-array depth targets are retained.
+    // Called from the exact SDK-verified OMSetRenderTargets boundary. The
+    // full-resolution stereo scene depth and 8192x8192x4 shadow-array depth
+    // targets used by the exact focus-shadow shader are retained.
     void observeFocusShadowDepthTarget(
         ID3D11DepthStencilView* depthTarget) noexcept;
 

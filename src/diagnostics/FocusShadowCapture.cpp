@@ -19,9 +19,12 @@ namespace gpfix::diagnostics
         constexpr UINT kDFLightConstantBufferSlot = 2;
         constexpr UINT kStereoConstantBufferSlot = 8;
         constexpr UINT kCameraConstantBufferSlot = 12;
+        constexpr UINT kSceneDepthResourceSlot = 3;
         constexpr UINT kAlternateShadowMapResourceSlot = 4;
         constexpr UINT kShadowMapResourceSlot = 5;
         static_assert(
+            kSceneDepthResourceSlot + 1 ==
+                kAlternateShadowMapResourceSlot &&
             kAlternateShadowMapResourceSlot + 1 ==
             kShadowMapResourceSlot);
         constexpr UINT kDFLightConstantBufferBytes =
@@ -33,7 +36,7 @@ namespace gpfix::diagnostics
         constexpr std::uint8_t kAllBuffersReady = 0b111;
         constexpr std::uint32_t kExecutionsBetweenFrames = 12;
         constexpr std::size_t kTrackedShadowMapCount = 8;
-        constexpr std::size_t kTrackedShadowTextureCount = 8;
+        constexpr std::size_t kTrackedShadowTextureCount = 16;
         constexpr std::uintptr_t kFocusShadowProducerRva = 0x29126C0;
         constexpr std::array<std::uint8_t, 24>
             kFocusShadowProducerEntry{
@@ -80,9 +83,11 @@ namespace gpfix::diagnostics
                 kFocusShadowCameraRegisterCount>
                 cameraValues{};
             std::uint64_t executionOrdinal{};
+            FocusShadowResourceBinding sceneDepth{};
             FocusShadowResourceBinding shadowMap{};
             FocusShadowResourceBinding alternateShadowMap{};
             FocusShadowDepthTarget recentDepthTarget{};
+            FocusShadowDepthTarget sceneDepthTarget{};
             FocusShadowDepthTarget shadowMapDepthTarget{};
             std::array<FocusShadowDepthSlice,
                 kFocusShadowArraySliceCount>
@@ -398,6 +403,12 @@ namespace gpfix::diagnostics
                     viewDescription.Texture2DArray.FirstArraySlice;
                 output.viewArraySize =
                     viewDescription.Texture2DArray.ArraySize;
+            } else if (viewDescription.ViewDimension ==
+                D3D11_SRV_DIMENSION_TEXTURE2D) {
+                output.mostDetailedMip =
+                    viewDescription.Texture2D.MostDetailedMip;
+                output.mipLevels = viewDescription.Texture2D.MipLevels;
+                output.viewArraySize = 1;
             }
 
             ID3D11Resource* acquiredResource{};
@@ -549,6 +560,13 @@ namespace gpfix::diagnostics
         {
             if (!resources.producer.available ||
                 !resources.producer.valid ||
+                !resources.sceneDepth.present ||
+                resources.sceneDepth.resourceOrdinal == 0 ||
+                resources.sceneDepth.resourceOrdinal == 0xFFFFFFFFu ||
+                resources.sceneDepth.viewDimension !=
+                    D3D11_SRV_DIMENSION_TEXTURE2D ||
+                resources.sceneDepth.resourceFormat !=
+                    DXGI_FORMAT_R24G8_TYPELESS ||
                 !resources.shadowMap.present ||
                 resources.shadowMap.ordinal == 0 ||
                 resources.shadowMap.ordinal == 0xFFFFFFFFu ||
@@ -609,7 +627,7 @@ namespace gpfix::diagnostics
             ID3D11Buffer* acquiredDFLight{};
             ID3D11Buffer* acquiredStereo{};
             ID3D11Buffer* acquiredCamera{};
-            std::array<ID3D11ShaderResourceView*, 2> acquiredShadowMaps{};
+            std::array<ID3D11ShaderResourceView*, 3> acquiredResources{};
             context->PSGetConstantBuffers(
                 kDFLightConstantBufferSlot,
                 1,
@@ -623,30 +641,38 @@ namespace gpfix::diagnostics
                 1,
                 &acquiredCamera);
             context->PSGetShaderResources(
-                kAlternateShadowMapResourceSlot,
-                static_cast<UINT>(acquiredShadowMaps.size()),
-                acquiredShadowMaps.data());
+                kSceneDepthResourceSlot,
+                static_cast<UINT>(acquiredResources.size()),
+                acquiredResources.data());
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeDFLight;
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeStereo;
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeCamera;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
+                nativeSceneDepth;
             Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
                 nativeAlternateShadowMap;
             Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> nativeShadowMap;
             nativeDFLight.Attach(acquiredDFLight);
             nativeStereo.Attach(acquiredStereo);
             nativeCamera.Attach(acquiredCamera);
-            nativeAlternateShadowMap.Attach(acquiredShadowMaps[0]);
-            nativeShadowMap.Attach(acquiredShadowMaps[1]);
+            nativeSceneDepth.Attach(acquiredResources[0]);
+            nativeAlternateShadowMap.Attach(acquiredResources[1]);
+            nativeShadowMap.Attach(acquiredResources[2]);
 
             captureResources.executionOrdinal =
                 captureAttempts.load(std::memory_order_relaxed);
+            captureResources.sceneDepth = describeShadowMap(
+                nativeSceneDepth.Get());
             captureResources.shadowMap = describeShadowMap(
                 nativeShadowMap.Get());
             captureResources.alternateShadowMap = describeShadowMap(
                 nativeAlternateShadowMap.Get());
             const auto depthTargets = focusShadowDepthTargetSnapshot(
                 captureResources.shadowMap.resourceOrdinal);
+            const auto sceneDepthTargets = focusShadowDepthTargetSnapshot(
+                captureResources.sceneDepth.resourceOrdinal);
             captureResources.recentDepthTarget = depthTargets.recent;
+            captureResources.sceneDepthTarget = sceneDepthTargets.matching;
             captureResources.shadowMapDepthTarget = depthTargets.matching;
             captureResources.shadowMapDepthSlices =
                 depthTargets.matchingSlices;
@@ -790,10 +816,12 @@ namespace gpfix::diagnostics
             }
             auto& frame = capturedFrames[frameIndex];
             frame.executionOrdinal = captureResources.executionOrdinal;
+            frame.sceneDepth = captureResources.sceneDepth;
             frame.shadowMap = captureResources.shadowMap;
             frame.alternateShadowMap =
                 captureResources.alternateShadowMap;
             frame.recentDepthTarget = captureResources.recentDepthTarget;
+            frame.sceneDepthTarget = captureResources.sceneDepthTarget;
             frame.shadowMapDepthTarget =
                 captureResources.shadowMapDepthTarget;
             frame.shadowMapDepthSlices =
@@ -841,11 +869,6 @@ namespace gpfix::diagnostics
         }
         D3D11_DEPTH_STENCIL_VIEW_DESC viewDescription{};
         depthTarget->GetDesc(&viewDescription);
-        if (viewDescription.ViewDimension !=
-            D3D11_DSV_DIMENSION_TEXTURE2DARRAY) {
-            return;
-        }
-
         ID3D11Resource* acquiredResource{};
         depthTarget->GetResource(&acquiredResource);
         Microsoft::WRL::ComPtr<ID3D11Resource> resource;
@@ -859,10 +882,20 @@ namespace gpfix::diagnostics
         }
         D3D11_TEXTURE2D_DESC resourceDescription{};
         texture->GetDesc(&resourceDescription);
-        if (resourceDescription.Width != 8192 ||
-            resourceDescription.Height != 8192 ||
-            resourceDescription.ArraySize != 4 ||
-            resourceDescription.Format != DXGI_FORMAT_R16_TYPELESS) {
+        const auto shadowArray =
+            viewDescription.ViewDimension ==
+                D3D11_DSV_DIMENSION_TEXTURE2DARRAY &&
+            resourceDescription.Width == 8192 &&
+            resourceDescription.Height == 8192 &&
+            resourceDescription.ArraySize == 4 &&
+            resourceDescription.Format == DXGI_FORMAT_R16_TYPELESS;
+        const auto stereoSceneDepth =
+            viewDescription.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2D &&
+            resourceDescription.Width >= 1024 &&
+            resourceDescription.Height >= 720 &&
+            resourceDescription.ArraySize == 1 &&
+            resourceDescription.Format == DXGI_FORMAT_R24G8_TYPELESS;
+        if (!shadowArray && !stereoSceneDepth) {
             return;
         }
 
@@ -882,11 +915,18 @@ namespace gpfix::diagnostics
             viewDescription.Format);
         candidate.viewDimension = static_cast<std::uint32_t>(
             viewDescription.ViewDimension);
-        candidate.mipSlice = viewDescription.Texture2DArray.MipSlice;
-        candidate.firstArraySlice =
-            viewDescription.Texture2DArray.FirstArraySlice;
-        candidate.viewArraySize =
-            viewDescription.Texture2DArray.ArraySize;
+        if (viewDescription.ViewDimension ==
+            D3D11_DSV_DIMENSION_TEXTURE2DARRAY) {
+            candidate.mipSlice = viewDescription.Texture2DArray.MipSlice;
+            candidate.firstArraySlice =
+                viewDescription.Texture2DArray.FirstArraySlice;
+            candidate.viewArraySize =
+                viewDescription.Texture2DArray.ArraySize;
+        } else {
+            candidate.mipSlice = viewDescription.Texture2D.MipSlice;
+            candidate.firstArraySlice = 0;
+            candidate.viewArraySize = 1;
+        }
         candidate.resourceFormat = static_cast<std::uint32_t>(
             resourceDescription.Format);
         candidate.width = resourceDescription.Width;

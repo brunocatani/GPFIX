@@ -1574,11 +1574,14 @@ namespace gpfix::render
                                     focusCapture.frames[frameIndex];
                                 const auto& b2 = frame.dflight;
                                 const auto& b12 = frame.camera;
+                                const auto& sceneDepth = frame.sceneDepth;
                                 const auto& shadowMap = frame.shadowMap;
                                 const auto& alternateShadowMap =
                                     frame.alternateShadowMap;
                                 const auto& depthTarget =
                                     frame.recentDepthTarget;
+                                const auto& sceneDepthTarget =
+                                    frame.sceneDepthTarget;
                                 const auto& shadowDepthTarget =
                                     frame.shadowMapDepthTarget;
                                 const auto& producer = frame.producer;
@@ -1607,6 +1610,43 @@ namespace gpfix::render
                                     alternateShadowMap.viewDimension,
                                     alternateShadowMap.firstArraySlice,
                                     alternateShadowMap.viewArraySize);
+                                const auto sceneDepthAge =
+                                    depthTarget.sequence >=
+                                            sceneDepthTarget.sequence ?
+                                    depthTarget.sequence -
+                                        sceneDepthTarget.sequence :
+                                    0;
+                                logging::info(
+                                    "Focus-shadow frame {} t3=[srv={},resource={},present={},vf{}/dim{},mip{}+{},rf{} {}x{} a{}] target=[sequence={},age={},resource={},present={},binds={},draws={},lastDraw={},vf{}/dim{},mip{}] matches={}; stereo=[{},{},{},{}].",
+                                    frameIndex,
+                                    sceneDepth.ordinal,
+                                    sceneDepth.resourceOrdinal,
+                                    sceneDepth.present,
+                                    sceneDepth.viewFormat,
+                                    sceneDepth.viewDimension,
+                                    sceneDepth.mostDetailedMip,
+                                    sceneDepth.mipLevels,
+                                    sceneDepth.resourceFormat,
+                                    sceneDepth.width,
+                                    sceneDepth.height,
+                                    sceneDepth.resourceArraySize,
+                                    sceneDepthTarget.sequence,
+                                    sceneDepthAge,
+                                    sceneDepthTarget.resourceOrdinal,
+                                    sceneDepthTarget.present,
+                                    sceneDepthTarget.bindCount,
+                                    sceneDepthTarget.drawCount,
+                                    sceneDepthTarget.lastDrawSequence,
+                                    sceneDepthTarget.viewFormat,
+                                    sceneDepthTarget.viewDimension,
+                                    sceneDepthTarget.mipSlice,
+                                    sceneDepthTarget.resourceOrdinal != 0 &&
+                                        sceneDepthTarget.resourceOrdinal ==
+                                            sceneDepth.resourceOrdinal,
+                                    frame.stereo[0][0],
+                                    frame.stereo[0][1],
+                                    frame.stereo[0][2],
+                                    frame.stereo[0][3]);
                                 logging::info(
                                     "Focus-shadow frame {} recentDepth sequence={} resource={} present={} view=vf{}/dim{} mip{} slice{}+{} texture=rf{} {}x{} a{} matches=[t4={},t5={}].",
                                     frameIndex,
