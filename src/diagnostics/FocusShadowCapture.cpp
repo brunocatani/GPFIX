@@ -4,6 +4,7 @@
 
 #include <d3d11.h>
 #include <dxgi.h>
+#include <intrin.h>
 #include <wrl/client.h>
 
 #include <array>
@@ -37,7 +38,15 @@ namespace gpfix::diagnostics
         constexpr std::uint32_t kExecutionsBetweenFrames = 12;
         constexpr std::size_t kTrackedShadowMapCount = 8;
         constexpr std::size_t kTrackedShadowTextureCount = 16;
+        constexpr std::size_t kPendingFocusTaskCount = 64;
         constexpr std::uintptr_t kFocusShadowProducerRva = 0x29126C0;
+        constexpr std::uintptr_t kFocusShadowQueueRva = 0x28BC4B0;
+        constexpr std::uintptr_t kFocusShadowTaskPrepareRva = 0x28AAC40;
+        constexpr std::uintptr_t kFocusShadowTaskExecuteRva = 0x28CB530;
+        constexpr std::uintptr_t kFocusShadowSetQueueReturnRva = 0x28480E9;
+        constexpr std::uintptr_t kFocusShadowClearQueueReturnRva = 0x284810B;
+        constexpr std::uintptr_t kRenderBatchDescriptorOffset = 0x480;
+        constexpr std::uintptr_t kRenderPassFlagsOffset = 0x48;
         constexpr std::array<std::uint8_t, 24>
             kFocusShadowProducerEntry{
                 0x48, 0x8B, 0xC4,
@@ -50,11 +59,44 @@ namespace gpfix::diagnostics
                 0x41, 0x56,
                 0x41, 0x57,
             };
+        constexpr std::array<std::uint8_t, 26>
+            kFocusShadowQueueEntry{
+                0x48, 0x89, 0x5C, 0x24, 0x08,
+                0x48, 0x89, 0x6C, 0x24, 0x10,
+                0x48, 0x89, 0x74, 0x24, 0x18,
+                0x48, 0x89, 0x7C, 0x24, 0x20,
+                0x41, 0x56,
+                0x48, 0x83, 0xEC, 0x20,
+            };
+        constexpr std::array<std::uint8_t, 16>
+            kFocusShadowTaskPrepareEntry{
+                0x53,
+                0x48, 0x83, 0xEC, 0x30,
+                0x48, 0x8B, 0xD9,
+                0x48, 0x8B, 0xD1,
+                0x48, 0x8D, 0x4C, 0x24, 0x20,
+            };
+        constexpr std::array<std::uint8_t, 12>
+            kFocusShadowTaskExecuteEntry{
+                0x53,
+                0x48, 0x83, 0xEC, 0x20,
+                0x48, 0x8B, 0x59, 0x08,
+                0x48, 0x8B, 0xCB,
+            };
 
         using FocusShadowProducerFunction = void(__fastcall*)(
             std::uintptr_t,
             const float*,
             const float*,
+            std::uintptr_t);
+        using FocusShadowQueueFunction = void(__fastcall*)(
+            std::uintptr_t,
+            std::uintptr_t,
+            std::uintptr_t*,
+            std::uint8_t);
+        using FocusShadowTaskPrepareFunction = void(__fastcall*)(
+            std::uintptr_t);
+        using FocusShadowTaskExecuteFunction = void(__fastcall*)(
             std::uintptr_t);
 
         enum class CapturePhase : std::uint8_t
@@ -125,9 +167,6 @@ namespace gpfix::diagnostics
         std::atomic_uint32_t currentDepthTargetResource{};
         std::atomic_uint32_t currentDepthTargetFirstSlice{};
         std::atomic_uint32_t currentDepthTargetArraySize{};
-        std::atomic_bool currentDepthTargetIsShadowArray{};
-        std::atomic_uint64_t currentDepthTargetBindSequence{};
-        std::atomic_uint64_t lastRecordedDrawBindSequence{};
         FocusShadowDepthTarget latestDepthTarget{};
         std::array<FocusShadowDepthTarget,
             kTrackedShadowTextureCount>
@@ -137,169 +176,54 @@ namespace gpfix::diagnostics
             kTrackedShadowTextureCount>
             latestDepthSlicesByResource{};
         FocusShadowProducerFunction originalFocusShadowProducer{};
-        void* focusShadowProducerTarget{};
-        std::atomic_bool focusShadowProducerInstalled{};
+        FocusShadowQueueFunction originalFocusShadowQueue{};
+        FocusShadowTaskPrepareFunction originalFocusShadowTaskPrepare{};
+        FocusShadowTaskExecuteFunction originalFocusShadowTaskExecute{};
+        std::array<void*, 4> focusShadowHookTargets{};
+        std::atomic_bool focusShadowCaptureHooksInstalled{};
+        std::uintptr_t focusShadowModuleBase{};
         std::atomic_uint64_t focusShadowProducerAttempts{};
         std::atomic_uint64_t focusShadowProducerCaptures{};
         std::atomic_uint64_t currentFocusShadowProducerId{};
         std::atomic_flag focusShadowProducerWriter = ATOMIC_FLAG_INIT;
         FocusShadowProducerSnapshot latestFocusShadowProducer{};
-        std::atomic_flag submissionPathWriter = ATOMIC_FLAG_INIT;
-        std::array<FocusShadowSubmissionPath,
-            kFocusShadowSubmissionPathCount>
-            submissionPaths{};
-        std::size_t submissionPathCount{};
-        std::atomic_uint64_t droppedSubmissionPaths{};
-        std::atomic_uint64_t submissionQpcFrequency{};
 
-        struct MainModuleRange
+        struct PendingFocusTask
         {
-            std::uintptr_t base{};
-            std::size_t size{};
+            std::atomic_uintptr_t task{};
+            std::uintptr_t descriptor{};
+            std::uint64_t producer{};
+            FocusShadowTaskKind kind{ FocusShadowTaskKind::unknown };
         };
 
-        [[nodiscard]] MainModuleRange mainModuleRange() noexcept
+        struct ActiveFocusTask
         {
-            const auto module = reinterpret_cast<std::uintptr_t>(
-                GetModuleHandleW(nullptr));
-            if (!module) {
-                return {};
-            }
-            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(
-                module);
-            if (dos->e_magic != IMAGE_DOS_SIGNATURE ||
-                dos->e_lfanew <= 0 ||
-                static_cast<std::uintptr_t>(dos->e_lfanew) >
-                    0x100000u) {
-                return {};
-            }
-            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
-                module + static_cast<std::uintptr_t>(dos->e_lfanew));
-            if (nt->Signature != IMAGE_NT_SIGNATURE ||
-                nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
-                nt->OptionalHeader.SizeOfImage == 0) {
-                return {};
-            }
-            return {
-                module,
-                static_cast<std::size_t>(nt->OptionalHeader.SizeOfImage),
-            };
-        }
+            bool active{};
+            FocusShadowTaskKind kind{ FocusShadowTaskKind::unknown };
+            std::uintptr_t task{};
+            std::uintptr_t descriptor{};
+            std::uint32_t descriptorFlags{};
+            std::uint64_t producer{};
+            std::size_t currentTargetPath{ SIZE_MAX };
+        };
 
-        [[nodiscard]] std::uint32_t captureMainModuleStack(
-            std::array<std::uintptr_t,
-                kFocusShadowSubmissionStackDepth>& output) noexcept
-        {
-            std::array<void*, 32> rawFrames{};
-            const auto captured = RtlCaptureStackBackTrace(
-                0,
-                static_cast<ULONG>(rawFrames.size()),
-                rawFrames.data(),
-                nullptr);
-            const auto module = mainModuleRange();
-            if (!module.base || !module.size ||
-                module.base > UINTPTR_MAX - module.size) {
-                return 0;
-            }
-            const auto moduleEnd = module.base + module.size;
-            std::uint32_t outputCount{};
-            for (USHORT index = 0;
-                 index < captured && outputCount < output.size();
-                 ++index) {
-                const auto address = reinterpret_cast<std::uintptr_t>(
-                    rawFrames[index]);
-                if (address < module.base || address >= moduleEnd) {
-                    continue;
-                }
-                output[outputCount++] = address - module.base;
-            }
-            return outputCount;
-        }
-
-        [[nodiscard]] bool sameSubmissionPath(
-            const FocusShadowSubmissionPath& left,
-            const FocusShadowSubmissionPath& right) noexcept
-        {
-            if (left.kind != right.kind ||
-                left.firstArraySlice != right.firstArraySlice ||
-                left.viewArraySize != right.viewArraySize ||
-                left.stackDepth != right.stackDepth) {
-                return false;
-            }
-            for (std::uint32_t index = 0; index < left.stackDepth; ++index) {
-                if (left.stackRvas[index] != right.stackRvas[index]) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        void recordSubmissionPath(
-            const FocusShadowSubmissionKind kind,
-            const std::uint32_t firstArraySlice,
-            const std::uint32_t viewArraySize) noexcept
-        {
-            LARGE_INTEGER timestamp{};
-            LARGE_INTEGER frequency{};
-            if (!QueryPerformanceCounter(&timestamp)) {
-                return;
-            }
-            if (submissionQpcFrequency.load(std::memory_order_relaxed) == 0 &&
-                QueryPerformanceFrequency(&frequency)) {
-                submissionQpcFrequency.store(
-                    static_cast<std::uint64_t>(frequency.QuadPart),
-                    std::memory_order_relaxed);
-            }
-
-            FocusShadowSubmissionPath candidate;
-            candidate.kind = kind;
-            candidate.firstArraySlice = firstArraySlice;
-            candidate.viewArraySize = viewArraySize;
-            candidate.threadId = GetCurrentThreadId();
-            candidate.stackDepth = captureMainModuleStack(
-                candidate.stackRvas);
-            candidate.occurrences = 1;
-            candidate.firstQpc = static_cast<std::uint64_t>(
-                timestamp.QuadPart);
-            candidate.lastQpc = candidate.firstQpc;
-            candidate.firstProducer = currentFocusShadowProducerId.load(
-                std::memory_order_acquire);
-            candidate.lastProducer = candidate.firstProducer;
-
-            if (submissionPathWriter.test_and_set(
-                    std::memory_order_acquire)) {
-                droppedSubmissionPaths.fetch_add(1, std::memory_order_relaxed);
-                return;
-            }
-            for (std::size_t index = 0;
-                 index < submissionPathCount;
-                 ++index) {
-                auto& path = submissionPaths[index];
-                if (!sameSubmissionPath(path, candidate)) {
-                    continue;
-                }
-                const auto delta = candidate.lastQpc - path.lastQpc;
-                ++path.occurrences;
-                path.lastQpc = candidate.lastQpc;
-                path.lastProducer = candidate.lastProducer;
-                path.totalDeltaQpc += delta;
-                if (path.minimumDeltaQpc == 0 ||
-                    delta < path.minimumDeltaQpc) {
-                    path.minimumDeltaQpc = delta;
-                }
-                if (delta > path.maximumDeltaQpc) {
-                    path.maximumDeltaQpc = delta;
-                }
-                submissionPathWriter.clear(std::memory_order_release);
-                return;
-            }
-            if (submissionPathCount < submissionPaths.size()) {
-                submissionPaths[submissionPathCount++] = candidate;
-            } else {
-                droppedSubmissionPaths.fetch_add(1, std::memory_order_relaxed);
-            }
-            submissionPathWriter.clear(std::memory_order_release);
-        }
+        std::array<PendingFocusTask, kPendingFocusTaskCount>
+            pendingFocusTasks{};
+        thread_local FocusShadowTaskKind creatingFocusTask{
+            FocusShadowTaskKind::unknown
+        };
+        thread_local ActiveFocusTask activeFocusTask{};
+        std::atomic_uint64_t focusQueueCalls{};
+        std::atomic_uint64_t focusTasksRegistered{};
+        std::atomic_uint64_t focusTasksExecuted{};
+        std::atomic_uint64_t droppedFocusTasks{};
+        std::atomic_uint64_t droppedTaskTargetPaths{};
+        std::atomic_uint64_t focusTaskDrawsWithoutTarget{};
+        std::atomic_flag taskTargetPathWriter = ATOMIC_FLAG_INIT;
+        std::array<FocusShadowTaskTargetPath,
+            kFocusShadowTaskTargetPathCount>
+            taskTargetPaths{};
+        std::size_t taskTargetPathCount{};
 
         [[nodiscard]] bool executableRange(
             const void* address,
@@ -376,9 +300,6 @@ namespace gpfix::diagnostics
             const float* lightBasis1,
             const std::uintptr_t currentCamera) noexcept
         {
-            const auto captureId = focusShadowProducerAttempts.fetch_add(
-                1,
-                std::memory_order_relaxed) + 1;
             if (!originalFocusShadowProducer) {
                 return;
             }
@@ -387,6 +308,14 @@ namespace gpfix::diagnostics
                 lightBasis0,
                 lightBasis1,
                 currentCamera);
+            const auto phase = capturePhase.load(std::memory_order_acquire);
+            if (phase == CapturePhase::complete ||
+                phase == CapturePhase::failed) {
+                return;
+            }
+            const auto captureId = focusShadowProducerAttempts.fetch_add(
+                1,
+                std::memory_order_relaxed) + 1;
             if (!shadowEntry || !lightBasis0 || !lightBasis1 ||
                 !currentCamera) {
                 return;
@@ -500,6 +429,158 @@ namespace gpfix::diagnostics
             return output;
         }
 
+        void registerPendingFocusTask(
+            const std::uintptr_t task,
+            const std::uintptr_t descriptor,
+            const FocusShadowTaskKind kind) noexcept
+        {
+            if (!task || !descriptor || kind == FocusShadowTaskKind::unknown) {
+                return;
+            }
+            constexpr std::uintptr_t kReservedTask = UINTPTR_MAX;
+            for (auto& pending : pendingFocusTasks) {
+                std::uintptr_t empty{};
+                if (!pending.task.compare_exchange_strong(
+                        empty,
+                        kReservedTask,
+                        std::memory_order_acq_rel,
+                        std::memory_order_relaxed)) {
+                    continue;
+                }
+                pending.descriptor = descriptor;
+                pending.producer = currentFocusShadowProducerId.load(
+                    std::memory_order_acquire);
+                pending.kind = kind;
+                pending.task.store(task, std::memory_order_release);
+                focusTasksRegistered.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+            droppedFocusTasks.fetch_add(1, std::memory_order_relaxed);
+        }
+
+        [[nodiscard]] bool takePendingFocusTask(
+            const std::uintptr_t task,
+            ActiveFocusTask& output) noexcept
+        {
+            if (!task) {
+                return false;
+            }
+            constexpr std::uintptr_t kClaimedTask = UINTPTR_MAX - 1;
+            for (auto& pending : pendingFocusTasks) {
+                auto expected = task;
+                if (!pending.task.compare_exchange_strong(
+                        expected,
+                        kClaimedTask,
+                        std::memory_order_acq_rel,
+                        std::memory_order_relaxed)) {
+                    continue;
+                }
+                output.active = true;
+                output.kind = pending.kind;
+                output.task = task;
+                output.descriptor = pending.descriptor;
+                output.producer = pending.producer;
+                output.currentTargetPath = SIZE_MAX;
+                std::memcpy(
+                    &output.descriptorFlags,
+                    reinterpret_cast<const void*>(
+                        output.descriptor + kRenderPassFlagsOffset),
+                    sizeof(output.descriptorFlags));
+                pending.descriptor = 0;
+                pending.producer = 0;
+                pending.kind = FocusShadowTaskKind::unknown;
+                pending.task.store(0, std::memory_order_release);
+                return true;
+            }
+            return false;
+        }
+
+        void __fastcall hookFocusShadowQueue(
+            const std::uintptr_t owner,
+            const std::uintptr_t descriptor,
+            std::uintptr_t* batchState,
+            const std::uint8_t mode) noexcept
+        {
+            if (!originalFocusShadowQueue) {
+                return;
+            }
+            FocusShadowTaskKind kind{ FocusShadowTaskKind::unknown };
+            const auto returnAddress = reinterpret_cast<std::uintptr_t>(
+                _ReturnAddress());
+            const auto phase = capturePhase.load(std::memory_order_acquire);
+            if (phase != CapturePhase::complete &&
+                phase != CapturePhase::failed) {
+                if (focusShadowModuleBase &&
+                    returnAddress == focusShadowModuleBase +
+                            kFocusShadowSetQueueReturnRva) {
+                    kind = FocusShadowTaskKind::descriptorBitSet;
+                } else if (focusShadowModuleBase &&
+                           returnAddress == focusShadowModuleBase +
+                                   kFocusShadowClearQueueReturnRva) {
+                    kind = FocusShadowTaskKind::descriptorBitClear;
+                }
+            }
+
+            const auto previousKind = creatingFocusTask;
+            if (kind != FocusShadowTaskKind::unknown) {
+                creatingFocusTask = kind;
+                focusQueueCalls.fetch_add(1, std::memory_order_relaxed);
+            }
+            originalFocusShadowQueue(
+                owner,
+                descriptor,
+                batchState,
+                mode);
+            creatingFocusTask = previousKind;
+        }
+
+        void __fastcall hookFocusShadowTaskPrepare(
+            const std::uintptr_t task) noexcept
+        {
+            if (!originalFocusShadowTaskPrepare) {
+                return;
+            }
+            if (creatingFocusTask != FocusShadowTaskKind::unknown && task) {
+                std::uintptr_t descriptor{};
+                std::memcpy(
+                    &descriptor,
+                    reinterpret_cast<const void*>(
+                        task + kRenderBatchDescriptorOffset),
+                    sizeof(descriptor));
+                registerPendingFocusTask(
+                    task,
+                    descriptor,
+                    creatingFocusTask);
+            }
+            originalFocusShadowTaskPrepare(task);
+        }
+
+        void __fastcall hookFocusShadowTaskExecute(
+            const std::uintptr_t callable) noexcept
+        {
+            if (!originalFocusShadowTaskExecute) {
+                return;
+            }
+            std::uintptr_t task{};
+            if (callable) {
+                std::memcpy(
+                    &task,
+                    reinterpret_cast<const void*>(callable + 0x8),
+                    sizeof(task));
+            }
+            ActiveFocusTask candidate;
+            if (!takePendingFocusTask(task, candidate)) {
+                originalFocusShadowTaskExecute(callable);
+                return;
+            }
+
+            const auto previousTask = activeFocusTask;
+            activeFocusTask = candidate;
+            focusTasksExecuted.fetch_add(1, std::memory_order_relaxed);
+            originalFocusShadowTaskExecute(callable);
+            activeFocusTask = previousTask;
+        }
+
         [[nodiscard]] std::uint32_t identifyShadowMap(
             ID3D11ShaderResourceView* view) noexcept
         {
@@ -553,6 +634,246 @@ namespace gpfix::diagnostics
             }
             shadowTextureWriter.clear(std::memory_order_release);
             return ordinal;
+        }
+
+        void describeTaskTexture(
+            ID3D11Resource* resource,
+            FocusShadowTaskView& output) noexcept
+        {
+            if (!resource) {
+                return;
+            }
+            output.resourceOrdinal = identifyShadowTexture(resource);
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+            if (FAILED(resource->QueryInterface(
+                    IID_PPV_ARGS(texture.ReleaseAndGetAddressOf())))) {
+                return;
+            }
+            D3D11_TEXTURE2D_DESC description{};
+            texture->GetDesc(&description);
+            output.resourceFormat = static_cast<std::uint32_t>(
+                description.Format);
+            output.width = description.Width;
+            output.height = description.Height;
+            output.resourceArraySize = description.ArraySize;
+            output.sampleCount = description.SampleDesc.Count;
+        }
+
+        [[nodiscard]] FocusShadowTaskView describeTaskDepthTarget(
+            ID3D11DepthStencilView* view) noexcept
+        {
+            FocusShadowTaskView output;
+            if (!view) {
+                return output;
+            }
+            output.present = true;
+            D3D11_DEPTH_STENCIL_VIEW_DESC description{};
+            view->GetDesc(&description);
+            output.viewFormat = static_cast<std::uint32_t>(
+                description.Format);
+            output.viewDimension = static_cast<std::uint32_t>(
+                description.ViewDimension);
+            switch (description.ViewDimension) {
+            case D3D11_DSV_DIMENSION_TEXTURE2D:
+                output.mipSlice = description.Texture2D.MipSlice;
+                output.viewArraySize = 1;
+                break;
+            case D3D11_DSV_DIMENSION_TEXTURE2DARRAY:
+                output.mipSlice = description.Texture2DArray.MipSlice;
+                output.firstArraySlice =
+                    description.Texture2DArray.FirstArraySlice;
+                output.viewArraySize = description.Texture2DArray.ArraySize;
+                break;
+            case D3D11_DSV_DIMENSION_TEXTURE2DMS:
+                output.viewArraySize = 1;
+                break;
+            case D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY:
+                output.firstArraySlice =
+                    description.Texture2DMSArray.FirstArraySlice;
+                output.viewArraySize =
+                    description.Texture2DMSArray.ArraySize;
+                break;
+            default:
+                break;
+            }
+            ID3D11Resource* acquired{};
+            view->GetResource(&acquired);
+            Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+            resource.Attach(acquired);
+            describeTaskTexture(resource.Get(), output);
+            return output;
+        }
+
+        [[nodiscard]] FocusShadowTaskView describeTaskRenderTarget(
+            ID3D11RenderTargetView* view) noexcept
+        {
+            FocusShadowTaskView output;
+            if (!view) {
+                return output;
+            }
+            output.present = true;
+            D3D11_RENDER_TARGET_VIEW_DESC description{};
+            view->GetDesc(&description);
+            output.viewFormat = static_cast<std::uint32_t>(
+                description.Format);
+            output.viewDimension = static_cast<std::uint32_t>(
+                description.ViewDimension);
+            switch (description.ViewDimension) {
+            case D3D11_RTV_DIMENSION_TEXTURE2D:
+                output.mipSlice = description.Texture2D.MipSlice;
+                output.viewArraySize = 1;
+                break;
+            case D3D11_RTV_DIMENSION_TEXTURE2DARRAY:
+                output.mipSlice = description.Texture2DArray.MipSlice;
+                output.firstArraySlice =
+                    description.Texture2DArray.FirstArraySlice;
+                output.viewArraySize = description.Texture2DArray.ArraySize;
+                break;
+            case D3D11_RTV_DIMENSION_TEXTURE2DMS:
+                output.viewArraySize = 1;
+                break;
+            case D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY:
+                output.firstArraySlice =
+                    description.Texture2DMSArray.FirstArraySlice;
+                output.viewArraySize =
+                    description.Texture2DMSArray.ArraySize;
+                break;
+            default:
+                break;
+            }
+            ID3D11Resource* acquired{};
+            view->GetResource(&acquired);
+            Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+            resource.Attach(acquired);
+            describeTaskTexture(resource.Get(), output);
+            return output;
+        }
+
+        [[nodiscard]] bool sameTaskView(
+            const FocusShadowTaskView& left,
+            const FocusShadowTaskView& right) noexcept
+        {
+            return left.present == right.present &&
+                left.resourceOrdinal == right.resourceOrdinal &&
+                left.viewFormat == right.viewFormat &&
+                left.viewDimension == right.viewDimension &&
+                left.mipSlice == right.mipSlice &&
+                left.firstArraySlice == right.firstArraySlice &&
+                left.viewArraySize == right.viewArraySize &&
+                left.resourceFormat == right.resourceFormat &&
+                left.width == right.width &&
+                left.height == right.height &&
+                left.resourceArraySize == right.resourceArraySize &&
+                left.sampleCount == right.sampleCount;
+        }
+
+        [[nodiscard]] bool sameTaskTargetPath(
+            const FocusShadowTaskTargetPath& left,
+            const FocusShadowTaskTargetPath& right) noexcept
+        {
+            if (left.kind != right.kind ||
+                left.descriptorFlags != right.descriptorFlags ||
+                left.renderTargetViewCount != right.renderTargetViewCount ||
+                !sameTaskView(left.depthTarget, right.depthTarget)) {
+                return false;
+            }
+            for (std::size_t index = 0;
+                 index < left.renderTargets.size();
+                 ++index) {
+                if (!sameTaskView(
+                        left.renderTargets[index],
+                        right.renderTargets[index])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void recordFocusTaskTargets(
+            const std::uint32_t renderTargetViewCount,
+            ID3D11RenderTargetView* const* renderTargets,
+            ID3D11DepthStencilView* depthTarget) noexcept
+        {
+            if (!activeFocusTask.active) {
+                return;
+            }
+            FocusShadowTaskTargetPath candidate;
+            candidate.kind = activeFocusTask.kind;
+            candidate.descriptorFlags = activeFocusTask.descriptorFlags;
+            candidate.threadId = GetCurrentThreadId();
+            candidate.renderTargetViewCount = renderTargetViewCount;
+            candidate.occurrences = 1;
+            candidate.firstProducer = activeFocusTask.producer;
+            candidate.lastProducer = activeFocusTask.producer;
+            candidate.depthTarget = describeTaskDepthTarget(depthTarget);
+            const auto retainedCount = (std::min)(
+                static_cast<std::size_t>(renderTargetViewCount),
+                candidate.renderTargets.size());
+            for (std::size_t index = 0; index < retainedCount; ++index) {
+                candidate.renderTargets[index] = describeTaskRenderTarget(
+                    renderTargets ? renderTargets[index] : nullptr);
+            }
+
+            if (taskTargetPathWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                activeFocusTask.currentTargetPath = SIZE_MAX;
+                droppedTaskTargetPaths.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            for (std::size_t index = 0;
+                 index < taskTargetPathCount;
+                 ++index) {
+                auto& path = taskTargetPaths[index];
+                if (!sameTaskTargetPath(path, candidate)) {
+                    continue;
+                }
+                ++path.occurrences;
+                path.lastProducer = candidate.lastProducer;
+                activeFocusTask.currentTargetPath = index;
+                taskTargetPathWriter.clear(std::memory_order_release);
+                return;
+            }
+            if (taskTargetPathCount < taskTargetPaths.size()) {
+                activeFocusTask.currentTargetPath = taskTargetPathCount;
+                taskTargetPaths[taskTargetPathCount++] = candidate;
+            } else {
+                activeFocusTask.currentTargetPath = SIZE_MAX;
+                droppedTaskTargetPaths.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            taskTargetPathWriter.clear(std::memory_order_release);
+        }
+
+        void recordFocusTaskDraw() noexcept
+        {
+            if (!activeFocusTask.active) {
+                return;
+            }
+            const auto pathIndex = activeFocusTask.currentTargetPath;
+            if (pathIndex == SIZE_MAX) {
+                focusTaskDrawsWithoutTarget.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            if (taskTargetPathWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                droppedTaskTargetPaths.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            if (pathIndex < taskTargetPathCount) {
+                ++taskTargetPaths[pathIndex].drawCalls;
+            } else {
+                focusTaskDrawsWithoutTarget.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            taskTargetPathWriter.clear(std::memory_order_release);
         }
 
         [[nodiscard]] FocusShadowResourceBinding describeShadowMap(
@@ -1037,7 +1358,9 @@ namespace gpfix::diagnostics
         }
     }
 
-    void observeFocusShadowDepthTarget(
+    void observeFocusShadowRenderTargets(
+        const std::uint32_t renderTargetViewCount,
+        ID3D11RenderTargetView* const* renderTargets,
         ID3D11DepthStencilView* depthTarget) noexcept
     {
         const auto phase = capturePhase.load(std::memory_order_acquire);
@@ -1045,13 +1368,13 @@ namespace gpfix::diagnostics
             phase == CapturePhase::failed) {
             return;
         }
+        recordFocusTaskTargets(
+            renderTargetViewCount,
+            renderTargets,
+            depthTarget);
         currentDepthTargetResource.store(0, std::memory_order_release);
         currentDepthTargetFirstSlice.store(0, std::memory_order_release);
         currentDepthTargetArraySize.store(0, std::memory_order_release);
-        currentDepthTargetIsShadowArray.store(
-            false,
-            std::memory_order_release);
-        currentDepthTargetBindSequence.store(0, std::memory_order_release);
         if (!depthTarget) {
             return;
         }
@@ -1157,18 +1480,6 @@ namespace gpfix::diagnostics
         currentDepthTargetResource.store(
             candidate.resourceOrdinal,
             std::memory_order_release);
-        if (shadowArray) {
-            currentDepthTargetBindSequence.store(
-                candidate.sequence,
-                std::memory_order_release);
-            currentDepthTargetIsShadowArray.store(
-                true,
-                std::memory_order_release);
-            recordSubmissionPath(
-                FocusShadowSubmissionKind::bind,
-                candidate.firstArraySlice,
-                candidate.viewArraySize);
-        }
     }
 
     void observeFocusShadowDepthDraw() noexcept
@@ -1178,34 +1489,17 @@ namespace gpfix::diagnostics
             phase == CapturePhase::failed) {
             return;
         }
+        recordFocusTaskDraw();
         const auto resourceOrdinal = currentDepthTargetResource.load(
             std::memory_order_acquire);
         const auto firstSlice = currentDepthTargetFirstSlice.load(
             std::memory_order_acquire);
         const auto arraySize = currentDepthTargetArraySize.load(
             std::memory_order_acquire);
-        const auto shadowArray = currentDepthTargetIsShadowArray.load(
-            std::memory_order_acquire);
-        const auto bindSequence = currentDepthTargetBindSequence.load(
-            std::memory_order_acquire);
         if (resourceOrdinal == 0 ||
             resourceOrdinal > latestDepthTargetsByResource.size() ||
             arraySize == 0) {
             return;
-        }
-        if (shadowArray && bindSequence != 0) {
-            auto lastRecorded = lastRecordedDrawBindSequence.load(
-                std::memory_order_relaxed);
-            if (lastRecorded != bindSequence &&
-                lastRecordedDrawBindSequence.compare_exchange_strong(
-                    lastRecorded,
-                    bindSequence,
-                    std::memory_order_acq_rel)) {
-                recordSubmissionPath(
-                    FocusShadowSubmissionKind::firstDraw,
-                    firstSlice,
-                    arraySize);
-            }
         }
         const auto drawSequence = depthDrawSequence.fetch_add(
             1,
@@ -1281,52 +1575,136 @@ namespace gpfix::diagnostics
         captureWriter.clear(std::memory_order_release);
     }
 
-    bool installFocusShadowProducerCapture() noexcept
+    bool installFocusShadowCaptureHooks() noexcept
     {
-        if (focusShadowProducerInstalled.load(std::memory_order_acquire)) {
+        if (focusShadowCaptureHooksInstalled.load(
+                std::memory_order_acquire)) {
             return true;
         }
         const auto module = reinterpret_cast<std::uintptr_t>(
             GetModuleHandleW(nullptr));
-        if (!module || module > UINTPTR_MAX - kFocusShadowProducerRva) {
-            return false;
-        }
-        auto* target = reinterpret_cast<void*>(
-            module + kFocusShadowProducerRva);
-        if (!executableRange(target, kFocusShadowProducerEntry.size()) ||
-            std::memcmp(
-                target,
-                kFocusShadowProducerEntry.data(),
-                kFocusShadowProducerEntry.size()) != 0) {
+        if (!module || module > UINTPTR_MAX - kFocusShadowProducerRva ||
+            module > UINTPTR_MAX - kFocusShadowQueueRva ||
+            module > UINTPTR_MAX - kFocusShadowTaskPrepareRva ||
+            module > UINTPTR_MAX - kFocusShadowTaskExecuteRva) {
             return false;
         }
 
-        void* trampoline{};
-        const auto createStatus = MH_CreateHook(
-            target,
+        const std::array<void*, 4> targets{
+            reinterpret_cast<void*>(module + kFocusShadowProducerRva),
+            reinterpret_cast<void*>(module + kFocusShadowQueueRva),
+            reinterpret_cast<void*>(module + kFocusShadowTaskPrepareRva),
+            reinterpret_cast<void*>(module + kFocusShadowTaskExecuteRva),
+        };
+        const auto matchesEntry = [](const void* target,
+                                      const std::uint8_t* entry,
+                                      const std::size_t size) noexcept {
+            return executableRange(target, size) &&
+                std::memcmp(target, entry, size) == 0;
+        };
+        if (!matchesEntry(
+                targets[0],
+                kFocusShadowProducerEntry.data(),
+                kFocusShadowProducerEntry.size()) ||
+            !matchesEntry(
+                targets[1],
+                kFocusShadowQueueEntry.data(),
+                kFocusShadowQueueEntry.size()) ||
+            !matchesEntry(
+                targets[2],
+                kFocusShadowTaskPrepareEntry.data(),
+                kFocusShadowTaskPrepareEntry.size()) ||
+            !matchesEntry(
+                targets[3],
+                kFocusShadowTaskExecuteEntry.data(),
+                kFocusShadowTaskExecuteEntry.size())) {
+            return false;
+        }
+
+        const std::array<void*, 4> detours{
             reinterpret_cast<void*>(&hookFocusShadowProducer),
-            &trampoline);
-        if (createStatus != MH_OK || !executableRange(trampoline, 1)) {
-            if (createStatus == MH_OK) {
-                (void)MH_RemoveHook(target);
+            reinterpret_cast<void*>(&hookFocusShadowQueue),
+            reinterpret_cast<void*>(&hookFocusShadowTaskPrepare),
+            reinterpret_cast<void*>(&hookFocusShadowTaskExecute),
+        };
+        std::array<void*, 4> trampolines{};
+        std::size_t createdCount{};
+        for (; createdCount < targets.size(); ++createdCount) {
+            const auto status = MH_CreateHook(
+                targets[createdCount],
+                detours[createdCount],
+                &trampolines[createdCount]);
+            if (status != MH_OK ||
+                !executableRange(trampolines[createdCount], 1)) {
+                if (status == MH_OK) {
+                    ++createdCount;
+                }
+                break;
+            }
+        }
+        if (createdCount != targets.size()) {
+            for (std::size_t index = 0; index < createdCount; ++index) {
+                (void)MH_RemoveHook(targets[index]);
             }
             return false;
         }
+
         originalFocusShadowProducer =
-            reinterpret_cast<FocusShadowProducerFunction>(trampoline);
-        const auto enableStatus = MH_EnableHook(target);
-        if (enableStatus != MH_OK ||
+            reinterpret_cast<FocusShadowProducerFunction>(trampolines[0]);
+        originalFocusShadowQueue =
+            reinterpret_cast<FocusShadowQueueFunction>(trampolines[1]);
+        originalFocusShadowTaskPrepare =
+            reinterpret_cast<FocusShadowTaskPrepareFunction>(trampolines[2]);
+        originalFocusShadowTaskExecute =
+            reinterpret_cast<FocusShadowTaskExecuteFunction>(trampolines[3]);
+        focusShadowModuleBase = module;
+        focusShadowHookTargets = targets;
+
+        bool queued = true;
+        for (const auto target : targets) {
+            if (MH_QueueEnableHook(target) != MH_OK) {
+                queued = false;
+                break;
+            }
+        }
+        const auto applied = queued && MH_ApplyQueued() == MH_OK;
+        const auto producerPatched =
             std::memcmp(
-                target,
+                targets[0],
                 kFocusShadowProducerEntry.data(),
-                kFocusShadowProducerEntry.size()) == 0) {
-            (void)MH_DisableHook(target);
-            (void)MH_RemoveHook(target);
+                kFocusShadowProducerEntry.size()) != 0;
+        const auto queuePatched =
+            std::memcmp(
+                targets[1],
+                kFocusShadowQueueEntry.data(),
+                kFocusShadowQueueEntry.size()) != 0;
+        const auto preparePatched =
+            std::memcmp(
+                targets[2],
+                kFocusShadowTaskPrepareEntry.data(),
+                kFocusShadowTaskPrepareEntry.size()) != 0;
+        const auto executePatched =
+            std::memcmp(
+                targets[3],
+                kFocusShadowTaskExecuteEntry.data(),
+                kFocusShadowTaskExecuteEntry.size()) != 0;
+        if (!applied || !producerPatched || !queuePatched ||
+            !preparePatched || !executePatched) {
+            for (const auto target : targets) {
+                (void)MH_DisableHook(target);
+                (void)MH_RemoveHook(target);
+            }
             originalFocusShadowProducer = nullptr;
+            originalFocusShadowQueue = nullptr;
+            originalFocusShadowTaskPrepare = nullptr;
+            originalFocusShadowTaskExecute = nullptr;
+            focusShadowHookTargets = {};
+            focusShadowModuleBase = 0;
             return false;
         }
-        focusShadowProducerTarget = target;
-        focusShadowProducerInstalled.store(true, std::memory_order_release);
+        focusShadowCaptureHooksInstalled.store(
+            true,
+            std::memory_order_release);
         return true;
     }
 
@@ -1339,30 +1717,42 @@ namespace gpfix::diagnostics
         output.complete = phase == CapturePhase::complete;
         output.failed = phase == CapturePhase::failed;
         output.valid = captureValid.load(std::memory_order_relaxed);
-        output.producerHookInstalled =
-            focusShadowProducerInstalled.load(std::memory_order_acquire) &&
-            focusShadowProducerTarget != nullptr;
+        output.captureHooksInstalled =
+            focusShadowCaptureHooksInstalled.load(
+                std::memory_order_acquire) &&
+            focusShadowHookTargets[0] != nullptr &&
+            focusShadowHookTargets[1] != nullptr &&
+            focusShadowHookTargets[2] != nullptr &&
+            focusShadowHookTargets[3] != nullptr;
         output.attempts = captureAttempts.load(std::memory_order_relaxed);
         output.pendingMaps = pendingMaps.load(std::memory_order_relaxed);
         output.producerAttempts =
             focusShadowProducerAttempts.load(std::memory_order_relaxed);
         output.producerCaptures =
             focusShadowProducerCaptures.load(std::memory_order_relaxed);
-        output.submissionQpcFrequency =
-            submissionQpcFrequency.load(std::memory_order_relaxed);
-        output.droppedSubmissionPaths =
-            droppedSubmissionPaths.load(std::memory_order_relaxed);
+        output.focusQueueCalls = focusQueueCalls.load(
+            std::memory_order_relaxed);
+        output.focusTasksRegistered = focusTasksRegistered.load(
+            std::memory_order_relaxed);
+        output.focusTasksExecuted = focusTasksExecuted.load(
+            std::memory_order_relaxed);
+        output.droppedFocusTasks = droppedFocusTasks.load(
+            std::memory_order_relaxed);
+        output.droppedTaskTargetPaths = droppedTaskTargetPaths.load(
+            std::memory_order_relaxed);
+        output.focusTaskDrawsWithoutTarget =
+            focusTaskDrawsWithoutTarget.load(std::memory_order_relaxed);
         output.result = captureResult.load(std::memory_order_relaxed);
         output.frameCount =
             capturedFrameCount.load(std::memory_order_relaxed);
         if (output.complete) {
             output.frames = capturedFrames;
         }
-        if (!submissionPathWriter.test_and_set(
+        if (!taskTargetPathWriter.test_and_set(
                 std::memory_order_acquire)) {
-            output.submissionPathCount = submissionPathCount;
-            output.submissionPaths = submissionPaths;
-            submissionPathWriter.clear(std::memory_order_release);
+            output.taskTargetPathCount = taskTargetPathCount;
+            output.taskTargetPaths = taskTargetPaths;
+            taskTargetPathWriter.clear(std::memory_order_release);
         }
         return output;
     }

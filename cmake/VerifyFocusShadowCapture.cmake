@@ -21,18 +21,19 @@ function(gpfix_verify_focus_shadow_capture
       "kFocusShadowCameraRegisterCount = 85"
       "kFocusShadowCaptureFrameCount = 12"
       "kFocusShadowArraySliceCount = 4"
-      "kFocusShadowSubmissionPathCount = 24"
-      "kFocusShadowSubmissionStackDepth = 16"
+      "kFocusShadowTaskTargetPathCount = 24"
+      "kFocusShadowTaskRenderTargetCount = 4"
       "FocusShadowResourceBinding"
       "FocusShadowDepthTarget"
       "FocusShadowDepthSlice"
-      "FocusShadowSubmissionKind"
-      "FocusShadowSubmissionPath"
+      "FocusShadowTaskKind"
+      "FocusShadowTaskView"
+      "FocusShadowTaskTargetPath"
       "FocusShadowProducerSnapshot"
       "primaryAccumulator"
       "secondaryAccumulator"
-      "installFocusShadowProducerCapture"
-      "observeFocusShadowDepthTarget"
+      "installFocusShadowCaptureHooks"
+      "observeFocusShadowRenderTargets"
       "observeFocusShadowDepthDraw"
       "executionOrdinal"
       "FocusShadowDrawForm"
@@ -63,14 +64,12 @@ function(gpfix_verify_focus_shadow_capture
       "latestDepthSlicesByResource"
       "currentFocusShadowProducerId"
       "producerAtLastDraw"
-      "currentDepthTargetIsShadowArray"
-      "currentDepthTargetBindSequence"
-      "RtlCaptureStackBackTrace"
-      "QueryPerformanceCounter"
-      "QueryPerformanceFrequency"
-      "recordSubmissionPath"
-      "FocusShadowSubmissionKind::bind"
-      "FocusShadowSubmissionKind::firstDraw"
+      "pendingFocusTasks"
+      "activeFocusTask"
+      "recordFocusTaskTargets"
+      "recordFocusTaskDraw"
+      "describeTaskDepthTarget"
+      "describeTaskRenderTarget"
       "DXGI_FORMAT_R24G8_TYPELESS"
       "DXGI_FORMAT_R16_TYPELESS"
       "D3D11_DSV_DIMENSION_TEXTURE2D"
@@ -79,6 +78,16 @@ function(gpfix_verify_focus_shadow_capture
       "kFocusShadowProducerRva = 0x29126C0"
       "kFocusShadowProducerEntry"
       "hookFocusShadowProducer"
+      "kFocusShadowQueueRva = 0x28BC4B0"
+      "kFocusShadowTaskPrepareRva = 0x28AAC40"
+      "kFocusShadowTaskExecuteRva = 0x28CB530"
+      "kFocusShadowSetQueueReturnRva = 0x28480E9"
+      "kFocusShadowClearQueueReturnRva = 0x284810B"
+      "kRenderBatchDescriptorOffset = 0x480"
+      "kRenderPassFlagsOffset = 0x48"
+      "hookFocusShadowQueue"
+      "hookFocusShadowTaskPrepare"
+      "hookFocusShadowTaskExecute"
       "currentCamera + 0xA0"
       "shadowEntry + 0x1F8"
       "shadowEntry + 0x198"
@@ -88,7 +97,8 @@ function(gpfix_verify_focus_shadow_capture
       "focusLight + 0xBC"
       "shadowCamera + 0x60"
       "MH_CreateHook"
-      "MH_EnableHook"
+      "MH_QueueEnableHook"
+      "MH_ApplyQueued"
       "CopyResource"
       "CapturePhase::copyIssued"
       "CapturePhase::cooldown"
@@ -107,10 +117,10 @@ function(gpfix_verify_focus_shadow_capture
       "diagnostics::advanceFocusShadowCapture("
       "diagnostics::ShaderStage::vertex"
       "context->VSGetShader("
-      "diagnostics::installFocusShadowProducerCapture()"
+      "diagnostics::installFocusShadowCaptureHooks()"
       "diagnostics::focusShadowCaptureSnapshot()"
       "Focus-shadow temporal capture"
-      "Focus-shadow submission path {} kind={}"
+      "Focus-shadow exact-task target path {} kind={}"
       "Focus-shadow frame {} draw form={}"
       "Focus-shadow frame {} execution={} layer={} t5="
       "Focus-shadow frame {} t3=[srv={}"
@@ -144,6 +154,18 @@ function(gpfix_verify_focus_shadow_capture
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
         "Disproved focus-shadow replacement remains in the render path: '${forbidden_text}'")
+    endif()
+  endforeach()
+
+  foreach(forbidden_text IN ITEMS
+      "RtlCaptureStackBackTrace"
+      "recordSubmissionPath"
+      "FocusShadowSubmissionKind"
+      "submissionQpcFrequency")
+    string(FIND "${capture_text}" "${forbidden_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Superseded broad focus-shadow trace remains: '${forbidden_text}'")
     endif()
   endforeach()
 endfunction()

@@ -1222,7 +1222,10 @@ namespace gpfix::render
             ID3D11RenderTargetView* const* renderTargetViews,
             ID3D11DepthStencilView* depthTarget) noexcept
         {
-            diagnostics::observeFocusShadowDepthTarget(depthTarget);
+            diagnostics::observeFocusShadowRenderTargets(
+                renderTargetViewCount,
+                renderTargetViews,
+                depthTarget);
             if (originalOMSetRenderTargets) {
                 originalOMSetRenderTargets(
                     context,
@@ -1242,7 +1245,10 @@ namespace gpfix::render
             ID3D11UnorderedAccessView* const* unorderedAccessViews,
             const UINT* initialCounts) noexcept
         {
-            diagnostics::observeFocusShadowDepthTarget(depthTarget);
+            diagnostics::observeFocusShadowRenderTargets(
+                renderTargetViewCount,
+                renderTargetViews,
+                depthTarget);
             if (originalOMSetRenderTargetsAndUnorderedAccessViews) {
                 originalOMSetRenderTargetsAndUnorderedAccessViews(
                     context,
@@ -1462,12 +1468,12 @@ namespace gpfix::render
                     return false;
                 }
             }
-            if (diagnostics::installFocusShadowProducerCapture()) {
+            if (diagnostics::installFocusShadowCaptureHooks()) {
                 logging::info(
-                    "Installed exact Fallout4VR focus-shadow light-camera producer capture.");
+                    "Installed exact Fallout4VR focus-shadow producer and render-task ownership capture.");
             } else {
                 logging::critical(
-                    "Focus-shadow producer identity/hook gate failed; GPU capture remains available but producer correlation is disabled.");
+                    "Focus-shadow native identity/hook gate failed; GPU capture remains available but producer/task correlation is disabled.");
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
@@ -1654,76 +1660,86 @@ namespace gpfix::render
                             true,
                             std::memory_order_acq_rel)) {
                         logging::info(
-                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, producerHook={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, submissionPaths={}, droppedPaths={}, qpcFrequency={}, result=0x{:08X}.",
+                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, captureHooks={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, focusQueueCalls={}, tasksRegistered={}, tasksExecuted={}, taskTargetPaths={}, droppedTasks={}, droppedTargetPaths={}, drawsWithoutTarget={}, result=0x{:08X}.",
                             focusCapture.copyIssued,
                             focusCapture.complete,
                             focusCapture.failed,
                             focusCapture.valid,
-                            focusCapture.producerHookInstalled,
+                            focusCapture.captureHooksInstalled,
                             focusCapture.frameCount,
                             focusCapture.attempts,
                             focusCapture.pendingMaps,
                             focusCapture.producerAttempts,
                             focusCapture.producerCaptures,
-                            focusCapture.submissionPathCount,
-                            focusCapture.droppedSubmissionPaths,
-                            focusCapture.submissionQpcFrequency,
+                            focusCapture.focusQueueCalls,
+                            focusCapture.focusTasksRegistered,
+                            focusCapture.focusTasksExecuted,
+                            focusCapture.taskTargetPathCount,
+                            focusCapture.droppedFocusTasks,
+                            focusCapture.droppedTaskTargetPaths,
+                            focusCapture.focusTaskDrawsWithoutTarget,
                             focusCapture.result);
                         for (std::size_t pathIndex = 0;
-                             pathIndex < focusCapture.submissionPathCount;
+                             pathIndex < focusCapture.taskTargetPathCount;
                              ++pathIndex) {
                             const auto& path =
-                                focusCapture.submissionPaths[pathIndex];
-                            const auto intervalCount = path.occurrences > 1 ?
-                                path.occurrences - 1 :
-                                0;
-                            const auto qpcToMilliseconds =
-                                focusCapture.submissionQpcFrequency != 0 ?
-                                1000.0 / static_cast<double>(
-                                    focusCapture.submissionQpcFrequency) :
-                                0.0;
-                            const auto averageMilliseconds =
-                                intervalCount != 0 ?
-                                static_cast<double>(path.totalDeltaQpc) /
-                                        static_cast<double>(intervalCount) *
-                                    qpcToMilliseconds :
-                                0.0;
-                            const auto minimumMilliseconds =
-                                static_cast<double>(path.minimumDeltaQpc) *
-                                qpcToMilliseconds;
-                            const auto maximumMilliseconds =
-                                static_cast<double>(path.maximumDeltaQpc) *
-                                qpcToMilliseconds;
-                            std::string stack;
-                            stack.reserve(
-                                path.stackDepth * 20u);
-                            for (std::uint32_t stackIndex = 0;
-                                 stackIndex < path.stackDepth;
-                                 ++stackIndex) {
-                                fmt::format_to(
-                                    std::back_inserter(stack),
-                                    "{}0x{:X}",
-                                    stackIndex == 0 ? "" : ",",
-                                    path.stackRvas[stackIndex]);
-                            }
+                                focusCapture.taskTargetPaths[pathIndex];
+                            const auto kind =
+                                path.kind == diagnostics::FocusShadowTaskKind::
+                                                 descriptorBitSet ?
+                                "bit8-set" :
+                                path.kind == diagnostics::FocusShadowTaskKind::
+                                                 descriptorBitClear ?
+                                "bit8-clear" :
+                                "unknown";
+                            const auto& depth = path.depthTarget;
                             logging::info(
-                                "Focus-shadow submission path {} kind={} slice={}+{} thread={} occurrences={} producers={}->{} cadenceMs=[avg={:.3f},min={:.3f},max={:.3f}] qpc={}->{} stackRvas=[{}].",
+                                "Focus-shadow exact-task target path {} kind={} flags=0x{:X} thread={} occurrences={} draws={} producers={}->{} rtvCount={} dsv=[present={},resource={},vf{}/dim{},mip{},slice{}+{},rf{} {}x{} a{} samples={}].",
                                 pathIndex,
-                                path.kind == diagnostics::FocusShadowSubmissionKind::bind ?
-                                    "bind" :
-                                    "firstDraw",
-                                path.firstArraySlice,
-                                path.viewArraySize,
+                                kind,
+                                path.descriptorFlags,
                                 path.threadId,
                                 path.occurrences,
+                                path.drawCalls,
                                 path.firstProducer,
                                 path.lastProducer,
-                                averageMilliseconds,
-                                minimumMilliseconds,
-                                maximumMilliseconds,
-                                path.firstQpc,
-                                path.lastQpc,
-                                stack);
+                                path.renderTargetViewCount,
+                                depth.present,
+                                depth.resourceOrdinal,
+                                depth.viewFormat,
+                                depth.viewDimension,
+                                depth.mipSlice,
+                                depth.firstArraySlice,
+                                depth.viewArraySize,
+                                depth.resourceFormat,
+                                depth.width,
+                                depth.height,
+                                depth.resourceArraySize,
+                                depth.sampleCount);
+                            for (std::size_t targetIndex = 0;
+                                 targetIndex < path.renderTargets.size();
+                                 ++targetIndex) {
+                                const auto& target =
+                                    path.renderTargets[targetIndex];
+                                if (!target.present) {
+                                    continue;
+                                }
+                                logging::info(
+                                    "Focus-shadow exact-task target path {} rtv{}=[resource={},vf{}/dim{},mip{},slice{}+{},rf{} {}x{} a{} samples={}].",
+                                    pathIndex,
+                                    targetIndex,
+                                    target.resourceOrdinal,
+                                    target.viewFormat,
+                                    target.viewDimension,
+                                    target.mipSlice,
+                                    target.firstArraySlice,
+                                    target.viewArraySize,
+                                    target.resourceFormat,
+                                    target.width,
+                                    target.height,
+                                    target.resourceArraySize,
+                                    target.sampleCount);
+                            }
                         }
                         if (focusCapture.complete) {
                             for (std::size_t frameIndex = 0;

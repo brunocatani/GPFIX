@@ -8,6 +8,7 @@
 
 struct ID3D11DeviceContext;
 struct ID3D11DepthStencilView;
+struct ID3D11RenderTargetView;
 
 namespace gpfix::diagnostics
 {
@@ -19,8 +20,8 @@ namespace gpfix::diagnostics
     inline constexpr std::size_t kFocusShadowCameraRegisterCount = 85;
     inline constexpr std::size_t kFocusShadowCaptureFrameCount = 12;
     inline constexpr std::size_t kFocusShadowArraySliceCount = 4;
-    inline constexpr std::size_t kFocusShadowSubmissionPathCount = 24;
-    inline constexpr std::size_t kFocusShadowSubmissionStackDepth = 16;
+    inline constexpr std::size_t kFocusShadowTaskTargetPathCount = 24;
+    inline constexpr std::size_t kFocusShadowTaskRenderTargetCount = 4;
 
     using FocusShadowRegister = std::array<float, 4>;
 
@@ -95,30 +96,43 @@ namespace gpfix::diagnostics
         std::uint64_t producerAtLastDraw{};
     };
 
-    enum class FocusShadowSubmissionKind : std::uint8_t
+    enum class FocusShadowTaskKind : std::uint8_t
     {
-        bind,
-        firstDraw,
+        unknown,
+        descriptorBitSet,
+        descriptorBitClear,
     };
 
-    struct FocusShadowSubmissionPath
+    struct FocusShadowTaskView
     {
-        FocusShadowSubmissionKind kind{ FocusShadowSubmissionKind::bind };
+        bool present{};
+        std::uint32_t resourceOrdinal{};
+        std::uint32_t viewFormat{};
+        std::uint32_t viewDimension{};
+        std::uint32_t mipSlice{};
         std::uint32_t firstArraySlice{};
         std::uint32_t viewArraySize{};
+        std::uint32_t resourceFormat{};
+        std::uint32_t width{};
+        std::uint32_t height{};
+        std::uint32_t resourceArraySize{};
+        std::uint32_t sampleCount{};
+    };
+
+    struct FocusShadowTaskTargetPath
+    {
+        FocusShadowTaskKind kind{ FocusShadowTaskKind::unknown };
+        std::uint32_t descriptorFlags{};
         std::uint32_t threadId{};
-        std::uint32_t stackDepth{};
+        std::uint32_t renderTargetViewCount{};
         std::uint64_t occurrences{};
-        std::uint64_t firstQpc{};
-        std::uint64_t lastQpc{};
-        std::uint64_t totalDeltaQpc{};
-        std::uint64_t minimumDeltaQpc{};
-        std::uint64_t maximumDeltaQpc{};
+        std::uint64_t drawCalls{};
         std::uint64_t firstProducer{};
         std::uint64_t lastProducer{};
-        std::array<std::uintptr_t,
-            kFocusShadowSubmissionStackDepth>
-            stackRvas{};
+        FocusShadowTaskView depthTarget{};
+        std::array<FocusShadowTaskView,
+            kFocusShadowTaskRenderTargetCount>
+            renderTargets{};
     };
 
     struct FocusShadowProducerSnapshot
@@ -207,22 +221,26 @@ namespace gpfix::diagnostics
         bool complete{};
         bool failed{};
         bool valid{};
-        bool producerHookInstalled{};
+        bool captureHooksInstalled{};
         std::uint64_t attempts{};
         std::uint64_t pendingMaps{};
         std::uint64_t producerAttempts{};
         std::uint64_t producerCaptures{};
-        std::uint64_t submissionQpcFrequency{};
-        std::uint64_t droppedSubmissionPaths{};
+        std::uint64_t focusQueueCalls{};
+        std::uint64_t focusTasksRegistered{};
+        std::uint64_t focusTasksExecuted{};
+        std::uint64_t droppedFocusTasks{};
+        std::uint64_t droppedTaskTargetPaths{};
+        std::uint64_t focusTaskDrawsWithoutTarget{};
         std::uint32_t result{};
         std::size_t frameCount{};
-        std::size_t submissionPathCount{};
+        std::size_t taskTargetPathCount{};
         std::array<FocusShadowCaptureFrame,
             kFocusShadowCaptureFrameCount>
             frames{};
-        std::array<FocusShadowSubmissionPath,
-            kFocusShadowSubmissionPathCount>
-            submissionPaths{};
+        std::array<FocusShadowTaskTargetPath,
+            kFocusShadowTaskTargetPathCount>
+            taskTargetPaths{};
     };
 
     // Called only for an executing exact-identity stock focus-shadow pixel
@@ -238,12 +256,14 @@ namespace gpfix::diagnostics
     // Installed only after MinHook ownership is established for the D3D11
     // boundary. The target RVA and entry bytes are exact Fallout4VR 1.2.72
     // identities verified against the local executable.
-    [[nodiscard]] bool installFocusShadowProducerCapture() noexcept;
+    [[nodiscard]] bool installFocusShadowCaptureHooks() noexcept;
 
     // Called from the exact SDK-verified OMSetRenderTargets boundary. The
     // full-resolution stereo scene depth and 8192x8192x4 shadow-array depth
     // targets used by the exact focus-shadow shader are retained.
-    void observeFocusShadowDepthTarget(
+    void observeFocusShadowRenderTargets(
+        std::uint32_t renderTargetViewCount,
+        ID3D11RenderTargetView* const* renderTargets,
         ID3D11DepthStencilView* depthTarget) noexcept;
 
     // Called by the four owned direct-draw boundaries. It counts draw

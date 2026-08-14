@@ -27,7 +27,7 @@ function(gpfix_verify_probe_contract source_path)
       "std::array<MethodDetour, 12>"
       "hookOMSetRenderTargets"
       "hookOMSetRenderTargetsAndUnorderedAccessViews"
-      "diagnostics::observeFocusShadowDepthTarget(depthTarget)"
+      "diagnostics::observeFocusShadowRenderTargets("
       "diagnostics::observeFocusShadowDepthDraw()"
       "stock SSLR blending and final composite output remain intact"
       "recordPixelExecution"
