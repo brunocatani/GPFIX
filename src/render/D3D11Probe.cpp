@@ -4,7 +4,6 @@
 
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
-#include "fixes/FocusShadowLayerFix.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
@@ -18,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <string>
 
@@ -163,9 +163,6 @@ namespace gpfix::render
         std::atomic_uint64_t reflectionCompositeReplacementAttempts{};
         std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
-        std::atomic_uint64_t focusShadowLayerReplacementAttempts{};
-        std::atomic_uint64_t focusShadowLayerReplacementAccepted{};
-        std::atomic_uint64_t focusShadowLayerStockFallbacks{};
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
@@ -934,25 +931,11 @@ namespace gpfix::render
             if (!originalCreatePixelShader) {
                 return E_UNEXPECTED;
             }
-            std::vector<std::byte> focusPatchStorage;
-            const auto focusSelection =
-                fixes::selectFocusShadowLayerPixelShader(
-                    bytecode,
-                    bytecodeLength,
-                    focusPatchStorage);
             std::vector<std::byte> patchStorage;
-            auto sslrSelection = fixes::SslrShaderBytecodeSelection{
+            const auto sslrSelection = fixes::selectSslrPixelShader(
                 bytecode,
                 bytecodeLength,
-                fixes::SslrShaderReplacement::none,
-                false,
-            };
-            if (!focusSelection.targeted()) {
-                sslrSelection = fixes::selectSslrPixelShader(
-                    bytecode,
-                    bytecodeLength,
-                    patchStorage);
-            }
+                patchStorage);
             auto compositeSelection =
                 fixes::ReflectionCompositeBytecodeSelection{
                     bytecode,
@@ -960,8 +943,7 @@ namespace gpfix::render
                     fixes::ReflectionCompositeReplacement::none,
                     false,
                 };
-            if (!focusSelection.targeted() &&
-                !sslrSelection.targeted()) {
+            if (!sslrSelection.targeted()) {
                 compositeSelection =
                     fixes::selectReflectionCompositePixelShader(
                         bytecode,
@@ -978,46 +960,19 @@ namespace gpfix::render
                 reflectionCompositeReplacementAttempts.fetch_add(
                     1, std::memory_order_relaxed);
             }
-            if (focusSelection.targeted()) {
-                focusShadowLayerReplacementAttempts.fetch_add(
-                    1, std::memory_order_relaxed);
-            }
-            auto selectedBytecode = focusSelection.targeted() ?
-                focusSelection.data :
-                (compositeSelection.targeted() ?
-                    compositeSelection.data :
-                    sslrSelection.data);
-            auto selectedBytecodeLength = focusSelection.targeted() ?
-                focusSelection.size :
-                (compositeSelection.targeted() ?
-                    compositeSelection.size :
-                    sslrSelection.size);
+            auto selectedBytecode = compositeSelection.targeted() ?
+                compositeSelection.data :
+                sslrSelection.data;
+            auto selectedBytecodeLength = compositeSelection.targeted() ?
+                compositeSelection.size :
+                sslrSelection.size;
             auto result = originalCreatePixelShader(
                 device,
                 selectedBytecode,
                 selectedBytecodeLength,
                 linkage,
                 shader);
-            if (focusSelection.replaced()) {
-                if (SUCCEEDED(result)) {
-                    focusShadowLayerReplacementAccepted.fetch_add(
-                        1, std::memory_order_relaxed);
-                } else {
-                    focusShadowLayerStockFallbacks.fetch_add(
-                        1, std::memory_order_relaxed);
-                    selectedBytecode = bytecode;
-                    selectedBytecodeLength = bytecodeLength;
-                    result = originalCreatePixelShader(
-                        device,
-                        bytecode,
-                        bytecodeLength,
-                        linkage,
-                        shader);
-                }
-            } else if (focusSelection.targeted()) {
-                focusShadowLayerStockFallbacks.fetch_add(
-                    1, std::memory_order_relaxed);
-            } else if (sslrSelection.replaced()) {
+            if (sslrSelection.replaced()) {
                 if (SUCCEEDED(result)) {
                     replacementCounters.accepted->fetch_add(
                         1, std::memory_order_relaxed);
@@ -1699,7 +1654,7 @@ namespace gpfix::render
                             true,
                             std::memory_order_acq_rel)) {
                         logging::info(
-                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, producerHook={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, result=0x{:08X}.",
+                            "Focus-shadow temporal capture: copyIssued={}, complete={}, failed={}, valid={}, producerHook={}, frames={}, attempts={}, pendingMaps={}, producerAttempts={}, producerCaptures={}, submissionPaths={}, droppedPaths={}, qpcFrequency={}, result=0x{:08X}.",
                             focusCapture.copyIssued,
                             focusCapture.complete,
                             focusCapture.failed,
@@ -1710,7 +1665,66 @@ namespace gpfix::render
                             focusCapture.pendingMaps,
                             focusCapture.producerAttempts,
                             focusCapture.producerCaptures,
+                            focusCapture.submissionPathCount,
+                            focusCapture.droppedSubmissionPaths,
+                            focusCapture.submissionQpcFrequency,
                             focusCapture.result);
+                        for (std::size_t pathIndex = 0;
+                             pathIndex < focusCapture.submissionPathCount;
+                             ++pathIndex) {
+                            const auto& path =
+                                focusCapture.submissionPaths[pathIndex];
+                            const auto intervalCount = path.occurrences > 1 ?
+                                path.occurrences - 1 :
+                                0;
+                            const auto qpcToMilliseconds =
+                                focusCapture.submissionQpcFrequency != 0 ?
+                                1000.0 / static_cast<double>(
+                                    focusCapture.submissionQpcFrequency) :
+                                0.0;
+                            const auto averageMilliseconds =
+                                intervalCount != 0 ?
+                                static_cast<double>(path.totalDeltaQpc) /
+                                        static_cast<double>(intervalCount) *
+                                    qpcToMilliseconds :
+                                0.0;
+                            const auto minimumMilliseconds =
+                                static_cast<double>(path.minimumDeltaQpc) *
+                                qpcToMilliseconds;
+                            const auto maximumMilliseconds =
+                                static_cast<double>(path.maximumDeltaQpc) *
+                                qpcToMilliseconds;
+                            std::string stack;
+                            stack.reserve(
+                                path.stackDepth * 20u);
+                            for (std::uint32_t stackIndex = 0;
+                                 stackIndex < path.stackDepth;
+                                 ++stackIndex) {
+                                fmt::format_to(
+                                    std::back_inserter(stack),
+                                    "{}0x{:X}",
+                                    stackIndex == 0 ? "" : ",",
+                                    path.stackRvas[stackIndex]);
+                            }
+                            logging::info(
+                                "Focus-shadow submission path {} kind={} slice={}+{} thread={} occurrences={} producers={}->{} cadenceMs=[avg={:.3f},min={:.3f},max={:.3f}] qpc={}->{} stackRvas=[{}].",
+                                pathIndex,
+                                path.kind == diagnostics::FocusShadowSubmissionKind::bind ?
+                                    "bind" :
+                                    "firstDraw",
+                                path.firstArraySlice,
+                                path.viewArraySize,
+                                path.threadId,
+                                path.occurrences,
+                                path.firstProducer,
+                                path.lastProducer,
+                                averageMilliseconds,
+                                minimumMilliseconds,
+                                maximumMilliseconds,
+                                path.firstQpc,
+                                path.lastQpc,
+                                stack);
+                        }
                         if (focusCapture.complete) {
                             for (std::size_t frameIndex = 0;
                                  frameIndex < focusCapture.frameCount;
@@ -2176,15 +2190,6 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .reflectionCompositeStockFallbacks =
                 reflectionCompositeStockFallbacks.load(
-                    std::memory_order_relaxed),
-            .focusShadowLayerReplacementAttempts =
-                focusShadowLayerReplacementAttempts.load(
-                    std::memory_order_relaxed),
-            .focusShadowLayerReplacementAccepted =
-                focusShadowLayerReplacementAccepted.load(
-                    std::memory_order_relaxed),
-            .focusShadowLayerStockFallbacks =
-                focusShadowLayerStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }

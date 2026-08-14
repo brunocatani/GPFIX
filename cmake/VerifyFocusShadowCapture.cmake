@@ -21,9 +21,13 @@ function(gpfix_verify_focus_shadow_capture
       "kFocusShadowCameraRegisterCount = 85"
       "kFocusShadowCaptureFrameCount = 12"
       "kFocusShadowArraySliceCount = 4"
+      "kFocusShadowSubmissionPathCount = 24"
+      "kFocusShadowSubmissionStackDepth = 16"
       "FocusShadowResourceBinding"
       "FocusShadowDepthTarget"
       "FocusShadowDepthSlice"
+      "FocusShadowSubmissionKind"
+      "FocusShadowSubmissionPath"
       "FocusShadowProducerSnapshot"
       "primaryAccumulator"
       "secondaryAccumulator"
@@ -59,6 +63,14 @@ function(gpfix_verify_focus_shadow_capture
       "latestDepthSlicesByResource"
       "currentFocusShadowProducerId"
       "producerAtLastDraw"
+      "currentDepthTargetIsShadowArray"
+      "currentDepthTargetBindSequence"
+      "RtlCaptureStackBackTrace"
+      "QueryPerformanceCounter"
+      "QueryPerformanceFrequency"
+      "recordSubmissionPath"
+      "FocusShadowSubmissionKind::bind"
+      "FocusShadowSubmissionKind::firstDraw"
       "DXGI_FORMAT_R24G8_TYPELESS"
       "DXGI_FORMAT_R16_TYPELESS"
       "D3D11_DSV_DIMENSION_TEXTURE2D"
@@ -98,6 +110,7 @@ function(gpfix_verify_focus_shadow_capture
       "diagnostics::installFocusShadowProducerCapture()"
       "diagnostics::focusShadowCaptureSnapshot()"
       "Focus-shadow temporal capture"
+      "Focus-shadow submission path {} kind={}"
       "Focus-shadow frame {} draw form={}"
       "Focus-shadow frame {} execution={} layer={} t5="
       "Focus-shadow frame {} t3=[srv={}"
@@ -124,7 +137,9 @@ function(gpfix_verify_focus_shadow_capture
       "patchStockFocusShadowSharedLightProjection"
       "sharedLightProjection"
       "selectFocusShadowPixelShader"
-      "alternateShadowMapResource")
+      "alternateShadowMapResource"
+      "selectFocusShadowLayerPixelShader"
+      "focusShadowLayerReplacement")
     string(FIND "${probe_text}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

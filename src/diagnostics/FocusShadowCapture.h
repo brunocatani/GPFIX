@@ -19,6 +19,8 @@ namespace gpfix::diagnostics
     inline constexpr std::size_t kFocusShadowCameraRegisterCount = 85;
     inline constexpr std::size_t kFocusShadowCaptureFrameCount = 12;
     inline constexpr std::size_t kFocusShadowArraySliceCount = 4;
+    inline constexpr std::size_t kFocusShadowSubmissionPathCount = 24;
+    inline constexpr std::size_t kFocusShadowSubmissionStackDepth = 16;
 
     using FocusShadowRegister = std::array<float, 4>;
 
@@ -91,6 +93,32 @@ namespace gpfix::diagnostics
         std::uint64_t lastDrawSequence{};
         std::uint64_t producerAtLastBind{};
         std::uint64_t producerAtLastDraw{};
+    };
+
+    enum class FocusShadowSubmissionKind : std::uint8_t
+    {
+        bind,
+        firstDraw,
+    };
+
+    struct FocusShadowSubmissionPath
+    {
+        FocusShadowSubmissionKind kind{ FocusShadowSubmissionKind::bind };
+        std::uint32_t firstArraySlice{};
+        std::uint32_t viewArraySize{};
+        std::uint32_t threadId{};
+        std::uint32_t stackDepth{};
+        std::uint64_t occurrences{};
+        std::uint64_t firstQpc{};
+        std::uint64_t lastQpc{};
+        std::uint64_t totalDeltaQpc{};
+        std::uint64_t minimumDeltaQpc{};
+        std::uint64_t maximumDeltaQpc{};
+        std::uint64_t firstProducer{};
+        std::uint64_t lastProducer{};
+        std::array<std::uintptr_t,
+            kFocusShadowSubmissionStackDepth>
+            stackRvas{};
     };
 
     struct FocusShadowProducerSnapshot
@@ -184,11 +212,17 @@ namespace gpfix::diagnostics
         std::uint64_t pendingMaps{};
         std::uint64_t producerAttempts{};
         std::uint64_t producerCaptures{};
+        std::uint64_t submissionQpcFrequency{};
+        std::uint64_t droppedSubmissionPaths{};
         std::uint32_t result{};
         std::size_t frameCount{};
+        std::size_t submissionPathCount{};
         std::array<FocusShadowCaptureFrame,
             kFocusShadowCaptureFrameCount>
             frames{};
+        std::array<FocusShadowSubmissionPath,
+            kFocusShadowSubmissionPathCount>
+            submissionPaths{};
     };
 
     // Called only for an executing exact-identity stock focus-shadow pixel

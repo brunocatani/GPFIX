@@ -125,6 +125,9 @@ namespace gpfix::diagnostics
         std::atomic_uint32_t currentDepthTargetResource{};
         std::atomic_uint32_t currentDepthTargetFirstSlice{};
         std::atomic_uint32_t currentDepthTargetArraySize{};
+        std::atomic_bool currentDepthTargetIsShadowArray{};
+        std::atomic_uint64_t currentDepthTargetBindSequence{};
+        std::atomic_uint64_t lastRecordedDrawBindSequence{};
         FocusShadowDepthTarget latestDepthTarget{};
         std::array<FocusShadowDepthTarget,
             kTrackedShadowTextureCount>
@@ -141,6 +144,162 @@ namespace gpfix::diagnostics
         std::atomic_uint64_t currentFocusShadowProducerId{};
         std::atomic_flag focusShadowProducerWriter = ATOMIC_FLAG_INIT;
         FocusShadowProducerSnapshot latestFocusShadowProducer{};
+        std::atomic_flag submissionPathWriter = ATOMIC_FLAG_INIT;
+        std::array<FocusShadowSubmissionPath,
+            kFocusShadowSubmissionPathCount>
+            submissionPaths{};
+        std::size_t submissionPathCount{};
+        std::atomic_uint64_t droppedSubmissionPaths{};
+        std::atomic_uint64_t submissionQpcFrequency{};
+
+        struct MainModuleRange
+        {
+            std::uintptr_t base{};
+            std::size_t size{};
+        };
+
+        [[nodiscard]] MainModuleRange mainModuleRange() noexcept
+        {
+            const auto module = reinterpret_cast<std::uintptr_t>(
+                GetModuleHandleW(nullptr));
+            if (!module) {
+                return {};
+            }
+            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(
+                module);
+            if (dos->e_magic != IMAGE_DOS_SIGNATURE ||
+                dos->e_lfanew <= 0 ||
+                static_cast<std::uintptr_t>(dos->e_lfanew) >
+                    0x100000u) {
+                return {};
+            }
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(
+                module + static_cast<std::uintptr_t>(dos->e_lfanew));
+            if (nt->Signature != IMAGE_NT_SIGNATURE ||
+                nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+                nt->OptionalHeader.SizeOfImage == 0) {
+                return {};
+            }
+            return {
+                module,
+                static_cast<std::size_t>(nt->OptionalHeader.SizeOfImage),
+            };
+        }
+
+        [[nodiscard]] std::uint32_t captureMainModuleStack(
+            std::array<std::uintptr_t,
+                kFocusShadowSubmissionStackDepth>& output) noexcept
+        {
+            std::array<void*, 32> rawFrames{};
+            const auto captured = RtlCaptureStackBackTrace(
+                0,
+                static_cast<ULONG>(rawFrames.size()),
+                rawFrames.data(),
+                nullptr);
+            const auto module = mainModuleRange();
+            if (!module.base || !module.size ||
+                module.base > UINTPTR_MAX - module.size) {
+                return 0;
+            }
+            const auto moduleEnd = module.base + module.size;
+            std::uint32_t outputCount{};
+            for (USHORT index = 0;
+                 index < captured && outputCount < output.size();
+                 ++index) {
+                const auto address = reinterpret_cast<std::uintptr_t>(
+                    rawFrames[index]);
+                if (address < module.base || address >= moduleEnd) {
+                    continue;
+                }
+                output[outputCount++] = address - module.base;
+            }
+            return outputCount;
+        }
+
+        [[nodiscard]] bool sameSubmissionPath(
+            const FocusShadowSubmissionPath& left,
+            const FocusShadowSubmissionPath& right) noexcept
+        {
+            if (left.kind != right.kind ||
+                left.firstArraySlice != right.firstArraySlice ||
+                left.viewArraySize != right.viewArraySize ||
+                left.stackDepth != right.stackDepth) {
+                return false;
+            }
+            for (std::uint32_t index = 0; index < left.stackDepth; ++index) {
+                if (left.stackRvas[index] != right.stackRvas[index]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void recordSubmissionPath(
+            const FocusShadowSubmissionKind kind,
+            const std::uint32_t firstArraySlice,
+            const std::uint32_t viewArraySize) noexcept
+        {
+            LARGE_INTEGER timestamp{};
+            LARGE_INTEGER frequency{};
+            if (!QueryPerformanceCounter(&timestamp)) {
+                return;
+            }
+            if (submissionQpcFrequency.load(std::memory_order_relaxed) == 0 &&
+                QueryPerformanceFrequency(&frequency)) {
+                submissionQpcFrequency.store(
+                    static_cast<std::uint64_t>(frequency.QuadPart),
+                    std::memory_order_relaxed);
+            }
+
+            FocusShadowSubmissionPath candidate;
+            candidate.kind = kind;
+            candidate.firstArraySlice = firstArraySlice;
+            candidate.viewArraySize = viewArraySize;
+            candidate.threadId = GetCurrentThreadId();
+            candidate.stackDepth = captureMainModuleStack(
+                candidate.stackRvas);
+            candidate.occurrences = 1;
+            candidate.firstQpc = static_cast<std::uint64_t>(
+                timestamp.QuadPart);
+            candidate.lastQpc = candidate.firstQpc;
+            candidate.firstProducer = currentFocusShadowProducerId.load(
+                std::memory_order_acquire);
+            candidate.lastProducer = candidate.firstProducer;
+
+            if (submissionPathWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                droppedSubmissionPaths.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+            for (std::size_t index = 0;
+                 index < submissionPathCount;
+                 ++index) {
+                auto& path = submissionPaths[index];
+                if (!sameSubmissionPath(path, candidate)) {
+                    continue;
+                }
+                const auto delta = candidate.lastQpc - path.lastQpc;
+                ++path.occurrences;
+                path.lastQpc = candidate.lastQpc;
+                path.lastProducer = candidate.lastProducer;
+                path.totalDeltaQpc += delta;
+                if (path.minimumDeltaQpc == 0 ||
+                    delta < path.minimumDeltaQpc) {
+                    path.minimumDeltaQpc = delta;
+                }
+                if (delta > path.maximumDeltaQpc) {
+                    path.maximumDeltaQpc = delta;
+                }
+                submissionPathWriter.clear(std::memory_order_release);
+                return;
+            }
+            if (submissionPathCount < submissionPaths.size()) {
+                submissionPaths[submissionPathCount++] = candidate;
+            } else {
+                droppedSubmissionPaths.fetch_add(1, std::memory_order_relaxed);
+            }
+            submissionPathWriter.clear(std::memory_order_release);
+        }
 
         [[nodiscard]] bool executableRange(
             const void* address,
@@ -889,6 +1048,10 @@ namespace gpfix::diagnostics
         currentDepthTargetResource.store(0, std::memory_order_release);
         currentDepthTargetFirstSlice.store(0, std::memory_order_release);
         currentDepthTargetArraySize.store(0, std::memory_order_release);
+        currentDepthTargetIsShadowArray.store(
+            false,
+            std::memory_order_release);
+        currentDepthTargetBindSequence.store(0, std::memory_order_release);
         if (!depthTarget) {
             return;
         }
@@ -994,6 +1157,18 @@ namespace gpfix::diagnostics
         currentDepthTargetResource.store(
             candidate.resourceOrdinal,
             std::memory_order_release);
+        if (shadowArray) {
+            currentDepthTargetBindSequence.store(
+                candidate.sequence,
+                std::memory_order_release);
+            currentDepthTargetIsShadowArray.store(
+                true,
+                std::memory_order_release);
+            recordSubmissionPath(
+                FocusShadowSubmissionKind::bind,
+                candidate.firstArraySlice,
+                candidate.viewArraySize);
+        }
     }
 
     void observeFocusShadowDepthDraw() noexcept
@@ -1009,10 +1184,28 @@ namespace gpfix::diagnostics
             std::memory_order_acquire);
         const auto arraySize = currentDepthTargetArraySize.load(
             std::memory_order_acquire);
+        const auto shadowArray = currentDepthTargetIsShadowArray.load(
+            std::memory_order_acquire);
+        const auto bindSequence = currentDepthTargetBindSequence.load(
+            std::memory_order_acquire);
         if (resourceOrdinal == 0 ||
             resourceOrdinal > latestDepthTargetsByResource.size() ||
             arraySize == 0) {
             return;
+        }
+        if (shadowArray && bindSequence != 0) {
+            auto lastRecorded = lastRecordedDrawBindSequence.load(
+                std::memory_order_relaxed);
+            if (lastRecorded != bindSequence &&
+                lastRecordedDrawBindSequence.compare_exchange_strong(
+                    lastRecorded,
+                    bindSequence,
+                    std::memory_order_acq_rel)) {
+                recordSubmissionPath(
+                    FocusShadowSubmissionKind::firstDraw,
+                    firstSlice,
+                    arraySize);
+            }
         }
         const auto drawSequence = depthDrawSequence.fetch_add(
             1,
@@ -1155,11 +1348,21 @@ namespace gpfix::diagnostics
             focusShadowProducerAttempts.load(std::memory_order_relaxed);
         output.producerCaptures =
             focusShadowProducerCaptures.load(std::memory_order_relaxed);
+        output.submissionQpcFrequency =
+            submissionQpcFrequency.load(std::memory_order_relaxed);
+        output.droppedSubmissionPaths =
+            droppedSubmissionPaths.load(std::memory_order_relaxed);
         output.result = captureResult.load(std::memory_order_relaxed);
         output.frameCount =
             capturedFrameCount.load(std::memory_order_relaxed);
         if (output.complete) {
             output.frames = capturedFrames;
+        }
+        if (!submissionPathWriter.test_and_set(
+                std::memory_order_acquire)) {
+            output.submissionPathCount = submissionPathCount;
+            output.submissionPaths = submissionPaths;
+            submissionPathWriter.clear(std::memory_order_release);
         }
         return output;
     }

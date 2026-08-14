@@ -30,9 +30,6 @@ namespace gpfix::render
         std::uint64_t reflectionCompositeReplacementAttempts{};
         std::uint64_t reflectionCompositeReplacementAccepted{};
         std::uint64_t reflectionCompositeStockFallbacks{};
-        std::uint64_t focusShadowLayerReplacementAttempts{};
-        std::uint64_t focusShadowLayerReplacementAccepted{};
-        std::uint64_t focusShadowLayerStockFallbacks{};
     };
 
     [[nodiscard]] bool installEarlyD3D11Probe() noexcept;
