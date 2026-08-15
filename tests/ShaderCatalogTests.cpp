@@ -1,6 +1,6 @@
 #include "diagnostics/FocusShadowCapture.h"
+#include "diagnostics/DirectionalShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
-#include "fixes/DirectionalShadowFix.h"
 #include "fixes/DxbcChecksum.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/ReflectionCompositePatch.h"
@@ -23,7 +23,7 @@ using gpfix::diagnostics::ShaderSemantic;
 using gpfix::diagnostics::ShaderStage;
 using gpfix::diagnostics::identifyShader;
 using gpfix::diagnostics::isStockFocusShadowPixel;
-using gpfix::fixes::isStockDirectionalShadowPixel;
+using gpfix::diagnostics::isStockDirectionalShadowPixel;
 using gpfix::fixes::isStockReflectionCompositePixel;
 using gpfix::fixes::isStockSaoBlurH;
 using gpfix::fixes::isStockSaoRawAo;
@@ -223,7 +223,7 @@ namespace
         requireCompleteIdentity(identity, isStockSslrRaytracePixel);
     }
 
-    void testDirectionalShadowReplacementRequiresTheCompleteStockIdentity()
+    void testDirectionalShadowCaptureRequiresTheCompleteStockIdentity()
     {
         gpfix::diagnostics::ShaderIdentity identity{
             .hash = 0xB090D8E6E0DAC43Full,
@@ -1034,126 +1034,6 @@ namespace
         require(rejected.empty());
     }
 
-    [[nodiscard]] std::vector<std::byte>
-        makeDirectionalShadowPatchFixture(bool duplicateFade = false)
-    {
-        constexpr std::array<std::uint32_t, 16> stockFade{
-            0x07000000u,
-            0x00100082u,
-            0x00000000u,
-            0x0010003Au,
-            0x00000000u,
-            0x00004001u,
-            0xBF800000u,
-            0x09000032u,
-            0x00100082u,
-            0x00000000u,
-            0x0010003Au,
-            0x00000001u,
-            0x0010003Au,
-            0x00000000u,
-            0x00004001u,
-            0x3F800000u,
-        };
-        std::vector<std::uint32_t> shaderWords{
-            0x00000050u,
-            0,
-        };
-        appendWords(shaderWords, stockFade);
-        shaderWords.push_back(0x01000015u);
-        if (duplicateFade) {
-            appendWords(shaderWords, stockFade);
-            shaderWords.push_back(0x01000015u);
-        }
-        shaderWords.push_back(0x0100003Eu);
-        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
-
-        constexpr std::size_t chunkCount = 1;
-        constexpr std::size_t headerSize =
-            32 + chunkCount * sizeof(std::uint32_t);
-        const auto shaderSize =
-            shaderWords.size() * sizeof(std::uint32_t);
-        const auto shaderOffset = headerSize;
-        const auto totalSize = shaderOffset + 8 + shaderSize;
-        std::vector<std::byte> fixture(totalSize);
-        fixture[0] = std::byte{ 'D' };
-        fixture[1] = std::byte{ 'X' };
-        fixture[2] = std::byte{ 'B' };
-        fixture[3] = std::byte{ 'C' };
-        writeU32(fixture, 20, 1);
-        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
-        writeU32(fixture, 28, chunkCount);
-        writeU32(fixture, 32, static_cast<std::uint32_t>(shaderOffset));
-        writeU32(fixture, shaderOffset, 0x58454853u);
-        writeU32(
-            fixture,
-            shaderOffset + 4,
-            static_cast<std::uint32_t>(shaderSize));
-        std::memcpy(
-            fixture.data() + shaderOffset + 8,
-            shaderWords.data(),
-            shaderSize);
-        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
-        return fixture;
-    }
-
-    void testDirectionalShadowPatchBypassesOnlyTheRadialDistanceFade()
-    {
-        const auto fixture = makeDirectionalShadowPatchFixture();
-        std::vector<std::byte> patched;
-        require(
-            gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
-                fixture,
-                patched));
-        require(patched.size() == fixture.size());
-
-        constexpr std::size_t shaderOffset = 36;
-        constexpr std::size_t sequenceOffset =
-            shaderOffset + 8 + 2 * sizeof(std::uint32_t);
-        require(readU32(patched, sequenceOffset) == 0x07000038u);
-        require(readU32(patched, sequenceOffset + 24) == 0x3F800000u);
-        require(readU32(patched, sequenceOffset + 28) == 0x09000032u);
-        require(readU32(patched, sequenceOffset + 40) == 0x00004001u);
-        require(readU32(patched, sequenceOffset + 44) == 0x00000000u);
-        require(readU32(patched, sequenceOffset + 48) == 0x0010003Au);
-        require(readU32(patched, sequenceOffset + 56) == 0x0010003Au);
-        require(readU32(patched, sequenceOffset + 60) == 0x00000000u);
-
-        const auto originalChecksum = std::array<std::byte, 16>{
-            patched[4], patched[5], patched[6], patched[7],
-            patched[8], patched[9], patched[10], patched[11],
-            patched[12], patched[13], patched[14], patched[15],
-            patched[16], patched[17], patched[18], patched[19],
-        };
-        auto checksumCopy = patched;
-        require(gpfix::fixes::recomputeDxbcChecksum(checksumCopy));
-        require(std::equal(
-            originalChecksum.begin(),
-            originalChecksum.end(),
-            checksumCopy.begin() + 4));
-
-        std::vector<std::byte> rejected;
-        require(
-            !gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
-                patched,
-                rejected));
-        require(rejected.empty());
-
-        auto corrupted = fixture;
-        corrupted[sequenceOffset + 40] ^= std::byte{ 1 };
-        require(
-            !gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
-                corrupted,
-                rejected));
-        require(rejected.empty());
-
-        const auto duplicate = makeDirectionalShadowPatchFixture(true);
-        require(
-            !gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
-                duplicate,
-                rejected));
-        require(rejected.empty());
-    }
 }
 
 int main()
@@ -1166,12 +1046,11 @@ int main()
     testSslrBlurVertexReplacementRequiresTheCompleteStockIdentity();
     testSslrPrepassReplacementRequiresTheCompleteStockIdentity();
     testSslrRaytraceReplacementRequiresTheCompleteStockIdentity();
-    testDirectionalShadowReplacementRequiresTheCompleteStockIdentity();
+    testDirectionalShadowCaptureRequiresTheCompleteStockIdentity();
     testReflectionCompositeFamilyRequiresCompleteStockIdentities();
     testFocusShadowCaptureRequiresTheCompleteStockIdentity();
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();
-    testDirectionalShadowPatchBypassesOnlyTheRadialDistanceFade();
     return 0;
 }

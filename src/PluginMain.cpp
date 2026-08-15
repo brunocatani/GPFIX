@@ -47,7 +47,7 @@ namespace
         if (message->type == F4SE::MessagingInterface::kGameDataReady) {
             const auto snapshot = gpfix::render::probeSnapshot();
             gpfix::logging::info(
-                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}, directionalShadowAttempts={}, directionalShadowAccepted={}, directionalShadowFallbacks={}, reflectionCompositeAttempts={}, reflectionCompositeAccepted={}, reflectionCompositeFallbacks={}.",
+                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}, reflectionCompositeAttempts={}, reflectionCompositeAccepted={}, reflectionCompositeFallbacks={}.",
                 snapshot.importInstalled,
                 snapshot.deviceCaptured,
                 snapshot.methodHooksInstalled,
@@ -69,9 +69,6 @@ namespace
                 snapshot.sslrRaytraceReplacementAttempts,
                 snapshot.sslrRaytraceReplacementAccepted,
                 snapshot.sslrRaytraceStockFallbacks,
-                snapshot.directionalShadowReplacementAttempts,
-                snapshot.directionalShadowReplacementAccepted,
-                snapshot.directionalShadowStockFallbacks,
                 snapshot.reflectionCompositeReplacementAttempts,
                 snapshot.reflectionCompositeReplacementAccepted,
                 snapshot.reflectionCompositeStockFallbacks);
@@ -161,7 +158,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; visual feature gates are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and bounded focus-shadow identity capture active.");
+            "GPFIX load complete; visual feature gates are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and bounded focus/directional-shadow identity capture active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());
