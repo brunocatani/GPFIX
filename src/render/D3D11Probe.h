@@ -27,6 +27,9 @@ namespace gpfix::render
         std::uint64_t sslrRaytraceReplacementAttempts{};
         std::uint64_t sslrRaytraceReplacementAccepted{};
         std::uint64_t sslrRaytraceStockFallbacks{};
+        std::uint64_t directionalShadowReplacementAttempts{};
+        std::uint64_t directionalShadowReplacementAccepted{};
+        std::uint64_t directionalShadowStockFallbacks{};
         std::uint64_t reflectionCompositeReplacementAttempts{};
         std::uint64_t reflectionCompositeReplacementAccepted{};
         std::uint64_t reflectionCompositeStockFallbacks{};
