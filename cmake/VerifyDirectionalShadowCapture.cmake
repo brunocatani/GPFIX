@@ -10,9 +10,9 @@ function(gpfix_verify_directional_shadow_capture
 
   file(READ "${header_path}" capture_header)
   foreach(required_text IN ITEMS
-      "0xB090D8E6E0DAC43F"
-      "26152"
-      "0x87072812"
+      "0x2BF99E4AE72E5F31"
+      "9388"
+      "0xEE23B97E"
       "kDirectionalShadowDFLightRegisterCount = 46"
       "kDirectionalShadowStereoRegisterCount = 1"
       "kDirectionalShadowCameraRegisterCount = 85"
@@ -46,6 +46,7 @@ function(gpfix_verify_directional_shadow_capture
       "CopyResource"
       "capturePhase.store"
       "captureWriter.test_and_set"
+      "targetExecutions.fetch_add"
       "capturedFrameCount.store")
     string(FIND "${capture_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -73,6 +74,8 @@ function(gpfix_verify_directional_shadow_capture
       "diagnostics::directionalShadowCaptureNeedsDraw()"
       "diagnostics::advanceDirectionalShadowCapture(context)"
       "diagnostics::directionalShadowCaptureSnapshot()"
+      "target=active-dflight-9388"
+      "targetExecutions"
       "Directional-shadow sun-relative capture"
       "Directional-shadow frame")
     string(FIND "${probe_source}" "${required_text}" found_at)

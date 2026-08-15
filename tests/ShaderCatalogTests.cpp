@@ -226,13 +226,13 @@ namespace
     void testDirectionalShadowCaptureRequiresTheCompleteStockIdentity()
     {
         gpfix::diagnostics::ShaderIdentity identity{
-            .hash = 0xB090D8E6E0DAC43Full,
-            .bytecodeSize = 26152,
+            .hash = 0x2BF99E4AE72E5F31ull,
+            .bytecodeSize = 9388,
             .dxbcChecksum = {
-                0x87072812u,
-                0x0C11A5D2u,
-                0x37430F82u,
-                0x4846C851u,
+                0xEE23B97Eu,
+                0x314D542Du,
+                0xE122666Du,
+                0xC065151Fu,
             },
             .hasDxbcHeader = true,
         };

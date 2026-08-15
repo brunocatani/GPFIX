@@ -30,13 +30,13 @@ namespace gpfix::diagnostics
 
     inline constexpr DirectionalShadowIdentity
         kStockDirectionalShadowIdentity{
-            26152,
-            0xB090D8E6E0DAC43Full,
+            9388,
+            0x2BF99E4AE72E5F31ull,
             {
-                0x87072812u,
-                0x0C11A5D2u,
-                0x37430F82u,
-                0x4846C851u,
+                0xEE23B97Eu,
+                0x314D542Du,
+                0xE122666Du,
+                0xC065151Fu,
             },
         };
 
@@ -107,7 +107,9 @@ namespace gpfix::diagnostics
         bool complete{};
         bool failed{};
         bool valid{};
-        std::uint64_t attempts{};
+        // Counts calls from the exact-identity draw hook. A non-zero value is
+        // therefore execution proof, not merely CreatePixelShader acceptance.
+        std::uint64_t targetExecutions{};
         std::uint64_t pendingMaps{};
         std::uint32_t result{};
         std::size_t frameCount{};
@@ -116,10 +118,11 @@ namespace gpfix::diagnostics
             frames{};
     };
 
-    // Called only for a draw using the complete stock directional-shadow
-    // identity. Copies are asynchronous, bounded, and polled without blocking
-    // the render thread. The initial delay and 500 ms sample cadence span a
-    // controlled toward-sun / away-from-sun headset sweep.
+    // Called only for a draw using the complete stock identity of the active
+    // directional-light consumer. Copies are asynchronous, bounded, and
+    // polled without blocking the render thread. The initial delay and 500 ms
+    // sample cadence span a controlled toward-sun / away-from-sun headset
+    // sweep.
     [[nodiscard]] bool directionalShadowCaptureNeedsDraw() noexcept;
     void advanceDirectionalShadowCapture(
         ID3D11DeviceContext* context) noexcept;

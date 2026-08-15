@@ -85,7 +85,7 @@ namespace gpfix::diagnostics
         std::atomic_bool captureArmed{};
         std::atomic_bool copyIssued{};
         std::atomic_bool captureValid{ true };
-        std::atomic_uint64_t captureAttempts{};
+        std::atomic_uint64_t targetExecutions{};
         std::atomic_uint64_t pendingMaps{};
         std::atomic_uint32_t captureResult{};
         std::atomic_size_t capturedFrameCount{};
@@ -579,7 +579,7 @@ namespace gpfix::diagnostics
         if (captureWriter.test_and_set(std::memory_order_acquire)) {
             return;
         }
-        captureAttempts.fetch_add(1, std::memory_order_relaxed);
+        targetExecutions.fetch_add(1, std::memory_order_relaxed);
         const auto now = CaptureClock::now();
         phase = capturePhase.load(std::memory_order_relaxed);
         if (phase == CapturePhase::idle) {
@@ -609,7 +609,8 @@ namespace gpfix::diagnostics
         output.complete = phase == CapturePhase::complete;
         output.failed = phase == CapturePhase::failed;
         output.valid = captureValid.load(std::memory_order_relaxed);
-        output.attempts = captureAttempts.load(std::memory_order_relaxed);
+        output.targetExecutions =
+            targetExecutions.load(std::memory_order_relaxed);
         output.pendingMaps = pendingMaps.load(std::memory_order_relaxed);
         output.result = captureResult.load(std::memory_order_relaxed);
         output.frameCount =

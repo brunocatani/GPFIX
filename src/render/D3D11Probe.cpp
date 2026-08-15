@@ -1720,14 +1720,14 @@ namespace gpfix::render
                                 true,
                                 std::memory_order_acq_rel)) {
                         logging::info(
-                            "Directional-shadow sun-relative capture: armed={}, copyIssued={}, complete={}, failed={}, valid={}, frames={}, attempts={}, pendingMaps={}, result=0x{:08X}.",
+                            "Directional-shadow sun-relative capture: target=active-dflight-9388, armed={}, copyIssued={}, complete={}, failed={}, valid={}, frames={}, targetExecutions={}, pendingMaps={}, result=0x{:08X}.",
                             directionalCapture.armed,
                             directionalCapture.copyIssued,
                             directionalCapture.complete,
                             directionalCapture.failed,
                             directionalCapture.valid,
                             directionalCapture.frameCount,
-                            directionalCapture.attempts,
+                            directionalCapture.targetExecutions,
                             directionalCapture.pendingMaps,
                             directionalCapture.result);
                         constexpr std::array<std::size_t, 32> dflightRows{
