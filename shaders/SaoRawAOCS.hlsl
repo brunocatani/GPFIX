@@ -51,11 +51,6 @@ float projectionPixelX(int pixelX, uint width)
     return float(eyeLocalX * 2 + 1);
 }
 
-float eyeLocalUvX(float packedUvX, bool rightEye)
-{
-    return packedUvX * 2.0f - (rightEye ? 1.0f : 0.0f);
-}
-
 float clampInternalEyeUv(float packedUvX, bool rightEye, float border)
 {
     return rightEye ?
@@ -115,14 +110,12 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     const float radius = SsaoInfo.y;
     const float radiusPixels = radius * 100.0f / centerDepth;
-    const float2 eyeLocalUv = float2(
-        eyeLocalUvX(atlasUv.x, rightEye),
-        atlasUv.y);
-    const float2 screenPosition = eyeLocalUv * 2.0f - 1.0f;
     const float depthBias = max(encodedDepth - 0.3f, 0.0f) * 10.0f +
         SsaoInfo.z;
-    const float sampleBias =
-        dot(abs(screenPosition), abs(screenPosition)) * 5.0f + depthBias;
+    // A receiver's AO must not change merely because head rotation moves it
+    // across an eye. The removed position term added up to 10 bias units at
+    // the eye-local corners, making the estimator screen-position dependent.
+    const float sampleBias = depthBias;
     const float radiusSquared = radius * radius;
 
     float occlusion = 0.0f;
