@@ -96,11 +96,10 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         depthFloor * (1.0f / 256.0f),
         scaledDepth - depthFloor);
 
-    uint randomSeed = dispatchThreadId.x * 3u;
-    randomSeed ^= dispatchThreadId.y * (dispatchThreadId.x + 1u);
-    randomSeed *= 10u;
-    const float rotationSeed = float(randomSeed) +
-        (encodedDepth <= 0.5f ? SsaoInfo.x : 0.0f);
+    // Keep the native frame/depth seed but remove the screen-pixel hash. This
+    // isolates sample-pattern crawling when a receiver moves across pixels.
+    const float rotationSeed =
+        encodedDepth <= 0.5f ? SsaoInfo.x : 0.0f;
 
     float2 encodedNormal = Normals.Load(
         int3(int2(dispatchThreadId.xy) * 2, 0)).xy;
@@ -214,13 +213,8 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float motionAgreement = max(
         1.0f - length(motion - adjacentMotion) * 200.0f,
         0.2f);
-    const float temporalHistoryWeight =
-        depthAgreement * motionAgreement * 0.99f;
-    // ScreenInfo.x is the positive dispatch width in every valid invocation.
-    // Keep the complete stock temporal resource path in the bytecode while
-    // selecting current-frame AO only for this isolated runtime diagnostic.
     const float historyWeight =
-        ScreenInfo.x > 0.0f ? 0.0f : temporalHistoryWeight;
+        depthAgreement * motionAgreement * 0.99f;
     const float accumulatedAo = lerp(rawAo, history.x, historyWeight);
     const bool rejectDarkHistory = rawAo >= 0.95f && history.x < 0.7f;
 
