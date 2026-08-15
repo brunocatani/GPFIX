@@ -1,5 +1,6 @@
 #include "PCH.h"
 
+#include "fixes/WorldFrustumFix.h"
 #include "render/D3D11Probe.h"
 #include "runtime/VisualFeatureController.h"
 #include "support/Logger.h"
@@ -72,6 +73,14 @@ namespace
                 snapshot.reflectionCompositeReplacementAttempts,
                 snapshot.reflectionCompositeReplacementAccepted,
                 snapshot.reflectionCompositeStockFallbacks);
+            const auto frustum = gpfix::fixes::worldFrustumFixSnapshot();
+            gpfix::logging::info(
+                "GameDataReady world far-plane state: hook={}, enabled={}, mainCalls={}, extendedCalls={}, rejectedInputs={}.",
+                frustum.hookInstalled,
+                frustum.enabled,
+                frustum.mainCameraCalls,
+                frustum.extendedCalls,
+                frustum.rejectedInputs);
         }
     }
 }
@@ -158,7 +167,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; visual feature gates are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and bounded focus/directional-shadow identity capture active.");
+            "GPFIX load complete; visual feature gates and the guarded main-world far-plane experiment are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and bounded focus/directional-shadow identity capture active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());

@@ -25,6 +25,7 @@ namespace gpfix::runtime
         constexpr std::uintptr_t kImageSpaceManagerPointerRva = 0x068789E8;
         constexpr std::uintptr_t kSunbeamsAvailabilityRva = 0x0689AC94;
         constexpr std::uintptr_t kSaoEffectVtableRva = 0x030B8FD8;
+        std::atomic_bool extendedWorldFarPlane{ true };
 
         enum class PolicyField : std::uint8_t
         {
@@ -219,7 +220,7 @@ namespace gpfix::runtime
                             monitorMain(stopToken);
                         });
                     logging::info(
-                        "Visual gate controller started; GPFIX owns 8 requested gates and hot-reloads '{}' every 250 ms.",
+                        "Visual controller started; GPFIX owns 8 requested gates plus the main-world far-plane A/B and hot-reloads '{}' every 250 ms.",
                         configPath_.empty() ? "<unresolved>" :
                             configPath_.string());
                     return true;
@@ -398,7 +399,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX visual gates: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, extendedWorldFarPlane={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -406,7 +407,8 @@ namespace gpfix::runtime
                             activePolicy_.screenSpaceSubsurfaceScattering,
                             activePolicy_.lensFlare,
                             activePolicy_.focusShadows,
-                            activePolicy_.sunbeams);
+                            activePolicy_.sunbeams,
+                            activePolicy_.extendedWorldFarPlane);
                     }
                 } catch (const std::exception& error) {
                     publishRejection(error.what());
@@ -609,6 +611,9 @@ namespace gpfix::runtime
                     reinterpret_cast<std::uint8_t*>(
                         moduleBase_ + kSunbeamsAvailabilityRva),
                     policy.sunbeams);
+                extendedWorldFarPlane.store(
+                    policy.extendedWorldFarPlane,
+                    std::memory_order_release);
                 refreshSaoEffect(policy.sao);
             }
 
@@ -691,5 +696,10 @@ namespace gpfix::runtime
     bool startVisualFeatureController() noexcept
     {
         return VisualFeatureController::get().start();
+    }
+
+    bool extendedWorldFarPlaneEnabled() noexcept
+    {
+        return extendedWorldFarPlane.load(std::memory_order_acquire);
     }
 }

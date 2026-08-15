@@ -118,8 +118,8 @@ namespace gpfix::config
                     return reject(lineNumber, "empty key or value");
                 }
 
-                const auto managedSection =
-                    section == "vrdisplay" || section == "display";
+                const auto managedSection = section == "vrdisplay" ||
+                    section == "display" || section == "worldcamera";
                 if (!managedSection) {
                     continue;
                 }
@@ -157,8 +157,11 @@ namespace gpfix::config
                     } else if (key == "bvrallowfocusshadows") {
                         destination = &policy.focusShadows;
                     }
-                } else if (key == "busesunbeams") {
+                } else if (section == "display" && key == "busesunbeams") {
                     destination = &policy.sunbeams;
+                } else if (section == "worldcamera" &&
+                           key == "bextendedfarplane") {
+                    destination = &policy.extendedWorldFarPlane;
                 }
 
                 if (!destination) {
@@ -194,6 +197,12 @@ bVrAllowFocusShadows=0
 
 [Display]
 bUseSunbeams=1
+
+[WorldCamera]
+# Extends only the verified main-world camera from the stock ~50000-unit
+# planar far plane to 100000. Shadow, UI, scope, and reflection cameras are
+# left untouched. Save with 0/1 for a live headset A/B.
+bExtendedFarPlane=1
 )ini";
     }
 }

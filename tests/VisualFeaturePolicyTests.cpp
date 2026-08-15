@@ -24,6 +24,7 @@ namespace
         require(parsed.policy->lensFlare);
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
+        require(parsed.policy->extendedWorldFarPlane);
     }
 
     void testTemplateRoundTrips()
@@ -34,6 +35,7 @@ namespace
         require(parsed.policy->sao);
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
+        require(parsed.policy->extendedWorldFarPlane);
     }
 
     void testManagedValuesAreCaseInsensitiveAndLiveSwitchable()
@@ -49,6 +51,8 @@ bLensFlareVr=YES
 bVrAllowFocusShadows=true
 [DISPLAY]
 bUseSunbeams=0
+[WorldCamera]
+bExtendedFarPlane=off
 )ini";
         const auto parsed = gpfix::config::parseVisualFeaturePolicy(source);
         require(parsed.policy.has_value());
@@ -60,6 +64,7 @@ bUseSunbeams=0
         require(parsed.policy->lensFlare);
         require(parsed.policy->focusShadows);
         require(!parsed.policy->sunbeams);
+        require(!parsed.policy->extendedWorldFarPlane);
     }
 
     void testInvalidOrAmbiguousSaveIsRejectedTransactionally()
@@ -76,6 +81,11 @@ bUseSunbeams=0
         const auto unknown = gpfix::config::parseVisualFeaturePolicy(
             "[VRDisplay]\nbVrAllowMysteryEffect=1\n");
         require(!unknown.policy.has_value());
+
+        const auto invalidWorldCamera =
+            gpfix::config::parseVisualFeaturePolicy(
+                "[WorldCamera]\nbExtendedFarPlane=100000\n");
+        require(!invalidWorldCamera.policy.has_value());
     }
 
     void testUnrelatedSectionsRemainForwardCompatible()

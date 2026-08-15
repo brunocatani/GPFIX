@@ -8,6 +8,7 @@
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
+#include "fixes/WorldFrustumFix.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -1495,6 +1496,10 @@ namespace gpfix::render
             } else {
                 logging::critical(
                     "Focus-shadow native identity/hook gate failed; GPU capture remains available but producer/task correlation is disabled.");
+            }
+            if (!fixes::installWorldFrustumFix()) {
+                logging::critical(
+                    "Main-world far-plane identity/hook gate failed; the camera projection remains stock.");
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
