@@ -286,7 +286,7 @@ add_custom_target(VerifyDirectionalShadowFix ALL
     "-DDIRECTIONAL_SHADOW_FIX_SOURCE=${DIRECTIONAL_SHADOW_FIX_SOURCE}"
     "-DPROBE_SOURCE=${PROBE_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyDirectionalShadowFix.cmake"
-  COMMENT "Verifying exact directional-shadow cutoff diagnostic"
+  COMMENT "Verifying exact directional-shadow radial-fade diagnostic"
   VERBATIM)
 add_custom_target(VerifyReflectionCompositeIsolation ALL
   COMMAND "${CMAKE_COMMAND}"

@@ -13,7 +13,7 @@ namespace gpfix::fixes
     enum class DirectionalShadowReplacement : std::uint8_t
     {
         none,
-        finalCascadeCutoffDiagnostic,
+        radialDistanceFadeDiagnostic,
     };
 
     struct DirectionalShadowBytecodeSelection
@@ -52,7 +52,7 @@ namespace gpfix::fixes
             identity.dxbcChecksum == stockChecksum;
     }
 
-    [[nodiscard]] bool patchStockDirectionalShadowFinalCascadeCutoff(
+    [[nodiscard]] bool patchStockDirectionalShadowRadialDistanceFade(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept;
 

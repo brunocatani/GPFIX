@@ -1035,29 +1035,34 @@ namespace
     }
 
     [[nodiscard]] std::vector<std::byte>
-        makeDirectionalShadowPatchFixture(bool duplicateCutoff = false)
+        makeDirectionalShadowPatchFixture(bool duplicateFade = false)
     {
-        constexpr std::array<std::uint32_t, 11> stockCutoff{
-            0x08000031u,
-            0x00100042u,
-            0x00000006u,
-            0x0010001Au,
-            0x00000002u,
-            0x0020801Au,
-            0x00000002u,
-            0x0000000Cu,
-            0x0304001Fu,
-            0x0010002Au,
-            0x00000006u,
+        constexpr std::array<std::uint32_t, 16> stockFade{
+            0x07000000u,
+            0x00100082u,
+            0x00000000u,
+            0x0010003Au,
+            0x00000000u,
+            0x00004001u,
+            0xBF800000u,
+            0x09000032u,
+            0x00100082u,
+            0x00000000u,
+            0x0010003Au,
+            0x00000001u,
+            0x0010003Au,
+            0x00000000u,
+            0x00004001u,
+            0x3F800000u,
         };
         std::vector<std::uint32_t> shaderWords{
             0x00000050u,
             0,
         };
-        appendWords(shaderWords, stockCutoff);
+        appendWords(shaderWords, stockFade);
         shaderWords.push_back(0x01000015u);
-        if (duplicateCutoff) {
-            appendWords(shaderWords, stockCutoff);
+        if (duplicateFade) {
+            appendWords(shaderWords, stockFade);
             shaderWords.push_back(0x01000015u);
         }
         shaderWords.push_back(0x0100003Eu);
@@ -1092,12 +1097,12 @@ namespace
         return fixture;
     }
 
-    void testDirectionalShadowPatchBypassesOnlyTheFinalCutoff()
+    void testDirectionalShadowPatchBypassesOnlyTheRadialDistanceFade()
     {
         const auto fixture = makeDirectionalShadowPatchFixture();
         std::vector<std::byte> patched;
         require(
-            gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+            gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
                 fixture,
                 patched));
         require(patched.size() == fixture.size());
@@ -1105,11 +1110,14 @@ namespace
         constexpr std::size_t shaderOffset = 36;
         constexpr std::size_t sequenceOffset =
             shaderOffset + 8 + 2 * sizeof(std::uint32_t);
-        require(readU32(patched, sequenceOffset) == 0x08000031u);
-        require(readU32(patched, sequenceOffset + 28) == 0x0000000Cu);
-        require(readU32(patched, sequenceOffset + 32) == 0x0304001Fu);
-        require(readU32(patched, sequenceOffset + 36) == 0x00004001u);
-        require(readU32(patched, sequenceOffset + 40) == 0x3F800000u);
+        require(readU32(patched, sequenceOffset) == 0x07000038u);
+        require(readU32(patched, sequenceOffset + 24) == 0x3F800000u);
+        require(readU32(patched, sequenceOffset + 28) == 0x09000032u);
+        require(readU32(patched, sequenceOffset + 40) == 0x00004001u);
+        require(readU32(patched, sequenceOffset + 44) == 0x00000000u);
+        require(readU32(patched, sequenceOffset + 48) == 0x0010003Au);
+        require(readU32(patched, sequenceOffset + 56) == 0x0010003Au);
+        require(readU32(patched, sequenceOffset + 60) == 0x00000000u);
 
         const auto originalChecksum = std::array<std::byte, 16>{
             patched[4], patched[5], patched[6], patched[7],
@@ -1126,22 +1134,22 @@ namespace
 
         std::vector<std::byte> rejected;
         require(
-            !gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+            !gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
                 patched,
                 rejected));
         require(rejected.empty());
 
         auto corrupted = fixture;
-        corrupted[sequenceOffset + 36] ^= std::byte{ 1 };
+        corrupted[sequenceOffset + 40] ^= std::byte{ 1 };
         require(
-            !gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+            !gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
                 corrupted,
                 rejected));
         require(rejected.empty());
 
         const auto duplicate = makeDirectionalShadowPatchFixture(true);
         require(
-            !gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+            !gpfix::fixes::patchStockDirectionalShadowRadialDistanceFade(
                 duplicate,
                 rejected));
         require(rejected.empty());
@@ -1164,6 +1172,6 @@ int main()
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();
-    testDirectionalShadowPatchBypassesOnlyTheFinalCutoff();
+    testDirectionalShadowPatchBypassesOnlyTheRadialDistanceFade();
     return 0;
 }

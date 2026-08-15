@@ -17,42 +17,54 @@ namespace gpfix::fixes
         constexpr std::uint32_t kShexTag = 0x58454853u;
         constexpr std::uint32_t kShdrTag = 0x52444853u;
 
-        // Exact stock context at SHEX word 4971 in the accepted 26,152-byte
-        // FO4VR directional-light shader:
-        //   lt r6.z, r2.y, cb2[12].y
-        //   if_nz r6.z
-        constexpr std::array<std::uint32_t, 11> kStockFinalCascadeCutoff{
-            0x08000031u,
-            0x00100042u,
-            0x00000006u,
-            0x0010001Au,
-            0x00000002u,
-            0x0020801Au,
-            0x00000002u,
-            0x0000000Cu,
-            0x0304001Fu,
-            0x0010002Au,
-            0x00000006u,
+        // Exact unique suffix of the stock radial/distance fade at SHEX word
+        // 5386 in the accepted 26,152-byte FO4VR directional-light shader:
+        //   add r0.w, r0.w, l(-1.0)
+        //   mad r0.w, r1.w, r0.w, l(1.0)
+        // The incoming r0.w is the fully evaluated cascade-shadow result and
+        // r1.w is the high-power radial confidence term.
+        constexpr std::array<std::uint32_t, 16> kStockRadialDistanceFade{
+            0x07000000u,
+            0x00100082u,
+            0x00000000u,
+            0x0010003Au,
+            0x00000000u,
+            0x00004001u,
+            0xBF800000u,
+            0x09000032u,
+            0x00100082u,
+            0x00000000u,
+            0x0010003Au,
+            0x00000001u,
+            0x0010003Au,
+            0x00000000u,
+            0x00004001u,
+            0x3F800000u,
         };
 
-        // Preserve the comparison and every nested instruction, but make the
-        // immediately following IF predicate true. This isolates the VR-only
-        // cutoff without depending on live constant units or changing PCF,
-        // cascade overlap, radial fade, atlas coverage, or control-flow shape.
-        constexpr std::array<std::uint32_t, 11>
-            kFinalCascadeCutoffBypassed{
-                0x08000031u,
-                0x00100042u,
-                0x00000006u,
-                0x0010001Au,
-                0x00000002u,
-                0x0020801Au,
-                0x00000002u,
-                0x0000000Cu,
-                0x0304001Fu,
-                0x00004001u,
-                0x3F800000u,
-            };
+        // Preserve all cascade selection, PCF, split blending, and distance
+        // calculations. The MUL copies the pre-fade shadow value without the
+        // fractional round trip of (shadow - 1) + 1, and the following MAD
+        // publishes that value while preserving the instruction shape. The
+        // computed r1.w is overwritten before its next read.
+        constexpr std::array<std::uint32_t, 16> kRadialDistanceFadeBypassed{
+            0x07000038u,
+            0x00100082u,
+            0x00000000u,
+            0x0010003Au,
+            0x00000000u,
+            0x00004001u,
+            0x3F800000u,
+            0x09000032u,
+            0x00100082u,
+            0x00000000u,
+            0x00004001u,
+            0x00000000u,
+            0x0010003Au,
+            0x00000000u,
+            0x0010003Au,
+            0x00000000u,
+        };
 
         [[nodiscard]] bool readU32(
             std::span<const std::byte> bytes,
@@ -190,7 +202,7 @@ namespace gpfix::fixes
         }
     }
 
-    bool patchStockDirectionalShadowFinalCascadeCutoff(
+    bool patchStockDirectionalShadowRadialDistanceFade(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept
     {
@@ -199,11 +211,11 @@ namespace gpfix::fixes
         if (!shaderChunk) {
             return false;
         }
-        const auto cutoffOffset = findUniqueSequence(
+        const auto fadeOffset = findUniqueSequence(
             stockBytecode,
             *shaderChunk,
-            kStockFinalCascadeCutoff);
-        if (!cutoffOffset) {
+            kStockRadialDistanceFade);
+        if (!fadeOffset) {
             return false;
         }
 
@@ -212,19 +224,17 @@ namespace gpfix::fixes
             stockBytecode.end(),
         };
         auto candidateBytes = std::span<std::byte>{ candidate };
-        constexpr std::size_t predicateOperandIndex = 9;
-        constexpr std::size_t predicateValueIndex = 10;
-        if (!writeU32(
-                candidateBytes,
-                *cutoffOffset +
-                    predicateOperandIndex * sizeof(std::uint32_t),
-                kFinalCascadeCutoffBypassed[predicateOperandIndex]) ||
-            !writeU32(
-                candidateBytes,
-                *cutoffOffset +
-                    predicateValueIndex * sizeof(std::uint32_t),
-                kFinalCascadeCutoffBypassed[predicateValueIndex]) ||
-            !recomputeDxbcChecksum(candidateBytes)) {
+        for (std::size_t index = 0;
+             index < kRadialDistanceFadeBypassed.size();
+             ++index) {
+            if (!writeU32(
+                    candidateBytes,
+                    *fadeOffset + index * sizeof(std::uint32_t),
+                    kRadialDistanceFadeBypassed[index])) {
+                return false;
+            }
+        }
+        if (!recomputeDxbcChecksum(candidateBytes)) {
             return false;
         }
 
@@ -233,14 +243,14 @@ namespace gpfix::fixes
             findUniqueSequence(
                 candidate,
                 *patchedChunk,
-                kFinalCascadeCutoffBypassed) :
+                kRadialDistanceFadeBypassed) :
             std::nullopt;
         if (!patchedChunk || patchedChunk->wordCount != shaderChunk->wordCount ||
             candidate.size() != stockBytecode.size() || !patchedOffset ||
             findUniqueSequence(
                 candidate,
                 *patchedChunk,
-                kStockFinalCascadeCutoff)) {
+                kStockRadialDistanceFade)) {
             return false;
         }
 
@@ -269,20 +279,20 @@ namespace gpfix::fixes
             static_cast<const std::byte*>(bytecode),
             bytecodeLength,
         };
-        if (!patchStockDirectionalShadowFinalCascadeCutoff(
+        if (!patchStockDirectionalShadowRadialDistanceFade(
                 stockBytes,
                 patchStorage)) {
             return {
                 bytecode,
                 bytecodeLength,
-                DirectionalShadowReplacement::finalCascadeCutoffDiagnostic,
+                DirectionalShadowReplacement::radialDistanceFadeDiagnostic,
                 false,
             };
         }
         return {
             patchStorage.data(),
             patchStorage.size(),
-            DirectionalShadowReplacement::finalCascadeCutoffDiagnostic,
+            DirectionalShadowReplacement::radialDistanceFadeDiagnostic,
             true,
         };
     }

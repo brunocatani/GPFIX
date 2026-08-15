@@ -13,7 +13,7 @@ function(gpfix_verify_directional_shadow_fix
       "0xB090D8E6E0DAC43F"
       "stockSize = 26152"
       "0x87072812"
-      "finalCascadeCutoffDiagnostic"
+      "radialDistanceFadeDiagnostic"
       "isStockDirectionalShadowPixel")
     string(FIND "${fix_header}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -24,9 +24,10 @@ function(gpfix_verify_directional_shadow_fix
 
   file(READ "${source_path}" fix_source)
   foreach(required_text IN ITEMS
-      "kStockFinalCascadeCutoff"
-      "kFinalCascadeCutoffBypassed"
-      "0x0010002A"
+      "kStockRadialDistanceFade"
+      "kRadialDistanceFadeBypassed"
+      "0x07000038"
+      "0xBF800000"
       "0x00004001"
       "0x3F800000"
       "findUniqueSequence"
