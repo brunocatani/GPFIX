@@ -53,6 +53,10 @@ set(DIRECTIONAL_SHADOW_CAPTURE_HEADER
   "${SOURCE_DIR}/diagnostics/DirectionalShadowCapture.h")
 set(DIRECTIONAL_SHADOW_CAPTURE_SOURCE
   "${SOURCE_DIR}/diagnostics/DirectionalShadowCapture.cpp")
+set(DIRECTIONAL_SHADOW_FIX_HEADER
+  "${SOURCE_DIR}/fixes/DirectionalShadowFix.h")
+set(DIRECTIONAL_SHADOW_FIX_SOURCE
+  "${SOURCE_DIR}/fixes/DirectionalShadowFix.cpp")
 set(SSLR_RAYTRACE_PATCH_SOURCE
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.cpp")
 set(SSLR_FIX_HEADER "${SOURCE_DIR}/fixes/SslrFix.h")
@@ -192,6 +196,11 @@ gpfix_verify_directional_shadow_capture(
   "${DIRECTIONAL_SHADOW_CAPTURE_HEADER}"
   "${DIRECTIONAL_SHADOW_CAPTURE_SOURCE}"
   "${PROBE_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyDirectionalShadowFix.cmake")
+gpfix_verify_directional_shadow_fix(
+  "${DIRECTIONAL_SHADOW_FIX_HEADER}"
+  "${DIRECTIONAL_SHADOW_FIX_SOURCE}"
+  "${PROBE_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake")
 gpfix_verify_reflection_composite_isolation(
   "${REFLECTION_COMPOSITE_FIX_HEADER}"
@@ -223,6 +232,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SAO_FIX_SOURCE}"
   "${DIRECTIONAL_SHADOW_CAPTURE_HEADER}"
   "${DIRECTIONAL_SHADOW_CAPTURE_SOURCE}"
+  "${DIRECTIONAL_SHADOW_FIX_HEADER}"
+  "${DIRECTIONAL_SHADOW_FIX_SOURCE}"
   "${SSLR_RAYTRACE_PATCH_SOURCE}"
   "${SAO_BLUR_SHADER_SOURCE}"
   "${SAO_RAW_SHADER_SOURCE}"
@@ -250,6 +261,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySslrPrepassShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
   "${ROOT_DIR}/cmake/VerifyDirectionalShadowCapture.cmake"
+  "${ROOT_DIR}/cmake/VerifyDirectionalShadowFix.cmake"
   "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
   "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake"
   "${ROOT_DIR}/cmake/VerifyFocusShadowCapture.cmake")
@@ -287,6 +299,14 @@ add_custom_target(VerifyDirectionalShadowCapture ALL
     "-DPROBE_SOURCE=${PROBE_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyDirectionalShadowCapture.cmake"
   COMMENT "Verifying bounded stock directional-shadow capture"
+  VERBATIM)
+add_custom_target(VerifyDirectionalShadowFix ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DDIRECTIONAL_SHADOW_FIX_HEADER=${DIRECTIONAL_SHADOW_FIX_HEADER}"
+    "-DDIRECTIONAL_SHADOW_FIX_SOURCE=${DIRECTIONAL_SHADOW_FIX_SOURCE}"
+    "-DPROBE_SOURCE=${PROBE_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyDirectionalShadowFix.cmake"
+  COMMENT "Verifying active directional-shadow cutoff diagnostic"
   VERBATIM)
 add_custom_target(VerifyReflectionCompositeIsolation ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -349,6 +369,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/fixes/SaoFix.h"
   "${DIRECTIONAL_SHADOW_CAPTURE_SOURCE}"
   "${DIRECTIONAL_SHADOW_CAPTURE_HEADER}"
+  "${DIRECTIONAL_SHADOW_FIX_SOURCE}"
+  "${DIRECTIONAL_SHADOW_FIX_HEADER}"
   "${REFLECTION_COMPOSITE_FIX_SOURCE}"
   "${REFLECTION_COMPOSITE_FIX_HEADER}"
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
@@ -373,6 +395,7 @@ add_library(${PROJECT_NAME} SHARED
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
   VerifySslrProductionMode VerifyDirectionalShadowCapture
+  VerifyDirectionalShadowFix
   VerifyReflectionCompositeIsolation
   VerifyVisualFeatureContract VerifyFocusShadowCapture)
 add_dependencies(${PROJECT_NAME} VerifyFocusShadowResourceFix)
@@ -440,6 +463,7 @@ if(BUILD_GPFIX_TESTS)
   add_executable(GPFIXShaderCatalogTests
     "${ROOT_DIR}/tests/ShaderCatalogTests.cpp"
     "${CATALOG_SOURCE}"
+    "${DIRECTIONAL_SHADOW_FIX_SOURCE}"
     "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
     "${SSLR_RAYTRACE_PATCH_SOURCE}")
   target_compile_features(GPFIXShaderCatalogTests PRIVATE cxx_std_23)
@@ -468,6 +492,17 @@ if(BUILD_GPFIX_TESTS)
   target_include_directories(
     GPFIXReflectionCompositePatchTool PRIVATE "${SOURCE_DIR}")
   target_compile_options(GPFIXReflectionCompositePatchTool PRIVATE
+    /sdl /utf-8 /permissive- /W4)
+
+  add_executable(GPFIXDirectionalShadowPatchTool
+    "${ROOT_DIR}/tests/DirectionalShadowPatchTool.cpp"
+    "${CATALOG_SOURCE}"
+    "${DIRECTIONAL_SHADOW_FIX_SOURCE}")
+  target_compile_features(
+    GPFIXDirectionalShadowPatchTool PRIVATE cxx_std_23)
+  target_include_directories(
+    GPFIXDirectionalShadowPatchTool PRIVATE "${SOURCE_DIR}")
+  target_compile_options(GPFIXDirectionalShadowPatchTool PRIVATE
     /sdl /utf-8 /permissive- /W4)
 
 endif()

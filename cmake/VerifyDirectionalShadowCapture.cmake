@@ -85,14 +85,12 @@ function(gpfix_verify_directional_shadow_capture
     endif()
   endforeach()
   foreach(forbidden_text IN ITEMS
-      "selectDirectionalShadowPixelShader"
-      "directionalShadowReplacementAttempts"
-      "directionalShadowReplacementAccepted"
-      "directionalShadowStockFallbacks")
+      "0xB090D8E6E0DAC43F"
+      "26152")
     string(FIND "${probe_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "Disproved directional-shadow patch path remains: '${forbidden_text}'")
+        "Inactive directional-shadow identity remains in probe: '${forbidden_text}'")
     endif()
   endforeach()
 endfunction()

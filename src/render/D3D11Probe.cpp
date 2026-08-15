@@ -5,6 +5,7 @@
 #include "diagnostics/DirectionalShadowCapture.h"
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/DirectionalShadowFix.h"
 #include "fixes/FocusShadowResourceFix.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
@@ -163,6 +164,9 @@ namespace gpfix::render
         std::atomic_uint64_t sslrRaytraceReplacementAttempts{};
         std::atomic_uint64_t sslrRaytraceReplacementAccepted{};
         std::atomic_uint64_t sslrRaytraceStockFallbacks{};
+        std::atomic_uint64_t directionalShadowReplacementAttempts{};
+        std::atomic_uint64_t directionalShadowReplacementAccepted{};
+        std::atomic_uint64_t directionalShadowStockFallbacks{};
         std::atomic_uint64_t reflectionCompositeReplacementAttempts{};
         std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
@@ -951,6 +955,20 @@ namespace gpfix::render
                 bytecode,
                 bytecodeLength,
                 patchStorage);
+            auto directionalShadowSelection =
+                fixes::DirectionalShadowBytecodeSelection{
+                    bytecode,
+                    bytecodeLength,
+                    fixes::DirectionalShadowReplacement::none,
+                    false,
+                };
+            if (!sslrSelection.targeted()) {
+                directionalShadowSelection =
+                    fixes::selectDirectionalShadowPixelShader(
+                        bytecode,
+                        bytecodeLength,
+                        patchStorage);
+            }
             auto compositeSelection =
                 fixes::ReflectionCompositeBytecodeSelection{
                     bytecode,
@@ -958,7 +976,8 @@ namespace gpfix::render
                     fixes::ReflectionCompositeReplacement::none,
                     false,
                 };
-            if (!sslrSelection.targeted()) {
+            if (!sslrSelection.targeted() &&
+                !directionalShadowSelection.targeted()) {
                 compositeSelection =
                     fixes::selectReflectionCompositePixelShader(
                         bytecode,
@@ -971,13 +990,20 @@ namespace gpfix::render
                 replacementCounters.attempts->fetch_add(
                     1, std::memory_order_relaxed);
             }
+            if (directionalShadowSelection.targeted()) {
+                directionalShadowReplacementAttempts.fetch_add(
+                    1, std::memory_order_relaxed);
+            }
             if (compositeSelection.targeted()) {
                 reflectionCompositeReplacementAttempts.fetch_add(
                     1, std::memory_order_relaxed);
             }
             auto selectedBytecode = sslrSelection.data;
             auto selectedBytecodeLength = sslrSelection.size;
-            if (compositeSelection.targeted()) {
+            if (directionalShadowSelection.targeted()) {
+                selectedBytecode = directionalShadowSelection.data;
+                selectedBytecodeLength = directionalShadowSelection.size;
+            } else if (compositeSelection.targeted()) {
                 selectedBytecode = compositeSelection.data;
                 selectedBytecodeLength = compositeSelection.size;
             }
@@ -1005,6 +1031,25 @@ namespace gpfix::render
                 }
             } else if (sslrSelection.targeted()) {
                 replacementCounters.fallbacks->fetch_add(
+                    1, std::memory_order_relaxed);
+            } else if (directionalShadowSelection.replaced()) {
+                if (SUCCEEDED(result)) {
+                    directionalShadowReplacementAccepted.fetch_add(
+                        1, std::memory_order_relaxed);
+                } else {
+                    directionalShadowStockFallbacks.fetch_add(
+                        1, std::memory_order_relaxed);
+                    selectedBytecode = bytecode;
+                    selectedBytecodeLength = bytecodeLength;
+                    result = originalCreatePixelShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        shader);
+                }
+            } else if (directionalShadowSelection.targeted()) {
+                directionalShadowStockFallbacks.fetch_add(
                     1, std::memory_order_relaxed);
             } else if (compositeSelection.replaced()) {
                 if (SUCCEEDED(result)) {
@@ -2377,6 +2422,15 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .sslrRaytraceStockFallbacks =
                 sslrRaytraceStockFallbacks.load(
+                    std::memory_order_relaxed),
+            .directionalShadowReplacementAttempts =
+                directionalShadowReplacementAttempts.load(
+                    std::memory_order_relaxed),
+            .directionalShadowReplacementAccepted =
+                directionalShadowReplacementAccepted.load(
+                    std::memory_order_relaxed),
+            .directionalShadowStockFallbacks =
+                directionalShadowStockFallbacks.load(
                     std::memory_order_relaxed),
             .reflectionCompositeReplacementAttempts =
                 reflectionCompositeReplacementAttempts.load(

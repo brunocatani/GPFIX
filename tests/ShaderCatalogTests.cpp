@@ -1,6 +1,7 @@
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/DirectionalShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
+#include "fixes/DirectionalShadowFix.h"
 #include "fixes/DxbcChecksum.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/ReflectionCompositePatch.h"
@@ -1034,6 +1035,119 @@ namespace
         require(rejected.empty());
     }
 
+    [[nodiscard]] std::vector<std::byte>
+        makeDirectionalShadowPatchFixture(bool duplicateCutoff = false)
+    {
+        constexpr std::array<std::uint32_t, 11> stockCutoff{
+            0x08000031u,
+            0x00100042u,
+            0x00000006u,
+            0x0010001Au,
+            0x00000002u,
+            0x0020801Au,
+            0x00000002u,
+            0x0000000Cu,
+            0x0304001Fu,
+            0x0010002Au,
+            0x00000006u,
+        };
+        std::vector<std::uint32_t> shaderWords{
+            0x00000050u,
+            0,
+        };
+        appendWords(shaderWords, stockCutoff);
+        shaderWords.push_back(0x01000015u);
+        if (duplicateCutoff) {
+            appendWords(shaderWords, stockCutoff);
+            shaderWords.push_back(0x01000015u);
+        }
+        shaderWords.push_back(0x0100003Eu);
+        shaderWords[1] = static_cast<std::uint32_t>(shaderWords.size());
+
+        constexpr std::size_t chunkCount = 1;
+        constexpr std::size_t headerSize =
+            32 + chunkCount * sizeof(std::uint32_t);
+        const auto shaderSize =
+            shaderWords.size() * sizeof(std::uint32_t);
+        const auto shaderOffset = headerSize;
+        const auto totalSize = shaderOffset + 8 + shaderSize;
+        std::vector<std::byte> fixture(totalSize);
+        fixture[0] = std::byte{ 'D' };
+        fixture[1] = std::byte{ 'X' };
+        fixture[2] = std::byte{ 'B' };
+        fixture[3] = std::byte{ 'C' };
+        writeU32(fixture, 20, 1);
+        writeU32(fixture, 24, static_cast<std::uint32_t>(totalSize));
+        writeU32(fixture, 28, chunkCount);
+        writeU32(fixture, 32, static_cast<std::uint32_t>(shaderOffset));
+        writeU32(fixture, shaderOffset, 0x58454853u);
+        writeU32(
+            fixture,
+            shaderOffset + 4,
+            static_cast<std::uint32_t>(shaderSize));
+        std::memcpy(
+            fixture.data() + shaderOffset + 8,
+            shaderWords.data(),
+            shaderSize);
+        require(gpfix::fixes::recomputeDxbcChecksum(fixture));
+        return fixture;
+    }
+
+    void testDirectionalShadowPatchBypassesOnlyTheActiveFinalCutoff()
+    {
+        const auto fixture = makeDirectionalShadowPatchFixture();
+        std::vector<std::byte> patched;
+        require(
+            gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+                fixture,
+                patched));
+        require(patched.size() == fixture.size());
+
+        constexpr std::size_t shaderOffset = 36;
+        constexpr std::size_t sequenceOffset =
+            shaderOffset + 8 + 2 * sizeof(std::uint32_t);
+        require(readU32(patched, sequenceOffset) == 0x08000031u);
+        require(readU32(patched, sequenceOffset + 28) == 0x0000000Cu);
+        require(readU32(patched, sequenceOffset + 32) == 0x0304001Fu);
+        require(readU32(patched, sequenceOffset + 36) == 0x00004001u);
+        require(readU32(patched, sequenceOffset + 40) == 0x3F800000u);
+
+        const auto originalChecksum = std::array<std::byte, 16>{
+            patched[4], patched[5], patched[6], patched[7],
+            patched[8], patched[9], patched[10], patched[11],
+            patched[12], patched[13], patched[14], patched[15],
+            patched[16], patched[17], patched[18], patched[19],
+        };
+        auto checksumCopy = patched;
+        require(gpfix::fixes::recomputeDxbcChecksum(checksumCopy));
+        require(std::equal(
+            originalChecksum.begin(),
+            originalChecksum.end(),
+            checksumCopy.begin() + 4));
+
+        std::vector<std::byte> rejected;
+        require(
+            !gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+                patched,
+                rejected));
+        require(rejected.empty());
+
+        auto corrupted = fixture;
+        corrupted[sequenceOffset + 36] ^= std::byte{ 1 };
+        require(
+            !gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+                corrupted,
+                rejected));
+        require(rejected.empty());
+
+        const auto duplicate = makeDirectionalShadowPatchFixture(true);
+        require(
+            !gpfix::fixes::patchStockDirectionalShadowFinalCascadeCutoff(
+                duplicate,
+                rejected));
+        require(rejected.empty());
+    }
+
 }
 
 int main()
@@ -1052,5 +1166,6 @@ int main()
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();
+    testDirectionalShadowPatchBypassesOnlyTheActiveFinalCutoff();
     return 0;
 }
