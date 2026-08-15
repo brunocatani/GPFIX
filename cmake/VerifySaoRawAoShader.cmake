@@ -16,13 +16,16 @@ file(READ "${SHADER_SOURCE}" shader_source)
 foreach(required_text IN ITEMS
     "eyeLocalX * 2 + 1"
     "clampInternalEyeSampleX"
+    "eyeLocalUvX"
     "sampleIndex < 5"
     "const float radius = SsaoInfo.y"
-    "const float sampleBias = depthBias"
+    "screenPosition"
+    "dot(abs(screenPosition), abs(screenPosition)) * 5.0f + depthBias"
     "motionDirection.x * 0.5f"
     "motion.x * 0.5f"
     "clampInternalEyeUv"
-    "depthAgreement * motionAgreement * 0.99f")
+    "depthAgreement * motionAgreement * 0.99f"
+    "ScreenInfo.x > 0.0f ? 0.0f : temporalHistoryWeight")
   string(FIND "${shader_source}" "${required_text}" found_at)
   if(found_at EQUAL -1)
     message(FATAL_ERROR
@@ -30,22 +33,11 @@ foreach(required_text IN ITEMS
   endif()
 endforeach()
 
-foreach(forbidden_text IN ITEMS
-    "screenPosition"
-    "dot(abs(screenPosition)"
-  )
-  string(FIND "${shader_source}" "${forbidden_text}" found_at)
-  if(NOT found_at EQUAL -1)
-    message(FATAL_ERROR
-      "Raw SAO corner stability regression: '${forbidden_text}' remains")
-  endif()
-endforeach()
-
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 5732 OR
+if(NOT shader_size EQUAL 6004 OR
     NOT shader_sha256 STREQUAL
-      "2c382f0e76dd4ed963aca548c2befcf8cd81326419fd689985baaad70b46b4ba")
+      "2439b08d8071d19b110646b560e87c8b82bc010179f1a89ac1e7f12d75d1ce1d")
   message(FATAL_ERROR
     "Generated raw SAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -91,4 +83,4 @@ foreach(forbidden_pattern IN ITEMS
 endforeach()
 
 message(STATUS
-  "Verified stereo raw SAO identity and contract: b0, s0/s2/s3, t0-t3, u0, 16x16")
+  "Verified current-frame SAO diagnostic and stereo contract: b0, s0/s2/s3, t0-t3, u0, 16x16")

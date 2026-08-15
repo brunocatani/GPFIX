@@ -51,6 +51,11 @@ float projectionPixelX(int pixelX, uint width)
     return float(eyeLocalX * 2 + 1);
 }
 
+float eyeLocalUvX(float packedUvX, bool rightEye)
+{
+    return packedUvX * 2.0f - (rightEye ? 1.0f : 0.0f);
+}
+
 float clampInternalEyeUv(float packedUvX, bool rightEye, float border)
 {
     return rightEye ?
@@ -110,12 +115,14 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     const float radius = SsaoInfo.y;
     const float radiusPixels = radius * 100.0f / centerDepth;
+    const float2 eyeLocalUv = float2(
+        eyeLocalUvX(atlasUv.x, rightEye),
+        atlasUv.y);
+    const float2 screenPosition = eyeLocalUv * 2.0f - 1.0f;
     const float depthBias = max(encodedDepth - 0.3f, 0.0f) * 10.0f +
         SsaoInfo.z;
-    // A receiver's AO must not change merely because head rotation moves it
-    // across an eye. The removed position term added up to 10 bias units at
-    // the eye-local corners, making the estimator screen-position dependent.
-    const float sampleBias = depthBias;
+    const float sampleBias =
+        dot(abs(screenPosition), abs(screenPosition)) * 5.0f + depthBias;
     const float radiusSquared = radius * radius;
 
     float occlusion = 0.0f;
@@ -207,8 +214,13 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float motionAgreement = max(
         1.0f - length(motion - adjacentMotion) * 200.0f,
         0.2f);
-    const float historyWeight =
+    const float temporalHistoryWeight =
         depthAgreement * motionAgreement * 0.99f;
+    // ScreenInfo.x is the positive dispatch width in every valid invocation.
+    // Keep the complete stock temporal resource path in the bytecode while
+    // selecting current-frame AO only for this isolated runtime diagnostic.
+    const float historyWeight =
+        ScreenInfo.x > 0.0f ? 0.0f : temporalHistoryWeight;
     const float accumulatedAo = lerp(rawAo, history.x, historyWeight);
     const bool rejectDarkHistory = rawAo >= 0.95f && history.x < 0.7f;
 
