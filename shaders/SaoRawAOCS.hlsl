@@ -96,10 +96,11 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         depthFloor * (1.0f / 256.0f),
         scaledDepth - depthFloor);
 
-    // Keep the native frame/depth seed but remove the screen-pixel hash. This
-    // isolates sample-pattern crawling when a receiver moves across pixels.
-    const float rotationSeed =
-        encodedDepth <= 0.5f ? SsaoInfo.x : 0.0f;
+    uint randomSeed = dispatchThreadId.x * 3u;
+    randomSeed ^= dispatchThreadId.y * (dispatchThreadId.x + 1u);
+    randomSeed *= 10u;
+    const float rotationSeed = float(randomSeed) +
+        (encodedDepth <= 0.5f ? SsaoInfo.x : 0.0f);
 
     float2 encodedNormal = Normals.Load(
         int3(int2(dispatchThreadId.xy) * 2, 0)).xy;

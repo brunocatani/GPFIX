@@ -19,14 +19,10 @@ foreach(required_text IN ITEMS
     "eyeLocalUvX"
     "sampleIndex < 5"
     "const float radius = SsaoInfo.y"
-    "screenPosition"
-    "dot(abs(screenPosition), abs(screenPosition)) * 5.0f + depthBias"
     "motionDirection.x * 0.5f"
     "motion.x * 0.5f"
     "clampInternalEyeUv"
-    "depthAgreement * motionAgreement * 0.99f"
-    "const float rotationSeed ="
-    "encodedDepth <= 0.5f ? SsaoInfo.x : 0.0f")
+    "depthAgreement * motionAgreement * 0.99f")
   string(FIND "${shader_source}" "${required_text}" found_at)
   if(found_at EQUAL -1)
     message(FATAL_ERROR
@@ -34,23 +30,11 @@ foreach(required_text IN ITEMS
   endif()
 endforeach()
 
-foreach(forbidden_text IN ITEMS
-    "randomSeed"
-    "dispatchThreadId.x * 3u"
-    "dispatchThreadId.y * (dispatchThreadId.x + 1u)"
-    "float(randomSeed)")
-  string(FIND "${shader_source}" "${forbidden_text}" found_at)
-  if(NOT found_at EQUAL -1)
-    message(FATAL_ERROR
-      "Raw SAO spatial-seed diagnostic regression: '${forbidden_text}' remains")
-  endif()
-endforeach()
-
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 5748 OR
+if(NOT shader_size EQUAL 5936 OR
     NOT shader_sha256 STREQUAL
-      "5fd09b1a2745d6f0028d7c7044e78dab12ecc31c7e28d306fde8fc245a6f348c")
+      "5a0373b4ac810c4abc392d3887d4bb916a798de6aa63bff140a9d0f49e6a53ee")
   message(FATAL_ERROR
     "Generated raw SAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -96,4 +80,4 @@ foreach(forbidden_pattern IN ITEMS
 endforeach()
 
 message(STATUS
-  "Verified stable-spatial-seed SAO diagnostic and stereo contract: b0, s0/s2/s3, t0-t3, u0, 16x16")
+  "Verified stereo raw SAO identity and contract: b0, s0/s2/s3, t0-t3, u0, 16x16")
