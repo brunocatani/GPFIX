@@ -2,10 +2,8 @@
 
 #include "render/D3D11Probe.h"
 
-#include "diagnostics/DirectionalShadowCapture.h"
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
-#include "fixes/DirectionalShadowFix.h"
 #include "fixes/FocusShadowResourceFix.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
@@ -164,13 +162,9 @@ namespace gpfix::render
         std::atomic_uint64_t sslrRaytraceReplacementAttempts{};
         std::atomic_uint64_t sslrRaytraceReplacementAccepted{};
         std::atomic_uint64_t sslrRaytraceStockFallbacks{};
-        std::atomic_uint64_t directionalShadowReplacementAttempts{};
-        std::atomic_uint64_t directionalShadowReplacementAccepted{};
-        std::atomic_uint64_t directionalShadowStockFallbacks{};
         std::atomic_uint64_t reflectionCompositeReplacementAttempts{};
         std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
-        std::atomic_bool directionalShadowCaptureReported{};
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
@@ -843,10 +837,6 @@ namespace gpfix::render
                     draw,
                     vertexShader);
             }
-            if (diagnostics::isStockDirectionalShadowPixel(record->identity) &&
-                diagnostics::directionalShadowCaptureNeedsDraw()) {
-                diagnostics::advanceDirectionalShadowCapture(context);
-            }
             std::uint8_t expected{};
             if (record->captureState.compare_exchange_strong(
                     expected,
@@ -955,20 +945,6 @@ namespace gpfix::render
                 bytecode,
                 bytecodeLength,
                 patchStorage);
-            auto directionalShadowSelection =
-                fixes::DirectionalShadowBytecodeSelection{
-                    bytecode,
-                    bytecodeLength,
-                    fixes::DirectionalShadowReplacement::none,
-                    false,
-                };
-            if (!sslrSelection.targeted()) {
-                directionalShadowSelection =
-                    fixes::selectDirectionalShadowPixelShader(
-                        bytecode,
-                        bytecodeLength,
-                        patchStorage);
-            }
             auto compositeSelection =
                 fixes::ReflectionCompositeBytecodeSelection{
                     bytecode,
@@ -976,8 +952,7 @@ namespace gpfix::render
                     fixes::ReflectionCompositeReplacement::none,
                     false,
                 };
-            if (!sslrSelection.targeted() &&
-                !directionalShadowSelection.targeted()) {
+            if (!sslrSelection.targeted()) {
                 compositeSelection =
                     fixes::selectReflectionCompositePixelShader(
                         bytecode,
@@ -990,20 +965,13 @@ namespace gpfix::render
                 replacementCounters.attempts->fetch_add(
                     1, std::memory_order_relaxed);
             }
-            if (directionalShadowSelection.targeted()) {
-                directionalShadowReplacementAttempts.fetch_add(
-                    1, std::memory_order_relaxed);
-            }
             if (compositeSelection.targeted()) {
                 reflectionCompositeReplacementAttempts.fetch_add(
                     1, std::memory_order_relaxed);
             }
             auto selectedBytecode = sslrSelection.data;
             auto selectedBytecodeLength = sslrSelection.size;
-            if (directionalShadowSelection.targeted()) {
-                selectedBytecode = directionalShadowSelection.data;
-                selectedBytecodeLength = directionalShadowSelection.size;
-            } else if (compositeSelection.targeted()) {
+            if (compositeSelection.targeted()) {
                 selectedBytecode = compositeSelection.data;
                 selectedBytecodeLength = compositeSelection.size;
             }
@@ -1031,25 +999,6 @@ namespace gpfix::render
                 }
             } else if (sslrSelection.targeted()) {
                 replacementCounters.fallbacks->fetch_add(
-                    1, std::memory_order_relaxed);
-            } else if (directionalShadowSelection.replaced()) {
-                if (SUCCEEDED(result)) {
-                    directionalShadowReplacementAccepted.fetch_add(
-                        1, std::memory_order_relaxed);
-                } else {
-                    directionalShadowStockFallbacks.fetch_add(
-                        1, std::memory_order_relaxed);
-                    selectedBytecode = bytecode;
-                    selectedBytecodeLength = bytecodeLength;
-                    result = originalCreatePixelShader(
-                        device,
-                        bytecode,
-                        bytecodeLength,
-                        linkage,
-                        shader);
-                }
-            } else if (directionalShadowSelection.targeted()) {
-                directionalShadowStockFallbacks.fetch_add(
                     1, std::memory_order_relaxed);
             } else if (compositeSelection.replaced()) {
                 if (SUCCEEDED(result)) {
@@ -1715,37 +1664,6 @@ namespace gpfix::render
                 unorderedAccess);
         }
 
-        template <std::size_t RegisterCount, std::size_t IndexCount>
-        [[nodiscard]] std::string formatDirectionalShadowRegisters(
-            const std::string_view prefix,
-            const std::array<diagnostics::DirectionalShadowRegister,
-                RegisterCount>& values,
-            const std::array<std::size_t, IndexCount>& indices) noexcept
-        {
-            try {
-                std::string output;
-                output.reserve(indices.size() * 80);
-                for (const auto index : indices) {
-                    if (index >= values.size()) {
-                        continue;
-                    }
-                    const auto& row = values[index];
-                    fmt::format_to(
-                        std::back_inserter(output),
-                        "{}{}=[{:.9g},{:.9g},{:.9g},{:.9g}];",
-                        prefix,
-                        index,
-                        row[0],
-                        row[1],
-                        row[2],
-                        row[3]);
-                }
-                return output;
-            } catch (...) {
-                return "format-error";
-            }
-        }
-
         void reporterMain() noexcept
         {
             // F4SE plugins are process-lifetime modules. This bounded reporter
@@ -1754,106 +1672,6 @@ namespace gpfix::render
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(5));
                 try {
-                    const auto directionalCapture =
-                        diagnostics::directionalShadowCaptureSnapshot();
-                    auto directionalReportExpected = false;
-                    if ((directionalCapture.complete ||
-                            directionalCapture.failed) &&
-                        directionalShadowCaptureReported
-                            .compare_exchange_strong(
-                                directionalReportExpected,
-                                true,
-                                std::memory_order_acq_rel)) {
-                        logging::info(
-                            "Directional-shadow sun-relative capture: target=active-dflight-9388, armed={}, copyIssued={}, complete={}, failed={}, valid={}, frames={}, targetExecutions={}, pendingMaps={}, result=0x{:08X}.",
-                            directionalCapture.armed,
-                            directionalCapture.copyIssued,
-                            directionalCapture.complete,
-                            directionalCapture.failed,
-                            directionalCapture.valid,
-                            directionalCapture.frameCount,
-                            directionalCapture.targetExecutions,
-                            directionalCapture.pendingMaps,
-                            directionalCapture.result);
-                        constexpr std::array<std::size_t, 32> dflightRows{
-                            0, 11, 12,
-                            13, 14, 15, 16, 17, 18,
-                            19, 20, 21, 22, 23, 24,
-                            25, 26, 27, 28, 29, 30,
-                            31, 32, 33, 34, 35, 36,
-                            37, 38, 39, 42, 45,
-                        };
-                        constexpr std::array<std::size_t, 1> stereoRows{ 0 };
-                        constexpr std::array<std::size_t, 21> cameraRows{
-                            0, 1, 2,
-                            32, 33, 34, 35, 36, 37, 38, 39,
-                            40, 41, 42, 43, 44, 45, 46, 47,
-                            59, 60,
-                        };
-                        for (std::size_t frameIndex = 0;
-                             frameIndex < directionalCapture.frameCount;
-                             ++frameIndex) {
-                            const auto& frame =
-                                directionalCapture.frames[frameIndex];
-                            const auto viewport = frame.viewportCount != 0 ?
-                                frame.viewports[0] :
-                                diagnostics::DirectionalShadowViewport{};
-                            logging::info(
-                                "Directional-shadow frame {} elapsedMs={} valid={} registers=b2:{}/b8:{}/b12:{} viewportCount={} viewport0=[{:.3f},{:.3f} {:.3f}x{:.3f} z={:.3f}..{:.3f}] sceneDepth=[present={},vf{},dim{},rf{} {}x{} a{}] shadowMap=[present={},vf{},dim{},mip{}+{},slice{}+{},rf{} {}x{} a{}].",
-                                frameIndex,
-                                frame.elapsedMilliseconds,
-                                frame.valid,
-                                frame.dflightRegisterCount,
-                                frame.stereoRegisterCount,
-                                frame.cameraRegisterCount,
-                                frame.viewportCount,
-                                viewport.x,
-                                viewport.y,
-                                viewport.width,
-                                viewport.height,
-                                viewport.minDepth,
-                                viewport.maxDepth,
-                                frame.sceneDepth.present,
-                                frame.sceneDepth.viewFormat,
-                                frame.sceneDepth.viewDimension,
-                                frame.sceneDepth.resourceFormat,
-                                frame.sceneDepth.width,
-                                frame.sceneDepth.height,
-                                frame.sceneDepth.resourceArraySize,
-                                frame.shadowMap.present,
-                                frame.shadowMap.viewFormat,
-                                frame.shadowMap.viewDimension,
-                                frame.shadowMap.mostDetailedMip,
-                                frame.shadowMap.mipLevels,
-                                frame.shadowMap.firstArraySlice,
-                                frame.shadowMap.viewArraySize,
-                                frame.shadowMap.resourceFormat,
-                                frame.shadowMap.width,
-                                frame.shadowMap.height,
-                                frame.shadowMap.resourceArraySize);
-                            logging::info(
-                                "Directional-shadow frame {} b2 {}",
-                                frameIndex,
-                                formatDirectionalShadowRegisters(
-                                    "r",
-                                    frame.dflight,
-                                    dflightRows));
-                            logging::info(
-                                "Directional-shadow frame {} b8 {}",
-                                frameIndex,
-                                formatDirectionalShadowRegisters(
-                                    "r",
-                                    frame.stereo,
-                                    stereoRows));
-                            logging::info(
-                                "Directional-shadow frame {} b12 {}",
-                                frameIndex,
-                                formatDirectionalShadowRegisters(
-                                    "r",
-                                    frame.camera,
-                                    cameraRows));
-                        }
-                    }
                     const auto focusCapture =
                         diagnostics::focusShadowCaptureSnapshot();
                     const auto focusResourceFix =
@@ -2422,15 +2240,6 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .sslrRaytraceStockFallbacks =
                 sslrRaytraceStockFallbacks.load(
-                    std::memory_order_relaxed),
-            .directionalShadowReplacementAttempts =
-                directionalShadowReplacementAttempts.load(
-                    std::memory_order_relaxed),
-            .directionalShadowReplacementAccepted =
-                directionalShadowReplacementAccepted.load(
-                    std::memory_order_relaxed),
-            .directionalShadowStockFallbacks =
-                directionalShadowStockFallbacks.load(
                     std::memory_order_relaxed),
             .reflectionCompositeReplacementAttempts =
                 reflectionCompositeReplacementAttempts.load(

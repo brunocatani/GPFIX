@@ -47,7 +47,7 @@ namespace
         if (message->type == F4SE::MessagingInterface::kGameDataReady) {
             const auto snapshot = gpfix::render::probeSnapshot();
             gpfix::logging::info(
-                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}, directionalShadowAttempts={}, directionalShadowAccepted={}, directionalShadowFallbacks={}, reflectionCompositeAttempts={}, reflectionCompositeAccepted={}, reflectionCompositeFallbacks={}.",
+                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}, reflectionCompositeAttempts={}, reflectionCompositeAccepted={}, reflectionCompositeFallbacks={}.",
                 snapshot.importInstalled,
                 snapshot.deviceCaptured,
                 snapshot.methodHooksInstalled,
@@ -69,9 +69,6 @@ namespace
                 snapshot.sslrRaytraceReplacementAttempts,
                 snapshot.sslrRaytraceReplacementAccepted,
                 snapshot.sslrRaytraceStockFallbacks,
-                snapshot.directionalShadowReplacementAttempts,
-                snapshot.directionalShadowReplacementAccepted,
-                snapshot.directionalShadowStockFallbacks,
                 snapshot.reflectionCompositeReplacementAttempts,
                 snapshot.reflectionCompositeReplacementAccepted,
                 snapshot.reflectionCompositeStockFallbacks);
