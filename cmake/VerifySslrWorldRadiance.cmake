@@ -29,12 +29,12 @@ foreach(required_text IN ITEMS
     "Fo4VrSceneConstants : register(b12)"
     "matrixBase = 63u + eye * 4u"
     "HistoryAvailable"
-    "HistoryDecay"
-    "HistoryBlend"
-    "combinedValidity"
-    "blendedRadiance"
+    "acceptCurrent = currentValidity > previousValidity"
+    "selectedValidity"
+    "selectedPremultipliedRadiance"
     "DXGI_FORMAT_R16G16B16A16_FLOAT"
     "kCubeExtent = 128"
+    "static_assert(sizeof(UpdateConstants) == 16)"
     "std::array<CubePair, 2> cubes"
     "ScopedComputeState restore"
     "PSGetShaderResources(0, 1, &sourceDepth)"
@@ -51,6 +51,15 @@ foreach(required_text IN ITEMS
   if(found_at EQUAL -1)
     message(FATAL_ERROR
       "SSLR world-radiance contract regression: '${required_text}' is absent")
+  endif()
+endforeach()
+foreach(forbidden_shader_text IN ITEMS
+    "HistoryDecay"
+    "HistoryBlend")
+  string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
+  if(NOT found_at EQUAL -1)
+    message(FATAL_ERROR
+      "SSLR stationary world-radiance contract contains forbidden '${forbidden_shader_text}'")
   endif()
 endforeach()
 foreach(forbidden_text IN ITEMS
@@ -72,9 +81,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 6600 OR
+if(NOT shader_size EQUAL 5888 OR
     NOT shader_sha256 STREQUAL
-      "9571f275459c2f2b4bd92e42ddfcdff77ba5558b1038c2600f9ef7024ad2e8b5")
+      "e66f44ee0254285e6524f9b119bf1a640594baa80b12655558b00c150fbb7022")
   message(FATAL_ERROR
     "Generated SSLR world-radiance shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -90,7 +99,7 @@ if(NOT dump_result EQUAL 0)
 endif()
 foreach(required_pattern IN ITEMS
     "cs_5_0"
-    "dcl_constantbuffer CB11\\[2\\]"
+    "dcl_constantbuffer CB11\\[1\\]"
     "dcl_constantbuffer CB12\\[71\\]"
     "dcl_sampler s0"
     "dcl_resource_texture2d.* t0"
