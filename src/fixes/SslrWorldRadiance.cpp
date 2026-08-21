@@ -165,7 +165,7 @@ namespace gpfix::fixes
             for (auto& pair : candidate.cubes) {
                 if (!createCube(
                         device,
-                        DXGI_FORMAT_R11G11B10_FLOAT,
+                        DXGI_FORMAT_R16G16B16A16_FLOAT,
                         pair.radiance) ||
                     !createCube(
                         device,
@@ -471,7 +471,7 @@ namespace gpfix::fixes
         const auto initialized = service().initialize(device, context);
         if (initialized) {
             logging::info(
-                "Initialized standalone GPFIX SSLR world-direction history: two private R11G11B10_FLOAT/R32_FLOAT 128x128x6 cube pairs, exact draw binding, and bounded stereo update.");
+                "Initialized standalone GPFIX SSLR world-direction history: two private R16G16B16A16_FLOAT/R32_FLOAT 128x128x6 cube pairs, exact draw binding, and bounded stereo update.");
         } else {
             logging::critical(
                 "Standalone SSLR world-direction history initialization failed closed; current-eye SSLR remains available without private history.");

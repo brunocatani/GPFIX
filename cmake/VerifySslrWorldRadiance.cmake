@@ -33,6 +33,7 @@ foreach(required_text IN ITEMS
     "HistoryBlend"
     "combinedValidity"
     "blendedRadiance"
+    "DXGI_FORMAT_R16G16B16A16_FLOAT"
     "kCubeExtent = 128"
     "std::array<CubePair, 2> cubes"
     "ScopedComputeState restore"
@@ -73,7 +74,7 @@ file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
 if(NOT shader_size EQUAL 6600 OR
     NOT shader_sha256 STREQUAL
-      "4cf4e03d54fe7d8c2855364b4d97c8ff355f573d7530c79c3281f2c7747d0140")
+      "9571f275459c2f2b4bd92e42ddfcdff77ba5558b1038c2600f9ef7024ad2e8b5")
   message(FATAL_ERROR
     "Generated SSLR world-radiance shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

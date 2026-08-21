@@ -16,7 +16,7 @@ Texture2D<float> DepthTexture : register(t0);
 Texture2D<float2> DirectionTexture : register(t1);
 Texture2D<float> ViewDepthTexture : register(t2);
 Texture2D<float4> SceneColorTexture : register(t3);
-TextureCube<float3> WorldRadianceTexture : register(t4);
+TextureCube<float4> WorldRadianceTexture : register(t4);
 TextureCube<float> WorldValidityTexture : register(t5);
 SamplerState SceneColorSampler : register(s3);
 SamplerState WorldRadianceSampler : register(s4);
@@ -77,7 +77,7 @@ float3 loadWorldRadiance(
         WorldRadianceTexture.SampleLevel(
             WorldRadianceSampler,
             worldDirection,
-            0.0f),
+            0.0f).rgb,
         0.0f);
     return validity > 1.0e-4f ?
         premultiplied / validity : 0.0f;

@@ -51,7 +51,7 @@ file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
 if(NOT shader_size EQUAL 11988 OR
     NOT shader_sha256 STREQUAL
-      "d98361c726d24829fcb7f304f70a689f01e8d26812b1635afab3cc9602ee6fb6")
+      "9e80828599c5114a67f3482c084ee5bfc855740b92c4a58541c21374080eb882")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

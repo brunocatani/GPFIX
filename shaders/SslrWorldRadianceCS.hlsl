@@ -5,9 +5,9 @@
 
 Texture2D<float3> SourceRadiance : register(t0);
 Texture2D<float> SourceViewDepth : register(t1);
-TextureCube<float3> PreviousRadiance : register(t2);
+TextureCube<float4> PreviousRadiance : register(t2);
 TextureCube<float> PreviousValidity : register(t3);
-RWTexture2DArray<float3> OutputRadiance : register(u0);
+RWTexture2DArray<float4> OutputRadiance : register(u0);
 RWTexture2DArray<float> OutputValidity : register(u1);
 SamplerState LinearClampSampler : register(s0);
 
@@ -159,7 +159,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         max(0.0f, PreviousRadiance.SampleLevel(
             LinearClampSampler,
             worldDirection,
-            0.0f)) / max(previousValidity, 1.0e-4f) : 0.0f;
+            0.0f).rgb) / max(previousValidity, 1.0e-4f) : 0.0f;
     const float combinedValidity = saturate(
         currentValidity + retainedValidity * (1.0f - currentValidity));
     const float historyWeight = retainedValidity *
@@ -171,7 +171,8 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         (currentRadiance * currentWeight +
             retainedRadiance * historyWeight) / totalBlendWeight : 0.0f;
 
-    OutputRadiance[dispatchId] =
-        max(0.0f, blendedRadiance) * combinedValidity;
+    OutputRadiance[dispatchId] = float4(
+        max(0.0f, blendedRadiance) * combinedValidity,
+        combinedValidity);
     OutputValidity[dispatchId] = combinedValidity;
 }
