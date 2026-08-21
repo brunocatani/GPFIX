@@ -13,6 +13,7 @@ struct WaterRaytraceInput
     float3 receiverView : TEXCOORD1;
     float2 packedUv : TEXCOORD2;
     nointerpolation uint eyeIndex : EYEINDEX;
+    float3 eyeRelativeReceiver : TEXCOORD4;
 };
 
 float4 multiplyRows(uint firstRow, float4 value)
@@ -55,16 +56,73 @@ float3 incidentViewFromScreen(float2 packed, bool rightEye)
     return normalize(homogeneous.xyz / homogeneous.w);
 }
 
+float3 receiverViewFromScreen(
+    WaterRaytraceInput input,
+    bool rightEye)
+{
+    float3 direction = incidentViewFromScreen(input.packedUv, rightEye);
+    if (dot(direction, input.receiverView) < 0.0f) {
+        direction = -direction;
+    }
+    return direction * length(input.eyeRelativeReceiver);
+}
+
+float3 stableWaterNormalView(
+    WaterRaytraceInput input,
+    bool rightEye)
+{
+    const float3 receiver = receiverViewFromScreen(input, rightEye);
+    float3 geometricNormal = cross(ddx(receiver), ddy(receiver));
+    const float geometricLengthSquared = dot(
+        geometricNormal,
+        geometricNormal);
+    const float3 currentNormal = normalize(transformRows(
+        0u,
+        input.waterNormal));
+    if (!all(isfinite(geometricNormal)) ||
+        !isfinite(geometricLengthSquared) ||
+        geometricLengthSquared <= 1.0e-8f) {
+        return currentNormal;
+    }
+    geometricNormal *= rsqrt(geometricLengthSquared);
+    if (dot(geometricNormal, currentNormal) < 0.0f) {
+        geometricNormal = -geometricNormal;
+    }
+
+    const float3 worldXView = normalize(transformRows(
+        0u,
+        float3(1.0f, 0.0f, 0.0f)));
+    const float3 worldYView = normalize(transformRows(
+        0u,
+        float3(0.0f, 1.0f, 0.0f)));
+    const float3 tangentReference =
+        abs(dot(worldXView, geometricNormal)) < 0.9f ?
+            worldXView : worldYView;
+    const float3 tangent = normalize(
+        tangentReference - geometricNormal *
+            dot(tangentReference, geometricNormal));
+    float3 bitangent = normalize(cross(geometricNormal, tangent));
+    if (dot(bitangent, worldYView) < 0.0f) {
+        bitangent = -bitangent;
+    }
+
+    // The stock animated normal is expressed around the water plane's world
+    // X/Y/up basis. Preserve its ripple components while replacing only the
+    // unstable base orientation with the geometric surface basis.
+    const float3 detail = normalize(input.waterNormal);
+    return normalize(
+        tangent * detail.x +
+        bitangent * detail.y +
+        geometricNormal * detail.z);
+}
+
 float3 reflectedWaterView(
     WaterRaytraceInput input,
     bool rightEye)
 {
-    const float3 normalView = normalize(transformRows(
-        0u,
-        input.waterNormal));
     return normalize(reflect(
         incidentViewFromScreen(input.packedUv, rightEye),
-        normalView));
+        stableWaterNormalView(input, rightEye)));
 }
 
 float2 packEyeUv(float2 local, bool rightEye)
@@ -156,9 +214,7 @@ float depthGap(
 float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
 {
     const bool rightEye = input.eyeIndex != 0u;
-    // The stock water VS already transforms this position with CB12[0..2],
-    // including each row's stereo translation. Use that exact interpolant.
-    const float3 receiver = input.receiverView;
+    const float3 receiver = receiverViewFromScreen(input, rightEye);
     const float3 reflection = reflectedWaterView(input, rightEye);
     if (!all(isfinite(receiver)) || !all(isfinite(reflection))) {
         return 0.0f;
@@ -284,14 +340,14 @@ float4 VisualizeWaterReflectionDirectionPS(
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }
     const bool rightEye = input.eyeIndex != 0u;
-    const float3 incidentWorld = normalize(transformRows(
+    const float3 reflectedWorld = normalize(transformRows(
         20u,
-        incidentViewFromScreen(input.packedUv, rightEye)));
-    if (!all(isfinite(incidentWorld))) {
+        reflectedWaterView(input, rightEye)));
+    if (!all(isfinite(reflectedWorld))) {
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }
     const float3 encodedDirection =
-        saturate(incidentWorld * 0.5f + 0.5f);
+        saturate(reflectedWorld * 0.5f + 0.5f);
     const float minimumChannel = min(
         encodedDirection.x,
         min(encodedDirection.y, encodedDirection.z));

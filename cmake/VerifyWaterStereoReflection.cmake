@@ -29,6 +29,11 @@ foreach(required_text IN ITEMS
     "input.eyeIndex != 0u"
     "incidentViewFromScreen"
     "reflectedWaterView"
+    "receiverViewFromScreen"
+    "length(input.eyeRelativeReceiver)"
+    "stableWaterNormalView"
+    "cross(ddx(receiver), ddy(receiver))"
+    "tangent * detail.x"
     "VisualizeWaterReflectionDirectionPS"
     "PresentWaterDiagnosticPS"
     "input.diagnostic.rgb * scale"
@@ -57,6 +62,7 @@ foreach(required_text IN ITEMS
     "std::pair<std::uint32_t, std::uint32_t>{ 12U, 48U }"
     "RegisterSource{ kOperandInput, 5U }"
     "RegisterSource{ kOperandInput, 6U }"
+    "RegisterSource{ kOperandInput, 1U }"
     "sample.temporaryCount"
     "presentationBody"
     "finalInsertionWord"
@@ -127,6 +133,7 @@ endif()
 foreach(pattern IN ITEMS
     "ps_5_0"
     "dcl_constantbuffer CB12\\[40\\], dynamicIndexed"
+    "dcl_input_ps linear v0.xyz"
     "dcl_input_ps linear v2.xy"
     "dcl_input_ps constant v3.x")
   if(NOT direction_assembly MATCHES "${pattern}")
@@ -154,6 +161,7 @@ foreach(pattern IN ITEMS
     "dcl_input_ps linear v1.xyz"
     "dcl_input_ps linear v2.xy"
     "dcl_input_ps constant v3.x"
+    "dcl_input_ps linear v4.xyz"
     "loop"
     "l\\(32\\)")
   if(NOT sample_assembly MATCHES "${pattern}")

@@ -773,6 +773,7 @@ namespace gpfix::fixes
                 RegisterSource{ kOperandInput, 5U },
                 RegisterSource{ kOperandTemporary, 1U },
                 RegisterSource{ kOperandInput, 6U },
+                RegisterSource{ kOperandInput, 1U },
             };
             constexpr std::array blendInputs{
                 RegisterSource{ kOperandTemporary, 4U },
