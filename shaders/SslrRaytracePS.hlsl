@@ -308,7 +308,6 @@ float4 main(PixelInput input) : SV_TARGET
     const float3 worldRadiance = loadWorldRadiance(
         reflectedWorld,
         worldValidity);
-    const bool rawCurrentOnly = WorldSourceBlendReserved > 0.5f;
     float3 receiver;
     if (!all(isfinite(reflectedWorld)) ||
         !all(isfinite(reflected)) ||
@@ -410,24 +409,16 @@ float4 main(PixelInput input) : SV_TARGET
                     SceneColorSampler,
                     hitUv,
                     0.0f).rgb;
-                if (rawCurrentOnly) {
-                    return float4(max(color, 0.0f), confidence);
-                }
                 if (worldValidity > 0.05f) {
-                    // Only short, high-confidence current hits retain local
-                    // parallax ownership. Long or unstable rays remain
-                    // world-direction owned and cannot follow screen center.
-                    const float distanceOwnership = 1.0f - smoothstep(
-                        WorldCurrentHitFullDistance,
-                        WorldCurrentHitZeroDistance,
-                        hitTravel);
+                    // A visible, geometrically qualified hit is authoritative
+                    // at any distance. The world cache owns misses and weak
+                    // hits, not an arbitrary distance from the receiver.
                     const float confidenceOwnership = saturate(
                         (confidence - WorldCurrentHitMinimumConfidence) /
                         max(
                             1.0f - WorldCurrentHitMinimumConfidence,
                             1.0e-5f));
-                    const float currentOwnership =
-                        distanceOwnership * confidenceOwnership;
+                    const float currentOwnership = confidenceOwnership;
                     const float3 selectedRadiance = lerp(
                         worldRadiance,
                         max(color, 0.0f),
@@ -447,6 +438,5 @@ float4 main(PixelInput input) : SV_TARGET
         previousGap = gap;
         previousValid = true;
     }
-    return rawCurrentOnly ? 0.0f :
-        float4(worldRadiance, worldValidity);
+    return float4(worldRadiance, worldValidity);
 }

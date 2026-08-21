@@ -26,8 +26,6 @@ namespace gpfix::fixes
         constexpr float kLocalTranslationStart = 0.05f;
         constexpr float kLocalTranslationEnd = 0.25f;
         constexpr float kAngularFadeTexels = 4.0f;
-        constexpr float kCurrentHitFullDistance = 64.0f;
-        constexpr float kCurrentHitZeroDistance = 256.0f;
         constexpr float kCurrentHitMinimumConfidence = 0.65f;
 
         struct Cube final
@@ -197,10 +195,10 @@ namespace gpfix::fixes
                 kLocalTranslationStart,
                 kLocalTranslationEnd,
                 kAngularFadeTexels,
-                kCurrentHitFullDistance,
-                kCurrentHitZeroDistance,
+                0.0f,
+                0.0f,
                 kCurrentHitMinimumConfidence,
-                runtime::rawReflectionWorldEnabled() ? 1.0f : 0.0f,
+                0.0f,
             };
             context->UpdateSubresource(
                 candidate.constants.Get(),
@@ -283,7 +281,6 @@ namespace gpfix::fixes
                 rejectedUpdates_ = 0;
                 firstPublicationLogged_ = false;
                 firstRejectedUpdateLogged_ = false;
-                rawFreezeActive_ = false;
                 initialized_ = true;
                 return true;
             }
@@ -349,7 +346,6 @@ namespace gpfix::fixes
                 frontIndex_ = 0;
                 historyAvailable_ = false;
                 firstPublicationLogged_ = false;
-                rawFreezeActive_ = false;
                 constexpr std::array<float, 4> clear{};
                 for (auto& pair : resources_.cubes) {
                     context->ClearUnorderedAccessViewFloat(
@@ -385,8 +381,6 @@ namespace gpfix::fixes
                     return;
                 }
 
-                const bool rawDiagnostic =
-                    runtime::rawReflectionWorldEnabled();
                 const UpdateConstants constants{
                     radianceDescription.Width,
                     radianceDescription.Height,
@@ -399,10 +393,10 @@ namespace gpfix::fixes
                     kLocalTranslationStart,
                     kLocalTranslationEnd,
                     kAngularFadeTexels,
-                    kCurrentHitFullDistance,
-                    kCurrentHitZeroDistance,
+                    0.0f,
+                    0.0f,
                     kCurrentHitMinimumConfidence,
-                    rawDiagnostic ? 1.0f : 0.0f,
+                    0.0f,
                 };
                 context->UpdateSubresource(
                     resources_.constants.Get(),
@@ -411,22 +405,6 @@ namespace gpfix::fixes
                     &constants,
                     0,
                     0);
-
-                const bool freezeHistory =
-                    rawDiagnostic && historyAvailable_;
-                if (freezeHistory != rawFreezeActive_) {
-                    rawFreezeActive_ = freezeHistory;
-                    if (freezeHistory) {
-                        logging::info(
-                            "SSLR raw reflection-world diagnostic froze the populated persistent cube; current-frame capture and replacement are suspended.");
-                    } else {
-                        logging::info(
-                            "SSLR raw reflection-world diagnostic released the persistent cube; current-frame capture and replacement resumed.");
-                    }
-                }
-                if (freezeHistory) {
-                    return;
-                }
 
                 render::ScopedComputeState restore(
                     context,
@@ -603,7 +581,6 @@ namespace gpfix::fixes
             bool suiteEnabled_{};
             bool firstPublicationLogged_{};
             bool firstRejectedUpdateLogged_{};
-            bool rawFreezeActive_{};
         };
 
         [[nodiscard]] WorldRadianceService& service() noexcept
@@ -624,9 +601,7 @@ namespace gpfix::fixes
             logging::info(
                 "Initialized standalone GPFIX SSLR world-direction history: two private R16G16B16A16_FLOAT/R32_FLOAT/R32G32B32A32_FLOAT 128x128x6 cube sets with GPU-only movement ownership.");
             logging::info(
-                "SSLR production source blend is armed: current-hit ownership is full through {} units, zero at {} units, and requires confidence above {}; longer or weaker hits remain world-history owned.",
-                kCurrentHitFullDistance,
-                kCurrentHitZeroDistance,
+                "SSLR production source blend is armed: geometrically valid visible hits own at confidence above {} regardless of hit distance; misses and weaker hits remain world-history owned.",
                 kCurrentHitMinimumConfidence);
         } else {
             logging::critical(

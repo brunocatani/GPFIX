@@ -31,9 +31,8 @@ foreach(required_text IN ITEMS
     "WorldCurrentHitFullDistance"
     "WorldCurrentHitZeroDistance"
     "WorldCurrentHitMinimumConfidence"
-    "distanceOwnership"
     "confidenceOwnership"
-    "currentOwnership"
+    "currentOwnership = confidenceOwnership"
     "decodeDirection"
     "reflectedWorld = decodeDirection"
     "reflected = normalize(transformRows("
@@ -44,9 +43,6 @@ foreach(required_text IN ITEMS
     "ViewDepthTexture.Load"
     "loadWorldRadiance"
     "worldValidity"
-    "rawCurrentOnly = WorldSourceBlendReserved > 0.5f"
-    "return float4(max(color, 0.0f), confidence)"
-    "return rawCurrentOnly ? 0.0f"
     "worldValidity > 0.05f"
     "loadViewDepth"
     "reconstructLinearPosition"
@@ -67,9 +63,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 15860 OR
+if(NOT shader_size EQUAL 15424 OR
     NOT shader_sha256 STREQUAL
-      "6e1949e6461f374296ed86e042ac39562e8e76e4f03c84cb0f46b9f72d4e4257")
+      "9242735e57f44a7fccd3ed8dd061d9d788e40adb601ba9cb27e5c7215e076557")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
