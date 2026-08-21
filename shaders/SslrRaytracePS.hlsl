@@ -332,15 +332,10 @@ float4 main(PixelInput input) : SV_TARGET
                     SceneColorSampler,
                     hitUv,
                     0.0f).rgb;
-                const float worldBlend = worldValidity > 1.0e-4f ?
-                    1.0f - confidence : 0.0f;
-                const float3 resolved = lerp(
-                    max(color, 0.0f),
-                    worldRadiance,
-                    worldBlend);
-                return float4(
-                    resolved,
-                    max(confidence, worldValidity * worldBlend));
+                if (worldValidity > 0.05f) {
+                    return float4(worldRadiance, worldValidity);
+                }
+                return float4(max(color, 0.0f), confidence);
             }
         }
 

@@ -29,7 +29,7 @@ foreach(required_text IN ITEMS
     "ViewDepthTexture.Load"
     "loadWorldRadiance"
     "worldValidity"
-    "worldBlend"
+    "worldValidity > 0.05f"
     "loadViewDepth"
     "reconstructLinearPosition"
     "viewDepth / eyeRay.z"
@@ -49,9 +49,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 12140 OR
+if(NOT shader_size EQUAL 11988 OR
     NOT shader_sha256 STREQUAL
-      "22584fb25ba47ab8d5aaf9b2cf55e35376932cfe5ac8f5a5f50edca791eaf83e")
+      "d98361c726d24829fcb7f304f70a689f01e8d26812b1635afab3cc9602ee6fb6")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
