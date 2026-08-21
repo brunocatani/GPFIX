@@ -9,10 +9,9 @@ SamplerState WaterSceneSampler : register(s1);
 
 struct WaterRaytraceInput
 {
-    float3 viewDirection : TEXCOORD0;
-    float3 waterNormal : TEXCOORD1;
-    float3 receiverView : TEXCOORD2;
-    float2 packedUv : TEXCOORD3;
+    float3 waterNormal : TEXCOORD0;
+    float3 receiverView : TEXCOORD1;
+    float2 packedUv : TEXCOORD2;
     nointerpolation uint eyeIndex : EYEINDEX;
 };
 
@@ -31,6 +30,31 @@ float3 transformRows(uint firstRow, float3 value)
         dot(CameraData[firstRow + 0u].xyz, value),
         dot(CameraData[firstRow + 1u].xyz, value),
         dot(CameraData[firstRow + 2u].xyz, value));
+}
+
+float3 eyeToMidpointView(bool rightEye)
+{
+    // CB12[59] and CB12[60] are the two world-space eye origins paired with
+    // the ordinary inverse projections. Convert an eye-relative receiver to
+    // the midpoint between them without changing the shared view rotation.
+    const float eyeSign = rightEye ? -0.5f : 0.5f;
+    const float3 eyeToMidpointWorld =
+        (CameraData[59u].xyz - CameraData[60u].xyz) * eyeSign;
+    return transformRows(0u, eyeToMidpointWorld);
+}
+
+float3 reflectedMidpointView(
+    WaterRaytraceInput input,
+    bool rightEye)
+{
+    const float3 midpointReceiver =
+        input.receiverView + eyeToMidpointView(rightEye);
+    const float3 normalView = normalize(transformRows(
+        0u,
+        input.waterNormal));
+    return normalize(reflect(
+        normalize(midpointReceiver),
+        normalView));
 }
 
 float2 eyeLocalUv(float2 packed, bool rightEye)
@@ -129,16 +153,10 @@ float depthGap(
 float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
 {
     const bool rightEye = input.eyeIndex != 0u;
-    const float3 normalWorld = normalize(input.waterNormal);
-    const float3 reflectionWorld = normalize(reflect(
-        normalize(input.viewDirection),
-        normalWorld));
     // The stock water VS already transforms this position with CB12[0..2],
     // including each row's stereo translation. Use that exact interpolant.
     const float3 receiver = input.receiverView;
-    const float3 reflection = normalize(transformRows(
-        0u,
-        reflectionWorld));
+    const float3 reflection = reflectedMidpointView(input, rightEye);
     if (!all(isfinite(receiver)) || !all(isfinite(reflection))) {
         return 0.0f;
     }
@@ -262,10 +280,11 @@ float4 VisualizeWaterReflectionDirectionPS(
         !all(isfinite(input.packedUv)) || input.eyeIndex > 1u) {
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }
-    const float3 normalWorld = normalize(input.waterNormal);
-    const float3 reflectedWorld = normalize(reflect(
-        normalize(input.viewDirection),
-        normalWorld));
+    const bool rightEye = input.eyeIndex != 0u;
+    const float3 reflectedView = reflectedMidpointView(input, rightEye);
+    const float3 reflectedWorld = normalize(transformRows(
+        20u,
+        reflectedView));
     if (!all(isfinite(reflectedWorld))) {
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }

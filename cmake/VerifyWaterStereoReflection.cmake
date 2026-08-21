@@ -27,10 +27,13 @@ foreach(required_text IN ITEMS
     "WaterSceneDepth : register(t7)"
     "WaterSceneSampler : register(s1)"
     "input.eyeIndex != 0u"
+    "eyeToMidpointView"
+    "CameraData[59u].xyz - CameraData[60u].xyz"
+    "reflectedMidpointView"
     "VisualizeWaterReflectionDirectionPS"
     "reflectedWorld * 0.5f + 0.5f"
     "input.receiverView"
-    "normalize(input.waterNormal)"
+    "input.waterNormal"
     "maximumSteps = 32u"
     "refinementSteps = 5u"
     "reconstructScenePosition"
@@ -97,9 +100,10 @@ if(NOT direction_result EQUAL 0)
 endif()
 foreach(pattern IN ITEMS
     "ps_5_0"
+    "dcl_constantbuffer CB12\\[61\\], immediateIndexed"
     "dcl_input_ps linear v0.xyz"
     "dcl_input_ps linear v1.xyz"
-    "dcl_input_ps constant v4.x")
+    "dcl_input_ps constant v3.x")
   if(NOT direction_assembly MATCHES "${pattern}")
     message(FATAL_ERROR
       "Water direction diagnostic is missing '${pattern}'")
@@ -117,15 +121,14 @@ if(NOT sample_result EQUAL 0)
 endif()
 foreach(pattern IN ITEMS
     "ps_5_0"
-    "dcl_constantbuffer CB12\\[48\\], dynamicIndexed"
+    "dcl_constantbuffer CB12\\[61\\], dynamicIndexed"
     "dcl_sampler s1"
     "dcl_resource_texture2d.* t1"
     "dcl_resource_texture2d.* t7"
     "dcl_input_ps linear v0.xyz"
     "dcl_input_ps linear v1.xyz"
-    "dcl_input_ps linear v2.xyz"
-    "dcl_input_ps linear v3.xy"
-    "dcl_input_ps constant v4.x"
+    "dcl_input_ps linear v2.xy"
+    "dcl_input_ps constant v3.x"
     "loop"
     "l\\(32\\)")
   if(NOT sample_assembly MATCHES "${pattern}")
