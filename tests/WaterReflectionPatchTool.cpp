@@ -44,12 +44,20 @@ int wmain(const int argumentCount, wchar_t** arguments)
 
     std::vector<std::byte> patched;
     gpfix::fixes::WaterShaderTransformFailure failure{};
-    if (!gpfix::fixes::transformWaterReflectionShader(
+    const auto transformed = stock.size() == 3948 ?
+        gpfix::fixes::transformFarWaterReflectionShader(
             stock,
             sample,
             blend,
             patched,
-            failure)) {
+            failure) :
+        gpfix::fixes::transformWaterReflectionShader(
+            stock,
+            sample,
+            blend,
+            patched,
+            failure);
+    if (!transformed) {
         return 10 + static_cast<int>(failure);
     }
 

@@ -27,4 +27,11 @@ namespace gpfix::fixes
         WaterShaderTransformFailure& failure,
         std::span<const std::byte> presentationTemplate = {},
         bool requireResourceDeclarations = true) noexcept;
+
+    [[nodiscard]] bool transformFarWaterReflectionShader(
+        std::span<const std::byte> original,
+        std::span<const std::byte> sampleTemplate,
+        std::span<const std::byte> blendTemplate,
+        std::vector<std::byte>& transformed,
+        WaterShaderTransformFailure& failure) noexcept;
 }

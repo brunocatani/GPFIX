@@ -12,7 +12,8 @@ namespace gpfix::fixes
     enum class WaterReflectionReplacement : std::uint8_t
     {
         none,
-        perEyeRaytrace,
+        closePerEyeRaytrace,
+        farPerEyeRaytrace,
     };
 
     struct WaterReflectionShaderSelection final
@@ -53,6 +54,22 @@ namespace gpfix::fixes
             0x00B124E8u,
             0x04F357A5u,
             0xF27F3D61u,
+        };
+        return identity.hasDxbcHeader && identity.hash == stockHash &&
+            identity.bytecodeSize == stockSize &&
+            identity.dxbcChecksum == stockChecksum;
+    }
+
+    [[nodiscard]] inline bool isStockFarWaterReflectionPixel(
+        const diagnostics::ShaderIdentity& identity) noexcept
+    {
+        constexpr std::uint64_t stockHash = 0xC659ECB8D949D9DDull;
+        constexpr std::uint64_t stockSize = 3948;
+        constexpr std::array<std::uint32_t, 4> stockChecksum{
+            0x7C6F9966u,
+            0x7057B978u,
+            0x08E8A8C6u,
+            0xF7C238CFu,
         };
         return identity.hasDxbcHeader && identity.hash == stockHash &&
             identity.bytecodeSize == stockSize &&

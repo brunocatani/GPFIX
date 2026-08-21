@@ -10,6 +10,7 @@
 #include "fixes/SslrFix.h"
 #include "fixes/SslrWorldRadiance.h"
 #include "fixes/WaterReflectionFix.h"
+#include "fixes/WaterReflectionResources.h"
 #include "fixes/WorldFrustumFix.h"
 #include "runtime/VisualFeatureController.h"
 #include "support/Logger.h"
@@ -185,6 +186,7 @@ namespace gpfix::render
         std::array<MethodDetour, 13> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
+        thread_local bool activeCorrectedFarWater{};
 
         template <class Shader, std::size_t VariantCount,
             std::size_t Capacity>
@@ -241,6 +243,20 @@ namespace gpfix::render
                 return engineShader;
             }
 
+            [[nodiscard]] bool contains(
+                Shader* engineShader) const noexcept
+            {
+                if (!engineShader) {
+                    return false;
+                }
+                return std::ranges::any_of(
+                    entries_,
+                    [engineShader](const Entry& entry) noexcept {
+                        return entry.key.load(std::memory_order_acquire) ==
+                            engineShader;
+                    });
+            }
+
         private:
             struct Entry final
             {
@@ -278,7 +294,9 @@ namespace gpfix::render
         ShaderVariantRegistry<ID3D11PixelShader, 3, 32>
             reflectionCompositeVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
-            waterReflectionVariants;
+            closeWaterReflectionVariants;
+        ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
+            farWaterReflectionVariants;
 
         struct FunctionRange
         {
@@ -1301,18 +1319,26 @@ namespace gpfix::render
                         bytecodeLength,
                         linkage,
                         &stockShader);
-                    const auto diagnosticResult = originalCreatePixelShader(
-                        device,
-                        waterSelection.diagnosticData,
-                        waterSelection.diagnosticSize,
-                        linkage,
-                        &diagnosticShader);
+                    auto diagnosticResult = E_NOINTERFACE;
+                    if (waterSelection.diagnosticReplaced()) {
+                        diagnosticResult = originalCreatePixelShader(
+                            device,
+                            waterSelection.diagnosticData,
+                            waterSelection.diagnosticSize,
+                            linkage,
+                            &diagnosticShader);
+                    }
                     auto* const publishedDiagnostic =
                         SUCCEEDED(diagnosticResult) && diagnosticShader ?
                             diagnosticShader : *shader;
+                    auto& variants = waterSelection.replacement ==
+                            fixes::WaterReflectionReplacement::
+                                farPerEyeRaytrace ?
+                        farWaterReflectionVariants :
+                        closeWaterReflectionVariants;
                     const auto variantsPublished =
                         SUCCEEDED(stockResult) && stockShader &&
-                        waterReflectionVariants.publish(
+                        variants.publish(
                             *shader,
                             { *shader, publishedDiagnostic, stockShader });
                     if (variantsPublished) {
@@ -1490,9 +1516,19 @@ namespace gpfix::render
                     (runtime::waterReflectionRayDiagnosticEnabled() ?
                         WaterReflectionVariant::rayDirection :
                         WaterReflectionVariant::corrected);
-            selected = waterReflectionVariants.select(
+            selected = closeWaterReflectionVariants.select(
                 selected,
                 static_cast<std::size_t>(waterVariant));
+            const auto farWaterVariant =
+                runtime::farWaterReflectionStereoFixEnabled() ?
+                    WaterReflectionVariant::corrected :
+                    WaterReflectionVariant::stock;
+            activeCorrectedFarWater =
+                farWaterReflectionVariants.contains(shader) &&
+                farWaterVariant == WaterReflectionVariant::corrected;
+            selected = farWaterReflectionVariants.select(
+                selected,
+                static_cast<std::size_t>(farWaterVariant));
             activePixelShader = shaderCatalog.find(selected);
             if (activePixelShader) {
                 classifyPixelShaderBinding(*activePixelShader);
@@ -1531,6 +1567,9 @@ namespace gpfix::render
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
+            fixes::ScopedFarWaterReflectionResources waterResources(
+                context,
+                activeCorrectedFarWater);
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1558,6 +1597,9 @@ namespace gpfix::render
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
+            fixes::ScopedFarWaterReflectionResources waterResources(
+                context,
+                activeCorrectedFarWater);
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1587,6 +1629,9 @@ namespace gpfix::render
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
+            fixes::ScopedFarWaterReflectionResources waterResources(
+                context,
+                activeCorrectedFarWater);
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1624,6 +1669,9 @@ namespace gpfix::render
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
+            fixes::ScopedFarWaterReflectionResources waterResources(
+                context,
+                activeCorrectedFarWater);
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{

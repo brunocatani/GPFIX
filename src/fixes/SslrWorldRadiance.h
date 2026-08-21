@@ -10,6 +10,12 @@ namespace gpfix::fixes
         ID3D11Device* device,
         ID3D11DeviceContext* context) noexcept;
 
+    // Acquires the latest validated reflection-free scene color captured by
+    // the exact SSLR draw. The caller owns one COM reference on success.
+    [[nodiscard]] bool acquireSslrSourceRadiance(
+        ID3D11DeviceContext* context,
+        ID3D11ShaderResourceView** radiance) noexcept;
+
     // Bind GPFIX-owned world radiance only around the exact custom SSLR draw.
     // The scope retains all overwritten PS state and captures the current
     // reflection-free color, linear depth, and camera constants for the

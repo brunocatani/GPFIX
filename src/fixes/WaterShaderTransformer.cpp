@@ -34,17 +34,16 @@ namespace gpfix::fixes
         constexpr std::uint32_t kOperandResource = 7;
         constexpr std::uint32_t kOperandConstantBuffer = 8;
 
-        constexpr std::uint32_t kWaterOriginalSize = 8228;
-        constexpr std::uint64_t kWaterOriginalChecksumLow =
+        constexpr std::uint32_t kCloseWaterOriginalSize = 8228;
+        constexpr std::uint64_t kCloseWaterOriginalChecksumLow =
             0x00B124E8E6317B53ULL;
-        constexpr std::uint64_t kWaterOriginalChecksumHigh =
+        constexpr std::uint64_t kCloseWaterOriginalChecksumHigh =
             0xF27F3D6104F357A5ULL;
-        constexpr std::size_t kExpectedOriginalWordCount = 1958;
-        constexpr std::size_t kSampleInsertionWord = 942;
-        constexpr std::size_t kReflectionBlendInsertionWord = 1120;
-        constexpr std::uint32_t kExpectedOriginalTemporaryCount = 11;
-        constexpr std::uint32_t kCorrectedReflectionTemporary = 11;
-        constexpr std::uint32_t kScratchTemporary = 12;
+        constexpr std::uint32_t kFarWaterOriginalSize = 3948;
+        constexpr std::uint64_t kFarWaterOriginalChecksumLow =
+            0x7057B9787C6F9966ULL;
+        constexpr std::uint64_t kFarWaterOriginalChecksumHigh =
+            0xF7C238CF08E8A8C6ULL;
 
         struct DxbcChunk final
         {
@@ -71,6 +70,7 @@ namespace gpfix::fixes
             std::size_t end{};
             std::uint32_t type{};
             std::vector<std::optional<std::uint32_t>> indices;
+            std::vector<Operand> relativeOperands;
         };
 
         struct PatchTemplate final
@@ -79,6 +79,9 @@ namespace gpfix::fixes
             bool sceneColorDeclaration{};
             bool sceneDepthDeclaration{};
             bool sceneSamplerDeclaration{};
+            std::vector<std::uint32_t> sceneColorDeclarationWords;
+            std::vector<std::uint32_t> sceneDepthDeclarationWords;
+            std::vector<std::uint32_t> sceneSamplerDeclarationWords;
             std::uint32_t temporaryCount{};
             std::vector<std::vector<std::uint32_t>> body;
         };
@@ -87,6 +90,79 @@ namespace gpfix::fixes
         {
             std::uint32_t type{};
             std::uint32_t index{};
+        };
+
+        struct WaterPatchContract final
+        {
+            std::uint32_t originalSize{};
+            std::uint64_t checksumLow{};
+            std::uint64_t checksumHigh{};
+            std::size_t originalWordCount{};
+            std::size_t sampleInsertionWord{};
+            std::size_t blendInsertionWord{};
+            std::uint32_t sampleInsertionOpcode{};
+            std::uint32_t blendInsertionOpcode{};
+            std::uint32_t originalTemporaryCount{};
+            std::uint32_t correctedReflectionTemporary{};
+            std::uint32_t scratchTemporary{};
+            std::span<const RegisterSource> sampleInputs;
+            std::span<const RegisterSource> blendInputs;
+            bool injectSceneDeclarations{};
+        };
+
+        constexpr std::array closeSampleInputs{
+            RegisterSource{ kOperandTemporary, 3U },
+            RegisterSource{ kOperandInput, 5U },
+            RegisterSource{ kOperandTemporary, 1U },
+            RegisterSource{ kOperandInput, 6U },
+            RegisterSource{ kOperandInput, 1U },
+        };
+        constexpr std::array closeBlendInputs{
+            RegisterSource{ kOperandTemporary, 4U },
+            RegisterSource{ kOperandTemporary, 11U },
+        };
+        constexpr std::array farSampleInputs{
+            RegisterSource{ kOperandTemporary, 0U },
+            RegisterSource{ kOperandInput, 0U },
+            RegisterSource{ kOperandInput, 3U },
+            RegisterSource{ kOperandInput, 4U },
+        };
+        constexpr std::array farBlendInputs{
+            RegisterSource{ kOperandTemporary, 2U },
+            RegisterSource{ kOperandTemporary, 5U },
+        };
+
+        constexpr WaterPatchContract closeWaterContract{
+            kCloseWaterOriginalSize,
+            kCloseWaterOriginalChecksumLow,
+            kCloseWaterOriginalChecksumHigh,
+            1958U,
+            942U,
+            1120U,
+            kOpcodeDp3,
+            0x00U,
+            11U,
+            11U,
+            12U,
+            closeSampleInputs,
+            closeBlendInputs,
+            false,
+        };
+        constexpr WaterPatchContract farWaterContract{
+            kFarWaterOriginalSize,
+            kFarWaterOriginalChecksumLow,
+            kFarWaterOriginalChecksumHigh,
+            900U,
+            167U,
+            530U,
+            0x36U,
+            0x00U,
+            5U,
+            5U,
+            6U,
+            farSampleInputs,
+            farBlendInputs,
+            true,
         };
 
         [[nodiscard]] std::uint32_t readU32(
@@ -294,6 +370,7 @@ namespace gpfix::fixes
                     }
                     result.indices.emplace_back(std::nullopt);
                     cursor = relative.end;
+                    result.relativeOperands.push_back(std::move(relative));
                 } else if (representation == 3U || representation == 4U) {
                     const auto immediateWords =
                         representation == 3U ? 1U : 2U;
@@ -307,6 +384,7 @@ namespace gpfix::fixes
                     }
                     result.indices.emplace_back(std::nullopt);
                     cursor = relative.end;
+                    result.relativeOperands.push_back(std::move(relative));
                 } else {
                     return false;
                 }
@@ -418,7 +496,9 @@ namespace gpfix::fixes
                 std::vector<std::uint32_t> words;
             };
             std::vector<Replacement> replacements;
-            for (const auto& operand : operands) {
+            const auto collectReplacement =
+                [&](this const auto& collect,
+                    const Operand& operand) -> bool {
                 const auto index = registerIndex(operand);
                 std::optional<RegisterSource> target;
                 if (operand.type == kOperandTemporary && index &&
@@ -449,6 +529,18 @@ namespace gpfix::fixes
                             operand,
                             *target),
                     });
+                    return true;
+                }
+                for (const auto& relative : operand.relativeOperands) {
+                    if (!collect(relative)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            for (const auto& operand : operands) {
+                if (!collectReplacement(operand)) {
+                    return false;
                 }
             }
             std::ranges::sort(
@@ -517,16 +609,22 @@ namespace gpfix::fixes
                     operands[0].type == kOperandSampler &&
                     registerIndex(operands[0]) == 1U) {
                     result.sceneSamplerDeclaration = true;
+                    result.sceneSamplerDeclarationWords.assign(
+                        instruction.begin(), instruction.end());
                 } else if (opcode == kOpcodeDclResource &&
                     !operands.empty() &&
                     operands[0].type == kOperandResource &&
                     registerIndex(operands[0]) == 1U) {
                     result.sceneColorDeclaration = true;
+                    result.sceneColorDeclarationWords.assign(
+                        instruction.begin(), instruction.end());
                 } else if (opcode == kOpcodeDclResource &&
                     !operands.empty() &&
                     operands[0].type == kOperandResource &&
                     registerIndex(operands[0]) == 7U) {
                     result.sceneDepthDeclaration = true;
+                    result.sceneDepthDeclarationWords.assign(
+                        instruction.begin(), instruction.end());
                 } else if (opcode == kOpcodeDclTemps) {
                     if (instruction.size() != 2U || body) {
                         return false;
@@ -745,24 +843,32 @@ namespace gpfix::fixes
             DxbcContainer& original,
             const PatchTemplate& sample,
             const PatchTemplate& blend,
-            const PatchTemplate* presentation)
+            const PatchTemplate* presentation,
+            const WaterPatchContract& contract)
         {
             std::vector<std::uint32_t> words;
             std::vector<InstructionRange> ranges;
             if (!shaderWords(original, words) ||
-                words.size() != kExpectedOriginalWordCount ||
+                words.size() != contract.originalWordCount ||
                 !instructionRanges(words, ranges) ||
                 ranges.empty() ||
                 (words[ranges.back().start] & 0x7FFU) != kOpcodeRet ||
-                !isInstructionStart(ranges, kSampleInsertionWord) ||
                 !isInstructionStart(
-                    ranges, kReflectionBlendInsertionWord) ||
-                (words[kSampleInsertionWord] & 0x7FFU) != kOpcodeDp3 ||
-                (words[kReflectionBlendInsertionWord] & 0x7FFU) != 0x00U) {
+                    ranges, contract.sampleInsertionWord) ||
+                !isInstructionStart(
+                    ranges, contract.blendInsertionWord) ||
+                (words[contract.sampleInsertionWord] & 0x7FFU) !=
+                    contract.sampleInsertionOpcode ||
+                (words[contract.blendInsertionWord] & 0x7FFU) !=
+                    contract.blendInsertionOpcode) {
                 return false;
             }
 
             std::optional<std::size_t> temporaryDeclaration;
+            std::optional<std::size_t> firstExecutableWord;
+            bool originalSceneColorDeclaration{};
+            bool originalSceneDepthDeclaration{};
+            bool originalSceneSamplerDeclaration{};
             for (const auto range : ranges) {
                 const auto opcode = words[range.start] & 0x7FFU;
                 if (opcode == kOpcodeDclTemps) {
@@ -772,30 +878,67 @@ namespace gpfix::fixes
                     }
                     temporaryDeclaration = range.start;
                 }
+                if (opcode < 0x58U || opcode > 0x78U) {
+                    if (!firstExecutableWord) {
+                        firstExecutableWord = range.start;
+                    }
+                    continue;
+                }
+                std::vector<Operand> operands;
+                const std::span instruction{
+                    words.data() + range.start,
+                    range.end - range.start,
+                };
+                if (!instructionOperands(instruction, operands)) {
+                    return false;
+                }
+                if (opcode == kOpcodeDclSampler &&
+                    operands.size() == 1U &&
+                    operands[0].type == kOperandSampler &&
+                    registerIndex(operands[0]) == 1U) {
+                    originalSceneSamplerDeclaration = true;
+                } else if (opcode == kOpcodeDclResource &&
+                    !operands.empty() &&
+                    operands[0].type == kOperandResource) {
+                    const auto index = registerIndex(operands[0]);
+                    originalSceneColorDeclaration |= index == 1U;
+                    originalSceneDepthDeclaration |= index == 7U;
+                }
             }
-            if (!temporaryDeclaration ||
+            if (!temporaryDeclaration || !firstExecutableWord ||
                 words[*temporaryDeclaration + 1U] !=
-                    kExpectedOriginalTemporaryCount) {
+                    contract.originalTemporaryCount) {
                 return false;
             }
 
-            constexpr std::array sampleInputs{
-                RegisterSource{ kOperandTemporary, 3U },
-                RegisterSource{ kOperandInput, 5U },
-                RegisterSource{ kOperandTemporary, 1U },
-                RegisterSource{ kOperandInput, 6U },
-                RegisterSource{ kOperandInput, 1U },
-            };
-            constexpr std::array blendInputs{
-                RegisterSource{ kOperandTemporary, 4U },
+            std::vector<std::uint32_t> additionalDeclarations;
+            if (contract.injectSceneDeclarations) {
+                if (originalSceneColorDeclaration ||
+                    originalSceneDepthDeclaration ||
+                    originalSceneSamplerDeclaration ||
+                    sample.sceneColorDeclarationWords.empty() ||
+                    sample.sceneDepthDeclarationWords.empty() ||
+                    sample.sceneSamplerDeclarationWords.empty()) {
+                    return false;
+                }
+                additionalDeclarations.insert(
+                    additionalDeclarations.end(),
+                    sample.sceneSamplerDeclarationWords.begin(),
+                    sample.sceneSamplerDeclarationWords.end());
+                additionalDeclarations.insert(
+                    additionalDeclarations.end(),
+                    sample.sceneColorDeclarationWords.begin(),
+                    sample.sceneColorDeclarationWords.end());
+                additionalDeclarations.insert(
+                    additionalDeclarations.end(),
+                    sample.sceneDepthDeclarationWords.begin(),
+                    sample.sceneDepthDeclarationWords.end());
+            }
+
+            const std::array presentationInputs{
                 RegisterSource{
                     kOperandTemporary,
-                    kCorrectedReflectionTemporary },
-            };
-            constexpr std::array presentationInputs{
-                RegisterSource{
-                    kOperandTemporary,
-                    kCorrectedReflectionTemporary },
+                    contract.correctedReflectionTemporary },
             };
             std::vector<std::uint32_t> sampleBody;
             std::vector<std::uint32_t> blendBody;
@@ -804,9 +947,9 @@ namespace gpfix::fixes
             for (const auto& instruction : sample.body) {
                 if (!remapTemplateInstruction(
                         instruction,
-                        sampleInputs,
-                        kCorrectedReflectionTemporary,
-                        kScratchTemporary,
+                        contract.sampleInputs,
+                        contract.correctedReflectionTemporary,
+                        contract.scratchTemporary,
                         sample.temporaryCount,
                         false,
                         remapped)) {
@@ -818,9 +961,9 @@ namespace gpfix::fixes
             for (const auto& instruction : blend.body) {
                 if (!remapTemplateInstruction(
                         instruction,
-                        blendInputs,
-                        4U,
-                        kScratchTemporary,
+                        contract.blendInputs,
+                        contract.blendInputs[0].index,
+                        contract.scratchTemporary,
                         blend.temporaryCount,
                         false,
                         remapped)) {
@@ -836,7 +979,7 @@ namespace gpfix::fixes
                             instruction,
                             presentationInputs,
                             0U,
-                            kScratchTemporary,
+                            contract.scratchTemporary,
                             presentation->temporaryCount,
                             true,
                             remapped)) {
@@ -849,7 +992,8 @@ namespace gpfix::fixes
                 }
             }
 
-            const auto replacementTemporaryCount = kScratchTemporary +
+            const auto replacementTemporaryCount =
+                contract.scratchTemporary +
                 (std::max)({
                     sample.temporaryCount,
                     blend.temporaryCount,
@@ -860,14 +1004,20 @@ namespace gpfix::fixes
             std::vector<std::uint32_t> patched;
             patched.reserve(
                 words.size() + sampleBody.size() + blendBody.size() +
-                presentationBody.size());
+                presentationBody.size() + additionalDeclarations.size());
             const auto finalInsertionWord = ranges.back().start;
             for (std::size_t index = 0; index < words.size(); ++index) {
-                if (index == kSampleInsertionWord) {
+                if (index == *firstExecutableWord) {
+                    patched.insert(
+                        patched.end(),
+                        additionalDeclarations.begin(),
+                        additionalDeclarations.end());
+                }
+                if (index == contract.sampleInsertionWord) {
                     patched.insert(
                         patched.end(), sampleBody.begin(), sampleBody.end());
                 }
-                if (index == kReflectionBlendInsertionWord) {
+                if (index == contract.blendInsertionWord) {
                     patched.insert(
                         patched.end(), blendBody.begin(), blendBody.end());
                 }
@@ -885,6 +1035,74 @@ namespace gpfix::fixes
             std::memcpy(payload.data(), patched.data(), payload.size());
             return true;
         }
+
+        [[nodiscard]] bool transformForContract(
+            const std::span<const std::byte> original,
+            const std::span<const std::byte> sampleTemplate,
+            const std::span<const std::byte> blendTemplate,
+            std::vector<std::byte>& transformed,
+            WaterShaderTransformFailure& failure,
+            const WaterPatchContract& contract,
+            const std::span<const std::byte> presentationTemplate,
+            const bool requireResourceDeclarations) noexcept
+        {
+            transformed.clear();
+            failure = WaterShaderTransformFailure::kNone;
+            try {
+                if (original.size() != contract.originalSize ||
+                    readU64(original, 4U) != contract.checksumLow ||
+                    readU64(original, 12U) != contract.checksumHigh) {
+                    failure = WaterShaderTransformFailure::
+                        kInvalidOriginalIdentity;
+                    return false;
+                }
+                DxbcContainer container;
+                if (!parseContainer(original, container)) {
+                    failure = WaterShaderTransformFailure::kInvalidContainer;
+                    return false;
+                }
+                PatchTemplate sample;
+                PatchTemplate blend;
+                PatchTemplate presentation;
+                if (!extractTemplate(
+                        sampleTemplate,
+                        requireResourceDeclarations,
+                        sample) ||
+                    !extractTemplate(blendTemplate, false, blend) ||
+                    (!presentationTemplate.empty() &&
+                     !extractTemplate(
+                         presentationTemplate,
+                         false,
+                         presentation))) {
+                    failure = WaterShaderTransformFailure::kInvalidTemplate;
+                    return false;
+                }
+                if (!patchOriginal(
+                        container,
+                        sample,
+                        blend,
+                        presentationTemplate.empty() ? nullptr :
+                            &presentation,
+                        contract)) {
+                    failure = WaterShaderTransformFailure::
+                        kOriginalContractChanged;
+                    return false;
+                }
+                if (!buildContainer(container, transformed)) {
+                    failure = WaterShaderTransformFailure::kBuildFailed;
+                    return false;
+                }
+                return true;
+            } catch (const std::bad_alloc&) {
+                transformed.clear();
+                failure = WaterShaderTransformFailure::kOutOfMemory;
+                return false;
+            } catch (...) {
+                transformed.clear();
+                failure = WaterShaderTransformFailure::kBuildFailed;
+                return false;
+            }
+        }
     }
 
     bool transformWaterReflectionShader(
@@ -896,60 +1114,32 @@ namespace gpfix::fixes
         const std::span<const std::byte> presentationTemplate,
         const bool requireResourceDeclarations) noexcept
     {
-        transformed.clear();
-        failure = WaterShaderTransformFailure::kNone;
-        try {
-            if (original.size() != kWaterOriginalSize ||
-                readU64(original, 4U) != kWaterOriginalChecksumLow ||
-                readU64(original, 12U) != kWaterOriginalChecksumHigh) {
-                failure =
-                    WaterShaderTransformFailure::kInvalidOriginalIdentity;
-                return false;
-            }
-            DxbcContainer container;
-            if (!parseContainer(original, container)) {
-                failure = WaterShaderTransformFailure::kInvalidContainer;
-                return false;
-            }
-            PatchTemplate sample;
-            PatchTemplate blend;
-            PatchTemplate presentation;
-            if (!extractTemplate(
-                    sampleTemplate,
-                    requireResourceDeclarations,
-                    sample) ||
-                !extractTemplate(blendTemplate, false, blend) ||
-                (!presentationTemplate.empty() &&
-                 !extractTemplate(
-                     presentationTemplate,
-                     false,
-                     presentation))) {
-                failure = WaterShaderTransformFailure::kInvalidTemplate;
-                return false;
-            }
-            if (!patchOriginal(
-                    container,
-                    sample,
-                    blend,
-                    presentationTemplate.empty() ? nullptr :
-                        &presentation)) {
-                failure =
-                    WaterShaderTransformFailure::kOriginalContractChanged;
-                return false;
-            }
-            if (!buildContainer(container, transformed)) {
-                failure = WaterShaderTransformFailure::kBuildFailed;
-                return false;
-            }
-            return true;
-        } catch (const std::bad_alloc&) {
-            transformed.clear();
-            failure = WaterShaderTransformFailure::kOutOfMemory;
-            return false;
-        } catch (...) {
-            transformed.clear();
-            failure = WaterShaderTransformFailure::kBuildFailed;
-            return false;
-        }
+        return transformForContract(
+            original,
+            sampleTemplate,
+            blendTemplate,
+            transformed,
+            failure,
+            closeWaterContract,
+            presentationTemplate,
+            requireResourceDeclarations);
+    }
+
+    bool transformFarWaterReflectionShader(
+        const std::span<const std::byte> original,
+        const std::span<const std::byte> sampleTemplate,
+        const std::span<const std::byte> blendTemplate,
+        std::vector<std::byte>& transformed,
+        WaterShaderTransformFailure& failure) noexcept
+    {
+        return transformForContract(
+            original,
+            sampleTemplate,
+            blendTemplate,
+            transformed,
+            failure,
+            farWaterContract,
+            {},
+            true);
     }
 }

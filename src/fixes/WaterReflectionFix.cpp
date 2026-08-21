@@ -8,6 +8,7 @@
 #include "gpfix_water_reflection_direction_ps.h"
 #include "gpfix_water_reflection_present_ps.h"
 #include "gpfix_water_reflection_sample_ps.h"
+#include "gpfix_far_water_reflection_sample_ps.h"
 
 namespace gpfix::fixes
 {
@@ -21,7 +22,9 @@ namespace gpfix::fixes
         diagnosticStorage.clear();
         const auto identity =
             diagnostics::identifyShader(bytecode, bytecodeLength);
-        if (!isStockWaterReflectionPixel(identity)) {
+        const auto closeWater = isStockWaterReflectionPixel(identity);
+        const auto farWater = isStockFarWaterReflectionPixel(identity);
+        if (!closeWater && !farWater) {
             return {
                 bytecode,
                 bytecodeLength,
@@ -34,18 +37,30 @@ namespace gpfix::fixes
         }
 
         WaterShaderTransformFailure failure{};
-        const auto transformed = transformWaterReflectionShader(
-            std::span{
-                static_cast<const std::byte*>(bytecode),
-                bytecodeLength },
-            std::as_bytes(std::span{
-                gpfix_water_reflection_sample_ps }),
-            std::as_bytes(std::span{
-                gpfix_water_reflection_blend_ps }),
-            patchStorage,
-            failure);
+        const auto transformed = closeWater ?
+            transformWaterReflectionShader(
+                std::span{
+                    static_cast<const std::byte*>(bytecode),
+                    bytecodeLength },
+                std::as_bytes(std::span{
+                    gpfix_water_reflection_sample_ps }),
+                std::as_bytes(std::span{
+                    gpfix_water_reflection_blend_ps }),
+                patchStorage,
+                failure) :
+            transformFarWaterReflectionShader(
+                std::span{
+                    static_cast<const std::byte*>(bytecode),
+                    bytecodeLength },
+                std::as_bytes(std::span{
+                    gpfix_far_water_reflection_sample_ps }),
+                std::as_bytes(std::span{
+                    gpfix_water_reflection_blend_ps }),
+                patchStorage,
+                failure);
         WaterShaderTransformFailure diagnosticFailure{};
-        const auto diagnosticTransformed = transformWaterReflectionShader(
+        const auto diagnosticTransformed = closeWater &&
+            transformWaterReflectionShader(
             std::span{
                 static_cast<const std::byte*>(bytecode),
                 bytecodeLength },
@@ -66,7 +81,9 @@ namespace gpfix::fixes
                     patchStorage.data(),
                 diagnosticTransformed ? diagnosticStorage.size() :
                     patchStorage.size(),
-                WaterReflectionReplacement::perEyeRaytrace,
+                closeWater ?
+                    WaterReflectionReplacement::closePerEyeRaytrace :
+                    WaterReflectionReplacement::farPerEyeRaytrace,
                 true,
                 diagnosticTransformed,
             };
@@ -76,7 +93,9 @@ namespace gpfix::fixes
             bytecodeLength,
             bytecode,
             bytecodeLength,
-            WaterReflectionReplacement::perEyeRaytrace,
+            closeWater ?
+                WaterReflectionReplacement::closePerEyeRaytrace :
+                WaterReflectionReplacement::farPerEyeRaytrace,
             false,
             false,
         };

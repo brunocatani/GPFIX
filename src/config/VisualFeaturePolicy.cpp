@@ -172,6 +172,8 @@ namespace gpfix::config
                 } else if (section == "water") {
                     if (key == "benablestereofix") {
                         destination = &policy.waterReflectionStereoFix;
+                    } else if (key == "benablefarstereofix") {
+                        destination = &policy.farWaterReflectionStereoFix;
                     } else if (key == "bshowraydirection") {
                         destination =
                             &policy.waterReflectionRayDiagnostic;
@@ -227,10 +229,11 @@ bEnableFullFix=1
 bRawReflectionWorld=1
 
 [Water]
-# 1 raytraces the native reflection from the real water surface separately
-# for each eye. 0 restores the complete stock water pixel shader for A/B.
+# Controls the close, full-quality water pass only.
 bEnableStereoFix=1
-# Diagnostic only: with the stereo fix enabled, 1 replaces reflection
+# Controls the separate far/LOD water pass only.
+bEnableFarStereoFix=1
+# Close-water diagnostic only: 1 replaces reflection
 # radiance with the current water-ray stage encoded as RGB.
 bShowRayDirection=0
 )ini";

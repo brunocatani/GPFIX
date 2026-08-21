@@ -29,6 +29,7 @@ namespace gpfix::runtime
         std::atomic_bool sslrFullFix{ true };
         std::atomic_bool rawReflectionWorld{ true };
         std::atomic_bool waterReflectionStereoFix{ true };
+        std::atomic_bool farWaterReflectionStereoFix{ true };
         std::atomic_bool waterReflectionRayDiagnostic{};
 
         enum class PolicyField : std::uint8_t
@@ -403,7 +404,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, extendedWorldFarPlane={}, sslrFullFix={}, rawReflectionWorld={}, waterStereoFix={}, waterRayDiagnostic={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, extendedWorldFarPlane={}, sslrFullFix={}, rawReflectionWorld={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -416,6 +417,7 @@ namespace gpfix::runtime
                             activePolicy_.sslrFullFix,
                             activePolicy_.rawReflectionWorld,
                             activePolicy_.waterReflectionStereoFix,
+                            activePolicy_.farWaterReflectionStereoFix,
                             activePolicy_.waterReflectionRayDiagnostic);
                     }
                 } catch (const std::exception& error) {
@@ -631,6 +633,9 @@ namespace gpfix::runtime
                 waterReflectionStereoFix.store(
                     policy.waterReflectionStereoFix,
                     std::memory_order_release);
+                farWaterReflectionStereoFix.store(
+                    policy.farWaterReflectionStereoFix,
+                    std::memory_order_release);
                 waterReflectionRayDiagnostic.store(
                     policy.waterReflectionRayDiagnostic,
                     std::memory_order_release);
@@ -736,6 +741,12 @@ namespace gpfix::runtime
     bool waterReflectionStereoFixEnabled() noexcept
     {
         return waterReflectionStereoFix.load(std::memory_order_acquire);
+    }
+
+    bool farWaterReflectionStereoFixEnabled() noexcept
+    {
+        return farWaterReflectionStereoFix.load(
+            std::memory_order_acquire);
     }
 
     bool waterReflectionRayDiagnosticEnabled() noexcept

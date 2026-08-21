@@ -275,6 +275,7 @@ namespace gpfix::fixes
                 resources_ = std::move(candidate);
                 frontIndex_ = 0;
                 historyAvailable_ = false;
+                latestSourceRadiance_.Reset();
                 suiteStateKnown_ = false;
                 suiteEnabled_ = false;
                 updates_ = 0;
@@ -329,6 +330,26 @@ namespace gpfix::fixes
                 return resources_.constants.Get();
             }
 
+            [[nodiscard]] bool acquireSourceRadiance(
+                ID3D11DeviceContext* context,
+                ID3D11ShaderResourceView** radiance) const noexcept
+            {
+                if (!radiance) {
+                    return false;
+                }
+                *radiance = nullptr;
+                if (!initialized_ || !context || !latestSourceRadiance_ ||
+                    !sameDevice(context, resources_.device.Get()) ||
+                    !sameDevice(
+                        latestSourceRadiance_.Get(),
+                        resources_.device.Get())) {
+                    return false;
+                }
+                *radiance = latestSourceRadiance_.Get();
+                (*radiance)->AddRef();
+                return true;
+            }
+
             [[nodiscard]] bool applySuiteState(
                 ID3D11DeviceContext* context,
                 const bool enabled) noexcept
@@ -345,6 +366,7 @@ namespace gpfix::fixes
                 suiteEnabled_ = enabled;
                 frontIndex_ = 0;
                 historyAvailable_ = false;
+                latestSourceRadiance_.Reset();
                 firstPublicationLogged_ = false;
                 constexpr std::array<float, 4> clear{};
                 for (auto& pair : resources_.cubes) {
@@ -380,6 +402,7 @@ namespace gpfix::fixes
                     recordRejectedUpdate("source or camera contract");
                     return;
                 }
+                latestSourceRadiance_ = sourceRadiance;
 
                 const UpdateConstants constants{
                     radianceDescription.Width,
@@ -572,6 +595,7 @@ namespace gpfix::fixes
             }
 
             Resources resources_{};
+            ComPtr<ID3D11ShaderResourceView> latestSourceRadiance_;
             std::uint32_t frontIndex_{};
             std::uint64_t updates_{};
             std::uint64_t rejectedUpdates_{};
@@ -608,6 +632,13 @@ namespace gpfix::fixes
                 "Standalone SSLR world-direction history initialization failed closed; current-eye SSLR remains available without private history.");
         }
         return initialized;
+    }
+
+    bool acquireSslrSourceRadiance(
+        ID3D11DeviceContext* context,
+        ID3D11ShaderResourceView** radiance) noexcept
+    {
+        return service().acquireSourceRadiance(context, radiance);
     }
 
     ScopedSslrWorldRadianceDraw::ScopedSslrWorldRadianceDraw(

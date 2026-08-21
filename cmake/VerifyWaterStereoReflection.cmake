@@ -1,5 +1,6 @@
 if(NOT DEFINED FXC_EXECUTABLE OR
-   NOT DEFINED SAMPLE_BINARY OR NOT DEFINED DIRECTION_BINARY OR
+   NOT DEFINED SAMPLE_BINARY OR NOT DEFINED FAR_SAMPLE_BINARY OR
+   NOT DEFINED DIRECTION_BINARY OR
    NOT DEFINED PRESENT_BINARY OR NOT DEFINED BLEND_BINARY OR
    NOT DEFINED SHADER_SOURCE OR NOT DEFINED TRANSFORMER_SOURCE OR
    NOT DEFINED FIX_SOURCE OR NOT DEFINED PROBE_SOURCE)
@@ -7,7 +8,8 @@ if(NOT DEFINED FXC_EXECUTABLE OR
     "VerifyWaterStereoReflection requires FXC, template, transformer, fix, and probe inputs")
 endif()
 foreach(required_file IN ITEMS
-    "${FXC_EXECUTABLE}" "${SAMPLE_BINARY}" "${DIRECTION_BINARY}"
+    "${FXC_EXECUTABLE}" "${SAMPLE_BINARY}" "${FAR_SAMPLE_BINARY}"
+    "${DIRECTION_BINARY}"
     "${PRESENT_BINARY}" "${BLEND_BINARY}"
     "${SHADER_SOURCE}" "${TRANSFORMER_SOURCE}" "${FIX_SOURCE}"
     "${PROBE_SOURCE}")
@@ -26,6 +28,7 @@ foreach(required_text IN ITEMS
     "WaterSceneColor : register(t1)"
     "WaterSceneDepth : register(t7)"
     "WaterSceneSampler : register(s1)"
+    "FarWaterData[7]"
     "input.eyeIndex != 0u"
     "incidentViewFromScreen"
     "reflectedWaterView"
@@ -48,6 +51,9 @@ foreach(required_text IN ITEMS
     "maximumSteps = 32u"
     "refinementSteps = 5u"
     "reconstructScenePosition"
+    "WaterSceneDepth.Load(int3(pixel, 0)).x"
+    "RaytraceFarWaterReflectionPS"
+    "input.rasterPosition * FarWaterData[0].xy"
     "projectPosition"
     "WaterSceneColor.SampleLevel"
     "return input.correctedReflection")
@@ -58,12 +64,17 @@ foreach(required_text IN ITEMS
   endif()
 endforeach()
 foreach(required_text IN ITEMS
-    "kWaterOriginalSize = 8228"
-    "kSampleInsertionWord = 942"
-    "kReflectionBlendInsertionWord = 1120"
-    "kExpectedOriginalTemporaryCount = 11"
-    "kCorrectedReflectionTemporary = 11"
-    "kScratchTemporary = 12"
+    "kCloseWaterOriginalSize = 8228"
+    "kFarWaterOriginalSize = 3948"
+    "0x7057B9787C6F9966ULL"
+    "1958U"
+    "942U"
+    "1120U"
+    "900U"
+    "167U"
+    "530U"
+    "farSampleInputs"
+    "injectSceneDeclarations"
     "std::pair<std::uint32_t, std::uint32_t>{ 12U, 61U }"
     "RegisterSource{ kOperandInput, 5U }"
     "RegisterSource{ kOperandInput, 6U }"
@@ -81,8 +92,11 @@ foreach(required_text IN ITEMS
 endforeach()
 foreach(required_text IN ITEMS
     "isStockWaterReflectionPixel"
+    "isStockFarWaterReflectionPixel"
     "transformWaterReflectionShader"
+    "transformFarWaterReflectionShader"
     "gpfix_water_reflection_sample_ps"
+    "gpfix_far_water_reflection_sample_ps"
     "gpfix_water_reflection_direction_ps"
     "gpfix_water_reflection_present_ps"
     "gpfix_water_reflection_blend_ps")
@@ -94,15 +108,43 @@ foreach(required_text IN ITEMS
 endforeach()
 foreach(required_text IN ITEMS
     "selectWaterReflectionPixelShader"
-    "waterReflectionVariants.publish"
-    "waterReflectionVariants.select"
+    "closeWaterReflectionVariants"
+    "farWaterReflectionVariants"
     "waterReflectionStereoFixEnabled()"
+    "farWaterReflectionStereoFixEnabled()"
+    "ScopedFarWaterReflectionResources"
     "waterReflectionRayDiagnosticEnabled()"
     "waterReflectionStockFallbacks")
   string(FIND "${probe}" "${required_text}" found_at)
   if(found_at EQUAL -1)
     message(FATAL_ERROR
       "Water reflection hook regression: '${required_text}' is absent")
+  endif()
+endforeach()
+
+execute_process(
+  COMMAND "${FXC_EXECUTABLE}" /dumpbin /nologo "${FAR_SAMPLE_BINARY}"
+  RESULT_VARIABLE far_sample_result
+  OUTPUT_VARIABLE far_sample_assembly
+  ERROR_VARIABLE far_sample_error)
+if(NOT far_sample_result EQUAL 0)
+  message(FATAL_ERROR
+    "FXC could not disassemble far-water raytrace template: ${far_sample_error}")
+endif()
+foreach(pattern IN ITEMS
+    "ps_5_0"
+    "dcl_constantbuffer CB0\\[1\\], immediateIndexed"
+    "dcl_constantbuffer CB12\\[61\\], dynamicIndexed"
+    "dcl_sampler s1"
+    "dcl_resource_texture2d.* t1"
+    "dcl_resource_texture2d.* t7"
+    "dcl_input_ps linear v0.xyz"
+    "dcl_input_ps linear v1.xy"
+    "dcl_input_ps linear v2.xyz"
+    "dcl_input_ps constant v3.x")
+  if(NOT far_sample_assembly MATCHES "${pattern}")
+    message(FATAL_ERROR
+      "Far-water raytrace template is missing '${pattern}'")
   endif()
 endforeach()
 

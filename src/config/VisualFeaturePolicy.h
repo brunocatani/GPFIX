@@ -20,6 +20,7 @@ namespace gpfix::config
         bool sslrFullFix{ true };
         bool rawReflectionWorld{ true };
         bool waterReflectionStereoFix{ true };
+        bool farWaterReflectionStereoFix{ true };
         bool waterReflectionRayDiagnostic{};
 
         [[nodiscard]] bool operator==(

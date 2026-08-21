@@ -3,6 +3,11 @@ cbuffer CameraParameters : register(b12)
     float4 CameraData[61];
 };
 
+cbuffer FarWaterParameters : register(b0)
+{
+    float4 FarWaterData[7];
+};
+
 Texture2D<float4> WaterSceneColor : register(t1);
 Texture2D<float4> WaterSceneDepth : register(t7);
 SamplerState WaterSceneSampler : register(s1);
@@ -147,7 +152,7 @@ bool reconstructScenePosition(
     const uint2 pixel = min(
         (uint2)(saturate(packed) * float2(width, height)),
         uint2(width - 1u, height - 1u));
-    const float rawDepth = WaterSceneDepth.Load(int3(pixel, 0)).y;
+    const float rawDepth = WaterSceneDepth.Load(int3(pixel, 0)).x;
     if (!isfinite(rawDepth)) {
         position = 0.0f;
         return false;
@@ -398,6 +403,26 @@ float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
         previousValid = true;
     }
     return 0.0f;
+}
+
+struct FarWaterRaytraceInput
+{
+    float3 waterNormal : TEXCOORD0;
+    float2 rasterPosition : TEXCOORD1;
+    float3 eyeRelativeReceiver : TEXCOORD2;
+    nointerpolation uint eyeIndex : EYEINDEX;
+};
+
+float4 RaytraceFarWaterReflectionPS(
+    FarWaterRaytraceInput input) : SV_Target0
+{
+    WaterRaytraceInput rayInput;
+    rayInput.waterNormal = input.waterNormal;
+    rayInput.receiverView = input.eyeRelativeReceiver;
+    rayInput.packedUv = input.rasterPosition * FarWaterData[0].xy;
+    rayInput.eyeIndex = input.eyeIndex;
+    rayInput.eyeRelativeReceiver = input.eyeRelativeReceiver;
+    return RaytraceWaterReflectionPS(rayInput);
 }
 
 float4 VisualizeWaterReflectionDirectionPS(
