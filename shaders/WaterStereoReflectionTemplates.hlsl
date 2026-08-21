@@ -198,24 +198,96 @@ bool projectPosition(
     return rightEye ? packed.x > 0.5f : packed.x < 0.5f;
 }
 
-float depthGap(
-    float3 rayPosition,
+float3 eyeOriginFromMidpoint(bool rightEye)
+{
+    const float3 midpoint =
+        (CameraData[59u].xyz + CameraData[60u].xyz) * 0.5f;
+    return CameraData[rightEye ? 60u : 59u].xyz - midpoint;
+}
+
+float3 viewToMidpointWorld(float3 position, bool rightEye)
+{
+    return transformRows(20u, position) +
+        eyeOriginFromMidpoint(rightEye);
+}
+
+float3 midpointWorldToView(float3 position, bool rightEye)
+{
+    return transformRows(
+        0u,
+        position - eyeOriginFromMidpoint(rightEye));
+}
+
+bool projectMidpointWorld(
+    float3 position,
+    bool rightEye,
+    out float2 packed)
+{
+    return projectPosition(
+        midpointWorldToView(position, rightEye),
+        rightEye,
+        packed);
+}
+
+bool reconstructSceneMidpointWorld(
     float2 packed,
     bool rightEye,
+    out float3 position)
+{
+    float3 viewPosition;
+    if (!reconstructScenePosition(packed, rightEye, viewPosition)) {
+        position = 0.0f;
+        return false;
+    }
+    position = viewToMidpointWorld(viewPosition, rightEye);
+    return all(isfinite(position));
+}
+
+bool sharedDepthGap(
+    float3 rayPosition,
+    float3 rayDirection,
+    out float gap,
     out float3 scenePosition)
 {
-    if (!reconstructScenePosition(packed, rightEye, scenePosition)) {
+    float2 leftUv;
+    float2 rightUv;
+    float3 leftScene;
+    float3 rightScene;
+    const bool leftValid =
+        projectMidpointWorld(rayPosition, false, leftUv) &&
+        reconstructSceneMidpointWorld(leftUv, false, leftScene);
+    const bool rightValid =
+        projectMidpointWorld(rayPosition, true, rightUv) &&
+        reconstructSceneMidpointWorld(rightUv, true, rightScene);
+    if (!leftValid && !rightValid) {
+        gap = -1.0e20f;
         scenePosition = 0.0f;
-        return -1.0e20f;
+        return false;
     }
-    return rayPosition.z - scenePosition.z;
+
+    const float leftGap = leftValid ?
+        dot(rayPosition - leftScene, rayDirection) : -1.0e20f;
+    const float rightGap = rightValid ?
+        dot(rayPosition - rightScene, rayDirection) : -1.0e20f;
+    if (rightGap > leftGap) {
+        gap = rightGap;
+        scenePosition = rightScene;
+    } else {
+        gap = leftGap;
+        scenePosition = leftScene;
+    }
+    return isfinite(gap) && gap > -1.0e19f;
 }
 
 float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
 {
     const bool rightEye = input.eyeIndex != 0u;
-    const float3 receiver = receiverViewFromScreen(input, rightEye);
-    const float3 reflection = reflectedWaterView(input, rightEye);
+    const float3 receiver = viewToMidpointWorld(
+        receiverViewFromScreen(input, rightEye),
+        rightEye);
+    const float3 reflection = normalize(transformRows(
+        20u,
+        reflectedWaterView(input, rightEye)));
     if (!all(isfinite(receiver)) || !all(isfinite(reflection))) {
         return 0.0f;
     }
@@ -237,18 +309,13 @@ float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
             maximumTravel,
             normalizedStep * normalizedStep);
         const float3 rayPosition = receiver + reflection * travel;
-        float2 rayUv;
-        if (!projectPosition(rayPosition, rightEye, rayUv)) {
-            break;
-        }
-
         float3 scenePosition;
-        const float gap = depthGap(
+        float gap;
+        if (!sharedDepthGap(
             rayPosition,
-            rayUv,
-            rightEye,
-            scenePosition);
-        if (gap <= -1.0e19f) {
+            reflection,
+            gap,
+            scenePosition)) {
             previousValid = false;
             continue;
         }
@@ -256,30 +323,24 @@ float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
         if (previousValid && previousGap < 0.0f && gap >= 0.0f) {
             float lower = previousTravel;
             float upper = travel;
-            float2 hitUv = rayUv;
             float3 hitScene = scenePosition;
             [loop]
             for (uint refine = 0u; refine < refinementSteps; ++refine) {
                 const float candidateTravel = (lower + upper) * 0.5f;
                 const float3 candidateRay =
                     receiver + reflection * candidateTravel;
-                float2 candidateUv;
-                if (!projectPosition(
-                        candidateRay,
-                        rightEye,
-                        candidateUv)) {
+                float3 candidateScene;
+                float candidateGap;
+                if (!sharedDepthGap(
+                    candidateRay,
+                    reflection,
+                    candidateGap,
+                    candidateScene)) {
                     lower = candidateTravel;
                     continue;
                 }
-                float3 candidateScene;
-                const float candidateGap = depthGap(
-                    candidateRay,
-                    candidateUv,
-                    rightEye,
-                    candidateScene);
                 if (candidateGap >= 0.0f) {
                     upper = candidateTravel;
-                    hitUv = candidateUv;
                     hitScene = candidateScene;
                 } else {
                     lower = candidateTravel;
@@ -295,6 +356,16 @@ float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
             const float thickness =
                 1.0f + max(hitTravel, 0.0f) * 0.01f;
             if (hitTravel > minimumTravel && separation <= thickness) {
+                float2 hitUv;
+                if (!projectMidpointWorld(
+                        hitScene,
+                        rightEye,
+                        hitUv)) {
+                    previousTravel = travel;
+                    previousGap = gap;
+                    previousValid = true;
+                    continue;
+                }
                 const float2 localHit = eyeLocalUv(hitUv, rightEye);
                 const float edge = min(
                     min(localHit.x, 1.0f - localHit.x),

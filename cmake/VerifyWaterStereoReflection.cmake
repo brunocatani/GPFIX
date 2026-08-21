@@ -34,6 +34,10 @@ foreach(required_text IN ITEMS
     "stableWaterNormalView"
     "cross(ddx(receiver), ddy(receiver))"
     "tangent * detail.x"
+    "eyeOriginFromMidpoint"
+    "viewToMidpointWorld"
+    "projectMidpointWorld"
+    "sharedDepthGap"
     "VisualizeWaterReflectionDirectionPS"
     "PresentWaterDiagnosticPS"
     "input.diagnostic.rgb * scale"
@@ -59,7 +63,7 @@ foreach(required_text IN ITEMS
     "kExpectedOriginalTemporaryCount = 11"
     "kCorrectedReflectionTemporary = 11"
     "kScratchTemporary = 12"
-    "std::pair<std::uint32_t, std::uint32_t>{ 12U, 48U }"
+    "std::pair<std::uint32_t, std::uint32_t>{ 12U, 61U }"
     "RegisterSource{ kOperandInput, 5U }"
     "RegisterSource{ kOperandInput, 6U }"
     "RegisterSource{ kOperandInput, 1U }"
@@ -153,7 +157,7 @@ if(NOT sample_result EQUAL 0)
 endif()
 foreach(pattern IN ITEMS
     "ps_5_0"
-    "dcl_constantbuffer CB12\\[48\\], dynamicIndexed"
+    "dcl_constantbuffer CB12\\[61\\], dynamicIndexed"
     "dcl_sampler s1"
     "dcl_resource_texture2d.* t1"
     "dcl_resource_texture2d.* t7"
