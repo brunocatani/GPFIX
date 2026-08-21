@@ -60,11 +60,11 @@ float3 receiverViewFromScreen(
     WaterRaytraceInput input,
     bool rightEye)
 {
-    float3 direction = incidentViewFromScreen(input.packedUv, rightEye);
-    if (dot(direction, input.receiverView) < 0.0f) {
-        direction = -direction;
-    }
-    return direction * length(input.eyeRelativeReceiver);
+    // The stock vertex vector points from the surface toward the eye. The
+    // inverse-projected fixed-clip ray already points from the eye toward the
+    // surface, which is the receiver direction required by the marcher.
+    return incidentViewFromScreen(input.packedUv, rightEye) *
+        length(input.eyeRelativeReceiver);
 }
 
 float3 stableWaterNormalView(
