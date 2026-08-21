@@ -32,7 +32,7 @@ foreach(required_text IN ITEMS
     "VisualizeWaterReflectionDirectionPS"
     "PresentWaterDiagnosticPS"
     "input.diagnostic.rgb * scale"
-    "incidentWorld * 0.5f + 0.5f"
+    "0.5f + encodedDirection * 0.5f"
     "input.receiverView"
     "input.waterNormal"
     "maximumSteps = 32u"

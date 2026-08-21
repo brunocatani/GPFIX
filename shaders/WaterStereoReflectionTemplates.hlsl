@@ -290,7 +290,9 @@ float4 VisualizeWaterReflectionDirectionPS(
     if (!all(isfinite(incidentWorld))) {
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }
-    return float4(saturate(incidentWorld * 0.5f + 0.5f), 1.0f);
+    const float3 encodedDirection =
+        saturate(incidentWorld * 0.5f + 0.5f);
+    return float4(0.5f + encodedDirection * 0.5f, 1.0f);
 }
 
 struct WaterDiagnosticPresentInput
