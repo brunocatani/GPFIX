@@ -64,10 +64,14 @@ foreach(required_text IN ITEMS
     "runtime::sslrFullFixEnabled()"
     "ClearUnorderedAccessViewFloat"
     "PSGetShaderResources(0, 1, &sourceDepth)"
+    "PSGetShaderResources(2, 1, &receiverDepth)"
     "PSGetShaderResources(3, 1, &sourceRadiance)"
     "PSGetConstantBuffers(12, 1, &sceneConstants)"
     "PSSetShaderResources("
     "context->Dispatch("
+    "updateScreenHistory"
+    "CopyResource("
+    "screenHistory_.cameraConstants"
     "restore.restore()"
     "releaseRetainedState")
   string(FIND
@@ -82,7 +86,6 @@ endforeach()
 foreach(forbidden_text IN ITEMS
     "context->Map("
     "context->GetData("
-    "CopyResource("
     "CopySubresourceRegion("
     "CreateQuery("
     "community_shaders::")

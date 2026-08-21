@@ -86,6 +86,8 @@ set(SSLR_PREPASS_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrPrepassPS.hlsl")
 set(SSLR_RAYTRACE_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrRaytracePS.hlsl")
 set(SSLR_WORLD_RADIANCE_SHADER_SOURCE
   "${ROOT_DIR}/shaders/SslrWorldRadianceCS.hlsl")
+set(SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_SOURCE
+  "${ROOT_DIR}/shaders/SslrScreenHistoryGeometryCS.hlsl")
 set(GENERATED_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(SAO_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sao_blur_h_cs.dxbc")
@@ -111,6 +113,10 @@ set(SSLR_WORLD_RADIANCE_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sslr_world_radiance_cs.dxbc")
 set(SSLR_WORLD_RADIANCE_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_sslr_world_radiance_cs.h")
+set(SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_BINARY
+  "${GENERATED_SHADER_DIR}/gpfix_sslr_screen_history_geometry_cs.dxbc")
+set(SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_HEADER
+  "${GENERATED_SHADER_DIR}/gpfix_sslr_screen_history_geometry_cs.h")
 
 find_program(FXC_EXECUTABLE
   NAMES fxc.exe fxc
@@ -244,6 +250,28 @@ add_custom_command(
   COMMENT "Compiling and verifying standalone SSLR world radiance"
   VERBATIM)
 
+add_custom_command(
+  OUTPUT
+    "${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_BINARY}"
+    "${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T cs_5_0 /E main /O3 /Ges
+    "/Fo${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_BINARY}"
+    "/Fh${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_HEADER}"
+    /Vngpfix_sslr_screen_history_geometry_cs
+    "${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
+    "-DSHADER_BINARY=${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_BINARY}"
+    "-DSHADER_SOURCE=${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySslrScreenHistoryGeometry.cmake"
+  DEPENDS
+    "${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_SOURCE}"
+    "${ROOT_DIR}/cmake/VerifySslrScreenHistoryGeometry.cmake"
+  COMMENT "Compiling and verifying SSLR receiver history geometry"
+  VERBATIM)
+
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
@@ -294,6 +322,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SSLR_PREPASS_SHADER_SOURCE}"
   "${SSLR_RAYTRACE_SHADER_SOURCE}"
   "${SSLR_WORLD_RADIANCE_SHADER_SOURCE}"
+  "${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_SOURCE}"
   "${SSLR_WORLD_RADIANCE_HEADER}"
   "${SSLR_WORLD_RADIANCE_SOURCE}"
   "${COMPUTE_STATE_SCOPE_HEADER}"
@@ -322,6 +351,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySslrPrepassShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrViewSpaceRaytraceShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrWorldRadiance.cmake"
+  "${ROOT_DIR}/cmake/VerifySslrScreenHistoryGeometry.cmake"
   "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
   "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
   "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake"
@@ -446,6 +476,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SSLR_PREPASS_SHADER_HEADER}"
   "${SSLR_RAYTRACE_SHADER_HEADER}"
   "${SSLR_WORLD_RADIANCE_SHADER_HEADER}"
+  "${SSLR_SCREEN_HISTORY_GEOMETRY_SHADER_HEADER}"
   "${PROBE_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Probe.h"
   "${COMPUTE_STATE_SCOPE_SOURCE}"

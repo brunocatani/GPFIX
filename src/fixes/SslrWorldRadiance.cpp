@@ -2,6 +2,7 @@
 
 #include "fixes/SslrWorldRadiance.h"
 
+#include "gpfix_sslr_screen_history_geometry_cs.h"
 #include "gpfix_sslr_world_radiance_cs.h"
 #include "render/ComputeStateScope.h"
 #include "runtime/VisualFeatureController.h"
@@ -69,10 +70,25 @@ namespace gpfix::fixes
         {
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11ComputeShader> updateShader;
+            ComPtr<ID3D11ComputeShader> screenGeometryShader;
             ComPtr<ID3D11SamplerState> linearSampler;
             ComPtr<ID3D11SamplerState> geometrySampler;
             ComPtr<ID3D11Buffer> constants;
             std::array<CubePair, 2> cubes;
+        };
+
+        struct ScreenHistory final
+        {
+            ComPtr<ID3D11Texture2D> sourceTarget;
+            ComPtr<ID3D11Texture2D> color;
+            ComPtr<ID3D11ShaderResourceView> colorView;
+            ComPtr<ID3D11Texture2D> geometry;
+            ComPtr<ID3D11ShaderResourceView> geometryView;
+            ComPtr<ID3D11UnorderedAccessView> geometryOutput;
+            ComPtr<ID3D11Buffer> cameraConstants;
+            std::uint32_t width{};
+            std::uint32_t height{};
+            bool available{};
         };
 
         [[nodiscard]] bool sameDevice(
@@ -151,6 +167,13 @@ namespace gpfix::fixes
                     sizeof(gpfix_sslr_world_radiance_cs),
                     nullptr,
                     &candidate.updateShader))) {
+                return false;
+            }
+            if (FAILED(device->CreateComputeShader(
+                    gpfix_sslr_screen_history_geometry_cs,
+                    sizeof(gpfix_sslr_screen_history_geometry_cs),
+                    nullptr,
+                    &candidate.screenGeometryShader))) {
                 return false;
             }
 
@@ -283,7 +306,9 @@ namespace gpfix::fixes
                 rejectedUpdates_ = 0;
                 firstPublicationLogged_ = false;
                 firstRejectedUpdateLogged_ = false;
+                firstScreenPublicationLogged_ = false;
                 rawFreezeActive_ = false;
+                screenHistory_ = {};
                 initialized_ = true;
                 return true;
             }
@@ -332,6 +357,278 @@ namespace gpfix::fixes
                 return resources_.constants.Get();
             }
 
+            [[nodiscard]] ID3D11ShaderResourceView* screenColor() const noexcept
+            {
+                return screenHistory_.available ?
+                    screenHistory_.colorView.Get() : nullptr;
+            }
+
+            [[nodiscard]] ID3D11ShaderResourceView* screenGeometry() const noexcept
+            {
+                return screenHistory_.available ?
+                    screenHistory_.geometryView.Get() : nullptr;
+            }
+
+            [[nodiscard]] ID3D11Buffer* screenCameraConstants() const noexcept
+            {
+                return screenHistory_.available ?
+                    screenHistory_.cameraConstants.Get() : nullptr;
+            }
+
+            [[nodiscard]] bool prepareScreenHistory(
+                ID3D11DeviceContext* context,
+                ID3D11RenderTargetView* target,
+                ID3D11ShaderResourceView* receiverDepth,
+                ID3D11Buffer* sceneConstants) noexcept
+            {
+                if (!initialized_ || !context || !target || !receiverDepth ||
+                    !sceneConstants || !sameDevice(target, resources_.device.Get()) ||
+                    !sameDevice(receiverDepth, resources_.device.Get()) ||
+                    !sameDevice(sceneConstants, resources_.device.Get())) {
+                    return false;
+                }
+
+                ComPtr<ID3D11Resource> targetResource;
+                target->GetResource(&targetResource);
+                ComPtr<ID3D11Texture2D> targetTexture;
+                if (!targetResource || FAILED(targetResource.As(&targetTexture)) ||
+                    !targetTexture) {
+                    return false;
+                }
+                D3D11_TEXTURE2D_DESC targetDescription{};
+                targetTexture->GetDesc(&targetDescription);
+                D3D11_RENDER_TARGET_VIEW_DESC targetViewDescription{};
+                target->GetDesc(&targetViewDescription);
+
+                D3D11_SHADER_RESOURCE_VIEW_DESC depthViewDescription{};
+                D3D11_TEXTURE2D_DESC depthDescription{};
+                if (!textureDescription(
+                        receiverDepth,
+                        depthViewDescription,
+                        depthDescription) ||
+                    depthViewDescription.ViewDimension !=
+                        D3D11_SRV_DIMENSION_TEXTURE2D ||
+                    depthViewDescription.Format != DXGI_FORMAT_R32_FLOAT ||
+                    depthDescription.Width != targetDescription.Width ||
+                    depthDescription.Height != targetDescription.Height ||
+                    targetDescription.Width < 2 ||
+                    (targetDescription.Width & 1u) != 0 ||
+                    targetDescription.Height == 0 ||
+                    targetDescription.MipLevels != 1 ||
+                    targetDescription.ArraySize != 1 ||
+                    targetDescription.SampleDesc.Count != 1 ||
+                    targetViewDescription.ViewDimension !=
+                        D3D11_RTV_DIMENSION_TEXTURE2D) {
+                    return false;
+                }
+                D3D11_BUFFER_DESC cameraDescription{};
+                sceneConstants->GetDesc(&cameraDescription);
+                if (cameraDescription.ByteWidth <
+                        kMinimumSceneConstantRows * 16u ||
+                    (cameraDescription.BindFlags &
+                        D3D11_BIND_CONSTANT_BUFFER) == 0) {
+                    return false;
+                }
+                if (screenHistory_.sourceTarget.Get() == targetTexture.Get() &&
+                    screenHistory_.width == targetDescription.Width &&
+                    screenHistory_.height == targetDescription.Height) {
+                    return true;
+                }
+
+                ScreenHistory candidate;
+                candidate.sourceTarget = targetTexture;
+                candidate.width = targetDescription.Width;
+                candidate.height = targetDescription.Height;
+
+                auto colorDescription = targetDescription;
+                colorDescription.Usage = D3D11_USAGE_DEFAULT;
+                colorDescription.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                colorDescription.CPUAccessFlags = 0;
+                colorDescription.MiscFlags = 0;
+                if (FAILED(resources_.device->CreateTexture2D(
+                        &colorDescription,
+                        nullptr,
+                        &candidate.color))) {
+                    return false;
+                }
+                D3D11_SHADER_RESOURCE_VIEW_DESC colorViewDescription{};
+                colorViewDescription.Format = targetViewDescription.Format;
+                colorViewDescription.ViewDimension =
+                    D3D11_SRV_DIMENSION_TEXTURE2D;
+                colorViewDescription.Texture2D.MostDetailedMip = 0;
+                colorViewDescription.Texture2D.MipLevels = 1;
+                if (FAILED(resources_.device->CreateShaderResourceView(
+                        candidate.color.Get(),
+                        &colorViewDescription,
+                        &candidate.colorView))) {
+                    return false;
+                }
+
+                D3D11_TEXTURE2D_DESC geometryDescription{};
+                geometryDescription.Width = targetDescription.Width;
+                geometryDescription.Height = targetDescription.Height;
+                geometryDescription.MipLevels = 1;
+                geometryDescription.ArraySize = 1;
+                geometryDescription.Format =
+                    DXGI_FORMAT_R32G32B32A32_FLOAT;
+                geometryDescription.SampleDesc.Count = 1;
+                geometryDescription.Usage = D3D11_USAGE_DEFAULT;
+                geometryDescription.BindFlags = D3D11_BIND_SHADER_RESOURCE |
+                    D3D11_BIND_UNORDERED_ACCESS;
+                if (FAILED(resources_.device->CreateTexture2D(
+                        &geometryDescription,
+                        nullptr,
+                        &candidate.geometry)) ||
+                    FAILED(resources_.device->CreateShaderResourceView(
+                        candidate.geometry.Get(),
+                        nullptr,
+                        &candidate.geometryView)) ||
+                    FAILED(resources_.device->CreateUnorderedAccessView(
+                        candidate.geometry.Get(),
+                        nullptr,
+                        &candidate.geometryOutput))) {
+                    return false;
+                }
+
+                D3D11_BUFFER_DESC historyCameraDescription{};
+                historyCameraDescription.ByteWidth = cameraDescription.ByteWidth;
+                historyCameraDescription.Usage = D3D11_USAGE_DEFAULT;
+                historyCameraDescription.BindFlags =
+                    D3D11_BIND_CONSTANT_BUFFER;
+                if (FAILED(resources_.device->CreateBuffer(
+                        &historyCameraDescription,
+                        nullptr,
+                        &candidate.cameraConstants))) {
+                    return false;
+                }
+                constexpr std::array<float, 4> clear{};
+                context->ClearUnorderedAccessViewFloat(
+                    candidate.geometryOutput.Get(),
+                    clear.data());
+                screenHistory_ = std::move(candidate);
+                logging::info(
+                    "Initialized GPU-only surface-attached SSLR history at {}x{} with retained receiver geometry and camera state.",
+                    screenHistory_.width,
+                    screenHistory_.height);
+                return true;
+            }
+
+            void updateScreenHistory(
+                ID3D11DeviceContext* context,
+                ID3D11RenderTargetView* target,
+                ID3D11ShaderResourceView* receiverDepth,
+                ID3D11Buffer* sceneConstants) noexcept
+            {
+                if (!prepareScreenHistory(
+                        context,
+                        target,
+                        receiverDepth,
+                        sceneConstants)) {
+                    recordRejectedUpdate("surface history contract");
+                    return;
+                }
+
+                std::array<ID3D11RenderTargetView*,
+                    D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT>
+                    boundTargets{};
+                ID3D11DepthStencilView* boundDepth{};
+                context->OMGetRenderTargets(
+                    static_cast<UINT>(boundTargets.size()),
+                    boundTargets.data(),
+                    &boundDepth);
+                if (boundTargets[0] != target) {
+                    for (auto*& bound : boundTargets) {
+                        if (bound) {
+                            bound->Release();
+                            bound = nullptr;
+                        }
+                    }
+                    if (boundDepth) {
+                        boundDepth->Release();
+                    }
+                    recordRejectedUpdate("surface history render target");
+                    return;
+                }
+                context->OMSetRenderTargets(0, nullptr, nullptr);
+                context->CopyResource(
+                    screenHistory_.color.Get(),
+                    screenHistory_.sourceTarget.Get());
+
+                bool geometryPublished = false;
+                {
+                    render::ScopedComputeState restore(
+                        context,
+                        {
+                            .firstShaderResource = 0,
+                            .shaderResourceCount = 1,
+                            .firstUnorderedAccess = 0,
+                            .unorderedAccessCount = 1,
+                            .firstSampler = 0,
+                            .samplerCount = 0,
+                            .firstConstantBuffer = 12,
+                            .constantBufferCount = 1,
+                        });
+                    if (restore.captured()) {
+                        auto* source = receiverDepth;
+                        auto* output = screenHistory_.geometryOutput.Get();
+                        auto* camera = sceneConstants;
+                        context->CSSetShader(
+                            resources_.screenGeometryShader.Get(),
+                            nullptr,
+                            0);
+                        context->CSSetShaderResources(0, 1, &source);
+                        context->CSSetUnorderedAccessViews(
+                            0,
+                            1,
+                            &output,
+                            nullptr);
+                        context->CSSetConstantBuffers(12, 1, &camera);
+                        context->Dispatch(
+                            (screenHistory_.width + kThreadGroupExtent - 1) /
+                                kThreadGroupExtent,
+                            (screenHistory_.height + kThreadGroupExtent - 1) /
+                                kThreadGroupExtent,
+                            1);
+                        ID3D11ShaderResourceView* nullSource{};
+                        ID3D11UnorderedAccessView* nullOutput{};
+                        context->CSSetShaderResources(0, 1, &nullSource);
+                        context->CSSetUnorderedAccessViews(
+                            0,
+                            1,
+                            &nullOutput,
+                            nullptr);
+                        geometryPublished = restore.restore();
+                    }
+                }
+                context->CopyResource(
+                    screenHistory_.cameraConstants.Get(),
+                    sceneConstants);
+                context->OMSetRenderTargets(
+                    static_cast<UINT>(boundTargets.size()),
+                    boundTargets.data(),
+                    boundDepth);
+                for (auto*& bound : boundTargets) {
+                    if (bound) {
+                        bound->Release();
+                        bound = nullptr;
+                    }
+                }
+                if (boundDepth) {
+                    boundDepth->Release();
+                    boundDepth = nullptr;
+                }
+                if (!geometryPublished) {
+                    recordRejectedUpdate("surface history geometry update");
+                    return;
+                }
+                screenHistory_.available = true;
+                if (!firstScreenPublicationLogged_) {
+                    firstScreenPublicationLogged_ = true;
+                    logging::info(
+                        "SSLR surface-attached history published its first reflection/receiver/camera transaction.");
+                }
+            }
+
             [[nodiscard]] bool applySuiteState(
                 ID3D11DeviceContext* context,
                 const bool enabled) noexcept
@@ -349,7 +646,9 @@ namespace gpfix::fixes
                 frontIndex_ = 0;
                 historyAvailable_ = false;
                 firstPublicationLogged_ = false;
+                firstScreenPublicationLogged_ = false;
                 rawFreezeActive_ = false;
+                screenHistory_.available = false;
                 constexpr std::array<float, 4> clear{};
                 for (auto& pair : resources_.cubes) {
                     context->ClearUnorderedAccessViewFloat(
@@ -394,7 +693,7 @@ namespace gpfix::fixes
                     historyAvailable_ ? 1u : 0u,
                     kHistoryDecay,
                     kVisibleDirectionHistoryBlend,
-                    {},
+                    { screenHistory_.available ? 1u : 0u, 0u },
                     kTeleportDistance,
                     kLocalTranslationStart,
                     kLocalTranslationEnd,
@@ -594,6 +893,7 @@ namespace gpfix::fixes
             }
 
             Resources resources_{};
+            ScreenHistory screenHistory_{};
             std::uint32_t frontIndex_{};
             std::uint64_t updates_{};
             std::uint64_t rejectedUpdates_{};
@@ -603,6 +903,7 @@ namespace gpfix::fixes
             bool suiteEnabled_{};
             bool firstPublicationLogged_{};
             bool firstRejectedUpdateLogged_{};
+            bool firstScreenPublicationLogged_{};
             bool rawFreezeActive_{};
         };
 
@@ -649,14 +950,28 @@ namespace gpfix::fixes
         }
 
         ID3D11ShaderResourceView* sourceDepth{};
+        ID3D11ShaderResourceView* receiverDepth{};
         ID3D11ShaderResourceView* sourceRadiance{};
         ID3D11Buffer* sceneConstants{};
         context_->PSGetShaderResources(0, 1, &sourceDepth);
+        context_->PSGetShaderResources(2, 1, &receiverDepth);
         context_->PSGetShaderResources(3, 1, &sourceRadiance);
         context_->PSGetConstantBuffers(12, 1, &sceneConstants);
         sourceDepth_.Attach(sourceDepth);
+        receiverDepth_.Attach(receiverDepth);
         sourceRadiance_.Attach(sourceRadiance);
         sceneConstants_.Attach(sceneConstants);
+        context_->OMGetRenderTargets(
+            1,
+            raytraceTarget_.GetAddressOf(),
+            nullptr);
+        if (!history.prepareScreenHistory(
+                context_,
+                raytraceTarget_.Get(),
+                receiverDepth_.Get(),
+                sceneConstants_.Get())) {
+            return;
+        }
 
         context_->PSGetShaderResources(
             4,
@@ -667,16 +982,23 @@ namespace gpfix::fixes
             static_cast<UINT>(previousSamplers_.size()),
             previousSamplers_.data());
         context_->PSGetConstantBuffers(11, 1, &previousConstants_);
-        std::array<ID3D11ShaderResourceView*, 3> worldResources{
+        context_->PSGetConstantBuffers(
+            13,
+            1,
+            &previousHistoryCamera_);
+        std::array<ID3D11ShaderResourceView*, 5> worldResources{
             history.radiance(),
             history.validity(),
             history.geometry(),
+            history.screenColor(),
+            history.screenGeometry(),
         };
         std::array<ID3D11SamplerState*, 2> worldSamplers{
             history.sampler(),
             history.geometrySampler(),
         };
         auto* worldConstants = history.constants();
+        auto* historyCamera = history.screenCameraConstants();
         context_->PSSetShaderResources(
             4,
             static_cast<UINT>(worldResources.size()),
@@ -686,6 +1008,7 @@ namespace gpfix::fixes
             static_cast<UINT>(worldSamplers.size()),
             worldSamplers.data());
         context_->PSSetConstantBuffers(11, 1, &worldConstants);
+        context_->PSSetConstantBuffers(13, 1, &historyCamera);
         active_ = true;
     }
 
@@ -700,6 +1023,11 @@ namespace gpfix::fixes
             return;
         }
         restorePixelState();
+        service().updateScreenHistory(
+            context_,
+            raytraceTarget_.Get(),
+            receiverDepth_.Get(),
+            sceneConstants_.Get());
         service().update(
             context_,
             sourceRadiance_.Get(),
@@ -722,6 +1050,10 @@ namespace gpfix::fixes
             static_cast<UINT>(previousSamplers_.size()),
             previousSamplers_.data());
         context_->PSSetConstantBuffers(11, 1, &previousConstants_);
+        context_->PSSetConstantBuffers(
+            13,
+            1,
+            &previousHistoryCamera_);
         for (auto*& resource : previousResources_) {
             if (resource) {
                 resource->Release();
@@ -737,6 +1069,10 @@ namespace gpfix::fixes
         if (previousConstants_) {
             previousConstants_->Release();
             previousConstants_ = nullptr;
+        }
+        if (previousHistoryCamera_) {
+            previousHistoryCamera_->Release();
+            previousHistoryCamera_ = nullptr;
         }
         restored_ = true;
     }
