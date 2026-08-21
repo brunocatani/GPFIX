@@ -120,6 +120,19 @@ PixelOutput main(PixelInput input)
     const float3 incidentView = normalize(eyeRayH.xyz / eyeRayH.w);
     float3 normal = decodeNormal(
         NormalTexture.Sample(NormalSampler, input.uv).xy);
+    const float3 geometricCandidate = cross(
+        ddx(viewPosition),
+        ddy(viewPosition));
+    const float geometricLengthSquared = dot(
+        geometricCandidate,
+        geometricCandidate);
+    if (all(isfinite(geometricCandidate)) &&
+        isfinite(geometricLengthSquared) &&
+        geometricLengthSquared > 1.0e-8f) {
+        // Strict A/B: remove material-normal ownership while preserving the
+        // reconstructed receiver and every raytrace/projection stage.
+        normal = geometricCandidate * rsqrt(geometricLengthSquared);
+    }
 
     // Reflection is invariant to the sign of its normal. The stock-facing
     // predicate discarded otherwise valid reflective pixels according to a
