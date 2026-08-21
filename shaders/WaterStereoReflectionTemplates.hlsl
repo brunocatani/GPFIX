@@ -452,10 +452,9 @@ struct WaterBlendInput
 
 float4 BlendWaterReflectionPS(WaterBlendInput input) : SV_Target0
 {
-    return float4(
-        lerp(
-            input.nativeReflection.rgb,
-            input.correctedReflection.rgb,
-            saturate(input.correctedReflection.a)),
-        input.nativeReflection.a);
+    // Bethesda's t9/t10 samples were generated for the opaque receiver behind
+    // the transparent water. They cannot be a stereo-safe fallback. A miss is
+    // zero confidence, which leaves the stable base water/environment color
+    // already computed by the stock shader; a hit owns RGB and confidence.
+    return input.correctedReflection;
 }

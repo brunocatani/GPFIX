@@ -21,6 +21,8 @@ namespace gpfix::fixes
         constexpr std::uint32_t kOpcodeDclResource = 0x58;
         constexpr std::uint32_t kOpcodeDclConstantBuffer = 0x59;
         constexpr std::uint32_t kOpcodeDclSampler = 0x5A;
+        constexpr std::uint32_t kOpcodeDclInput = 0x5F;
+        constexpr std::uint32_t kOpcodeDclOutputSiv = 0x67;
         constexpr std::uint32_t kOpcodeDclTemps = 0x68;
         constexpr std::uint32_t kOpcodeRet = 0x3E;
         constexpr std::uint32_t kOpcodeDp3 = 0x10;
@@ -531,9 +533,19 @@ namespace gpfix::fixes
                     }
                     result.temporaryCount = instruction[1];
                     body = true;
-                } else if (body && opcode != kOpcodeRet) {
-                    result.body.emplace_back(
-                        instruction.begin(), instruction.end());
+                } else if (opcode < kOpcodeDclInput ||
+                           opcode > kOpcodeDclOutputSiv) {
+                    if (!body) {
+                        body = std::ranges::any_of(
+                            operands,
+                            [](const Operand& operand) noexcept {
+                                return operand.type == kOperandOutput;
+                            });
+                    }
+                    if (body && opcode != kOpcodeRet) {
+                        result.body.emplace_back(
+                            instruction.begin(), instruction.end());
+                    }
                 }
             }
             const auto declarationsReady = !requireResourceDeclarations ||
@@ -541,8 +553,7 @@ namespace gpfix::fixes
                  result.sceneColorDeclaration &&
                  result.sceneDepthDeclaration &&
                  result.sceneSamplerDeclaration);
-            return declarationsReady && result.temporaryCount != 0U &&
-                !result.body.empty();
+            return declarationsReady && !result.body.empty();
         }
 
         [[nodiscard]] std::uint32_t rotateLeft(

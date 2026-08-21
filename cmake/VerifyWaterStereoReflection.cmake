@@ -49,7 +49,7 @@ foreach(required_text IN ITEMS
     "reconstructScenePosition"
     "projectPosition"
     "WaterSceneColor.SampleLevel"
-    "input.nativeReflection.a")
+    "return input.correctedReflection")
   string(FIND "${shader}" "${required_text}" found_at)
   if(found_at EQUAL -1)
     message(FATAL_ERROR
@@ -184,10 +184,8 @@ if(NOT blend_result EQUAL 0)
     "FXC could not disassemble water blend template: ${blend_error}")
 endif()
 foreach(pattern IN ITEMS
-    "dcl_input_ps linear v0.xyzw"
     "dcl_input_ps linear v1.xyzw"
-    "mov_sat"
-    "mov o0.w, v0.w")
+    "mov o0.xyzw, v1.xyzw")
   if(NOT blend_assembly MATCHES "${pattern}")
     message(FATAL_ERROR
       "Water blend template is missing '${pattern}'")
