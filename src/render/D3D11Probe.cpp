@@ -9,6 +9,7 @@
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
 #include "fixes/SslrWorldRadiance.h"
+#include "fixes/WaterReflectionFix.h"
 #include "fixes/WorldFrustumFix.h"
 #include "runtime/VisualFeatureController.h"
 #include "support/Logger.h"
@@ -175,6 +176,9 @@ namespace gpfix::render
         std::atomic_uint64_t reflectionCompositeReplacementAttempts{};
         std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
+        std::atomic_uint64_t waterReflectionReplacementAttempts{};
+        std::atomic_uint64_t waterReflectionReplacementAccepted{};
+        std::atomic_uint64_t waterReflectionStockFallbacks{};
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
@@ -260,12 +264,20 @@ namespace gpfix::render
             raw,
         };
 
+        enum class WaterReflectionVariant : std::size_t
+        {
+            corrected,
+            stock,
+        };
+
         ShaderVariantRegistry<ID3D11VertexShader, 2, 16>
             sslrVertexVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 2, 32>
             sslrPixelVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 32>
             reflectionCompositeVariants;
+        ShaderVariantRegistry<ID3D11PixelShader, 2, 16>
+            waterReflectionVariants;
 
         struct FunctionRange
         {
@@ -1258,6 +1270,90 @@ namespace gpfix::render
                 return result;
             }
 
+            std::vector<std::byte> waterPatchStorage;
+            const auto waterSelection =
+                fixes::selectWaterReflectionPixelShader(
+                    bytecode,
+                    bytecodeLength,
+                    waterPatchStorage);
+            if (waterSelection.targeted()) {
+                waterReflectionReplacementAttempts.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                auto selectedBytecode = waterSelection.data;
+                auto selectedBytecodeLength = waterSelection.size;
+                auto result = originalCreatePixelShader(
+                    device,
+                    selectedBytecode,
+                    selectedBytecodeLength,
+                    linkage,
+                    shader);
+                if (waterSelection.replaced() && SUCCEEDED(result) &&
+                    shader && *shader) {
+                    ID3D11PixelShader* stockShader{};
+                    const auto stockResult = originalCreatePixelShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        &stockShader);
+                    const auto variantsPublished =
+                        SUCCEEDED(stockResult) && stockShader &&
+                        waterReflectionVariants.publish(
+                            *shader,
+                            { *shader, stockShader });
+                    if (variantsPublished) {
+                        waterReflectionReplacementAccepted.fetch_add(
+                            1,
+                            std::memory_order_relaxed);
+                        (void)shaderCatalog.registerShader(
+                            stockShader,
+                            diagnostics::ShaderStage::pixel,
+                            bytecode,
+                            bytecodeLength);
+                    } else {
+                        waterReflectionStockFallbacks.fetch_add(
+                            1,
+                            std::memory_order_relaxed);
+                        (*shader)->Release();
+                        *shader = nullptr;
+                        selectedBytecode = bytecode;
+                        selectedBytecodeLength = bytecodeLength;
+                        result = originalCreatePixelShader(
+                            device,
+                            bytecode,
+                            bytecodeLength,
+                            linkage,
+                            shader);
+                    }
+                    if (stockShader) {
+                        stockShader->Release();
+                    }
+                } else {
+                    waterReflectionStockFallbacks.fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                    if (waterSelection.replaced()) {
+                        selectedBytecode = bytecode;
+                        selectedBytecodeLength = bytecodeLength;
+                        result = originalCreatePixelShader(
+                            device,
+                            bytecode,
+                            bytecodeLength,
+                            linkage,
+                            shader);
+                    }
+                }
+                if (SUCCEEDED(result) && shader && *shader) {
+                    (void)shaderCatalog.registerShader(
+                        *shader,
+                        diagnostics::ShaderStage::pixel,
+                        selectedBytecode,
+                        selectedBytecodeLength);
+                }
+                return result;
+            }
+
             const auto result = originalCreatePixelShader(
                 device,
                 bytecode,
@@ -1365,6 +1461,13 @@ namespace gpfix::render
             selected = reflectionCompositeVariants.select(
                 selected,
                 static_cast<std::size_t>(compositeVariant));
+            const auto waterVariant =
+                runtime::waterReflectionStereoFixEnabled() ?
+                WaterReflectionVariant::corrected :
+                WaterReflectionVariant::stock;
+            selected = waterReflectionVariants.select(
+                selected,
+                static_cast<std::size_t>(waterVariant));
             activePixelShader = shaderCatalog.find(selected);
             if (activePixelShader) {
                 classifyPixelShaderBinding(*activePixelShader);
@@ -2552,6 +2655,15 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .reflectionCompositeStockFallbacks =
                 reflectionCompositeStockFallbacks.load(
+                    std::memory_order_relaxed),
+            .waterReflectionReplacementAttempts =
+                waterReflectionReplacementAttempts.load(
+                    std::memory_order_relaxed),
+            .waterReflectionReplacementAccepted =
+                waterReflectionReplacementAccepted.load(
+                    std::memory_order_relaxed),
+            .waterReflectionStockFallbacks =
+                waterReflectionStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }

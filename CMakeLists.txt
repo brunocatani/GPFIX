@@ -79,6 +79,14 @@ set(WORLD_FRUSTUM_FIX_HEADER
   "${SOURCE_DIR}/fixes/WorldFrustumFix.h")
 set(WORLD_FRUSTUM_FIX_SOURCE
   "${SOURCE_DIR}/fixes/WorldFrustumFix.cpp")
+set(WATER_REFLECTION_FIX_HEADER
+  "${SOURCE_DIR}/fixes/WaterReflectionFix.h")
+set(WATER_REFLECTION_FIX_SOURCE
+  "${SOURCE_DIR}/fixes/WaterReflectionFix.cpp")
+set(WATER_REFLECTION_STEREO_PATCH_HEADER
+  "${SOURCE_DIR}/fixes/WaterReflectionStereoPatch.h")
+set(WATER_REFLECTION_STEREO_PATCH_SOURCE
+  "${SOURCE_DIR}/fixes/WaterReflectionStereoPatch.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -277,6 +285,12 @@ gpfix_verify_world_frustum_fix(
   "${WORLD_FRUSTUM_FIX_SOURCE}"
   "${VISUAL_CONTROLLER_SOURCE}"
   "${PROBE_SOURCE}")
+include("${ROOT_DIR}/cmake/VerifyWaterReflectionStereoPatch.cmake")
+gpfix_verify_water_reflection_stereo_patch(
+  "${WATER_REFLECTION_FIX_HEADER}"
+  "${WATER_REFLECTION_STEREO_PATCH_SOURCE}"
+  "${PROBE_SOURCE}"
+  "${VISUAL_CONTROLLER_SOURCE}")
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
@@ -310,6 +324,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${FOCUS_SHADOW_RESOURCE_FIX_SOURCE}"
   "${WORLD_FRUSTUM_FIX_HEADER}"
   "${WORLD_FRUSTUM_FIX_SOURCE}"
+  "${WATER_REFLECTION_FIX_HEADER}"
+  "${WATER_REFLECTION_FIX_SOURCE}"
+  "${WATER_REFLECTION_STEREO_PATCH_HEADER}"
+  "${WATER_REFLECTION_STEREO_PATCH_SOURCE}"
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
@@ -330,6 +348,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyFocusShadowResourceFix.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyWorldFrustumFix.cmake")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${ROOT_DIR}/cmake/VerifyWaterReflectionStereoPatch.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -395,6 +415,15 @@ add_custom_target(VerifyWorldFrustumFix ALL
     -P "${ROOT_DIR}/cmake/VerifyWorldFrustumFix.cmake"
   COMMENT "Verifying synchronized main-world far-plane correction"
   VERBATIM)
+add_custom_target(VerifyWaterReflectionStereoPatch ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DWATER_REFLECTION_FIX_HEADER=${WATER_REFLECTION_FIX_HEADER}"
+    "-DWATER_REFLECTION_STEREO_PATCH_SOURCE=${WATER_REFLECTION_STEREO_PATCH_SOURCE}"
+    "-DPROBE_SOURCE=${PROBE_SOURCE}"
+    "-DVISUAL_CONTROLLER_SOURCE=${VISUAL_CONTROLLER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyWaterReflectionStereoPatch.cmake"
+  COMMENT "Verifying native water reflection stereo correction"
+  VERBATIM)
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
@@ -433,6 +462,10 @@ add_library(${PROJECT_NAME} SHARED
   "${FOCUS_SHADOW_RESOURCE_FIX_HEADER}"
   "${WORLD_FRUSTUM_FIX_SOURCE}"
   "${WORLD_FRUSTUM_FIX_HEADER}"
+  "${WATER_REFLECTION_FIX_SOURCE}"
+  "${WATER_REFLECTION_FIX_HEADER}"
+  "${WATER_REFLECTION_STEREO_PATCH_SOURCE}"
+  "${WATER_REFLECTION_STEREO_PATCH_HEADER}"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SSLR_WORLD_RADIANCE_SOURCE}"
@@ -459,6 +492,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyVisualFeatureContract VerifyFocusShadowCapture)
 add_dependencies(${PROJECT_NAME} VerifyFocusShadowResourceFix)
 add_dependencies(${PROJECT_NAME} VerifyWorldFrustumFix)
+add_dependencies(${PROJECT_NAME} VerifyWaterReflectionStereoPatch)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -552,5 +586,17 @@ if(BUILD_GPFIX_TESTS)
     GPFIXReflectionCompositePatchTool PRIVATE "${SOURCE_DIR}")
   target_compile_options(GPFIXReflectionCompositePatchTool PRIVATE
     /sdl /utf-8 /permissive- /W4)
+
+  add_executable(GPFIXWaterReflectionStereoPatchTool
+    "${ROOT_DIR}/tests/WaterReflectionStereoPatchTool.cpp"
+    "${WATER_REFLECTION_STEREO_PATCH_SOURCE}")
+  target_compile_features(
+    GPFIXWaterReflectionStereoPatchTool PRIVATE cxx_std_23)
+  target_include_directories(
+    GPFIXWaterReflectionStereoPatchTool PRIVATE "${SOURCE_DIR}")
+  target_compile_options(GPFIXWaterReflectionStereoPatchTool PRIVATE
+    /sdl /utf-8 /permissive- /W4)
+  target_link_libraries(GPFIXWaterReflectionStereoPatchTool PRIVATE
+    d3d11.lib)
 
 endif()

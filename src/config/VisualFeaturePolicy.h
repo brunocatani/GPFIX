@@ -19,6 +19,7 @@ namespace gpfix::config
         bool extendedWorldFarPlane{ true };
         bool sslrFullFix{ true };
         bool rawReflectionWorld{ true };
+        bool waterReflectionStereoFix{ true };
 
         [[nodiscard]] bool operator==(
             const VisualFeaturePolicy&) const noexcept = default;

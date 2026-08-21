@@ -120,7 +120,7 @@ namespace gpfix::config
 
                 const auto managedSection = section == "vrdisplay" ||
                     section == "display" || section == "worldcamera" ||
-                    section == "sslr";
+                    section == "sslr" || section == "water";
                 if (!managedSection) {
                     continue;
                 }
@@ -169,6 +169,9 @@ namespace gpfix::config
                     } else if (key == "brawreflectionworld") {
                         destination = &policy.rawReflectionWorld;
                     }
+                } else if (section == "water" &&
+                           key == "benablestereofix") {
+                    destination = &policy.waterReflectionStereoFix;
                 }
 
                 if (!destination) {
@@ -218,6 +221,11 @@ bEnableFullFix=1
 # With the full fix enabled: 1 shows the raw black diagnostic world; 0 shows
 # the corrected normal game composite with cubemaps and material modulation.
 bRawReflectionWorld=1
+
+[Water]
+# Corrects only the packed-atlas UV used by the native water reflection
+# inputs. 0 restores the complete stock water pixel shader for a live A/B.
+bEnableStereoFix=1
 )ini";
     }
 }
