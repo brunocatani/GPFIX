@@ -125,14 +125,16 @@ float geometryHistoryConfidence(
 
 float3 loadWorldRadiance(
     float3 reflectedWorldDirection,
-    out float validity)
+    out float validity,
+    out float storedValidity)
 {
     const float3 worldDirection = normalize(reflectedWorldDirection);
     if (!all(isfinite(worldDirection))) {
         validity = 0.0f;
+        storedValidity = 0.0f;
         return 0.0f;
     }
-    const float storedValidity = saturate(WorldValidityTexture.SampleLevel(
+    storedValidity = saturate(WorldValidityTexture.SampleLevel(
         WorldRadianceSampler,
         worldDirection,
         0.0f));
@@ -305,14 +307,21 @@ float4 main(PixelInput input) : SV_TARGET
         0u,
         reflectedWorld));
     float worldValidity;
+    float storedWorldValidity;
     const float3 worldRadiance = loadWorldRadiance(
         reflectedWorld,
-        worldValidity);
+        worldValidity,
+        storedWorldValidity);
     if (WorldSourceBlendReserved > 0.5f) {
-        // The raw reflection-world diagnostic owns one source only. Do not
-        // let a current-eye screen hit hide a defect in the persistent world
-        // capture while this mode is selected.
-        return float4(worldRadiance, worldValidity);
+        // Strict ownership-mask view for the frozen cube. Red is stored
+        // directional coverage. Green is the same coverage after geometry
+        // and movement acceptance. A red circle belongs to capture coverage;
+        // a green-only circle belongs to geometric ownership.
+        return float4(
+            storedWorldValidity,
+            worldValidity,
+            0.0f,
+            1.0f);
     }
     float3 receiver;
     if (!all(isfinite(reflectedWorld)) ||
