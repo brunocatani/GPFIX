@@ -267,6 +267,7 @@ namespace gpfix::render
         enum class WaterReflectionVariant : std::size_t
         {
             corrected,
+            rayDirection,
             stock,
         };
 
@@ -276,7 +277,7 @@ namespace gpfix::render
             sslrPixelVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 32>
             reflectionCompositeVariants;
-        ShaderVariantRegistry<ID3D11PixelShader, 2, 16>
+        ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
             waterReflectionVariants;
 
         struct FunctionRange
@@ -1271,11 +1272,13 @@ namespace gpfix::render
             }
 
             std::vector<std::byte> waterPatchStorage;
+            std::vector<std::byte> waterDiagnosticStorage;
             const auto waterSelection =
                 fixes::selectWaterReflectionPixelShader(
                     bytecode,
                     bytecodeLength,
-                    waterPatchStorage);
+                    waterPatchStorage,
+                    waterDiagnosticStorage);
             if (waterSelection.targeted()) {
                 waterReflectionReplacementAttempts.fetch_add(
                     1,
@@ -1291,17 +1294,27 @@ namespace gpfix::render
                 if (waterSelection.replaced() && SUCCEEDED(result) &&
                     shader && *shader) {
                     ID3D11PixelShader* stockShader{};
+                    ID3D11PixelShader* diagnosticShader{};
                     const auto stockResult = originalCreatePixelShader(
                         device,
                         bytecode,
                         bytecodeLength,
                         linkage,
                         &stockShader);
+                    const auto diagnosticResult = originalCreatePixelShader(
+                        device,
+                        waterSelection.diagnosticData,
+                        waterSelection.diagnosticSize,
+                        linkage,
+                        &diagnosticShader);
+                    auto* const publishedDiagnostic =
+                        SUCCEEDED(diagnosticResult) && diagnosticShader ?
+                            diagnosticShader : *shader;
                     const auto variantsPublished =
                         SUCCEEDED(stockResult) && stockShader &&
                         waterReflectionVariants.publish(
                             *shader,
-                            { *shader, stockShader });
+                            { *shader, publishedDiagnostic, stockShader });
                     if (variantsPublished) {
                         waterReflectionReplacementAccepted.fetch_add(
                             1,
@@ -1311,6 +1324,13 @@ namespace gpfix::render
                             diagnostics::ShaderStage::pixel,
                             bytecode,
                             bytecodeLength);
+                        if (diagnosticShader) {
+                            (void)shaderCatalog.registerShader(
+                                diagnosticShader,
+                                diagnostics::ShaderStage::pixel,
+                                waterSelection.diagnosticData,
+                                waterSelection.diagnosticSize);
+                        }
                     } else {
                         waterReflectionStockFallbacks.fetch_add(
                             1,
@@ -1328,6 +1348,9 @@ namespace gpfix::render
                     }
                     if (stockShader) {
                         stockShader->Release();
+                    }
+                    if (diagnosticShader) {
+                        diagnosticShader->Release();
                     }
                 } else {
                     waterReflectionStockFallbacks.fetch_add(
@@ -1462,9 +1485,11 @@ namespace gpfix::render
                 selected,
                 static_cast<std::size_t>(compositeVariant));
             const auto waterVariant =
-                runtime::waterReflectionStereoFixEnabled() ?
-                WaterReflectionVariant::corrected :
-                WaterReflectionVariant::stock;
+                !runtime::waterReflectionStereoFixEnabled() ?
+                    WaterReflectionVariant::stock :
+                    (runtime::waterReflectionRayDiagnosticEnabled() ?
+                        WaterReflectionVariant::rayDirection :
+                        WaterReflectionVariant::corrected);
             selected = waterReflectionVariants.select(
                 selected,
                 static_cast<std::size_t>(waterVariant));

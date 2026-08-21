@@ -252,6 +252,26 @@ float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
     return 0.0f;
 }
 
+float4 VisualizeWaterReflectionDirectionPS(
+    WaterRaytraceInput input) : SV_Target0
+{
+    // Keep the diagnostic on the exact production input contract. Invalid
+    // receiver, UV, or eye data is magenta so an input-remap failure cannot
+    // look like a valid direction.
+    if (!all(isfinite(input.receiverView)) ||
+        !all(isfinite(input.packedUv)) || input.eyeIndex > 1u) {
+        return float4(1.0f, 0.0f, 1.0f, 1.0f);
+    }
+    const float3 normalWorld = normalize(input.waterNormal);
+    const float3 reflectedWorld = normalize(reflect(
+        normalize(input.viewDirection),
+        normalWorld));
+    if (!all(isfinite(reflectedWorld))) {
+        return float4(1.0f, 0.0f, 1.0f, 1.0f);
+    }
+    return float4(saturate(reflectedWorld * 0.5f + 0.5f), 1.0f);
+}
+
 struct WaterBlendInput
 {
     float4 nativeReflection : TEXCOORD0;

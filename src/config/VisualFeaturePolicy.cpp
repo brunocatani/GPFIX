@@ -169,9 +169,13 @@ namespace gpfix::config
                     } else if (key == "brawreflectionworld") {
                         destination = &policy.rawReflectionWorld;
                     }
-                } else if (section == "water" &&
-                           key == "benablestereofix") {
-                    destination = &policy.waterReflectionStereoFix;
+                } else if (section == "water") {
+                    if (key == "benablestereofix") {
+                        destination = &policy.waterReflectionStereoFix;
+                    } else if (key == "bshowraydirection") {
+                        destination =
+                            &policy.waterReflectionRayDiagnostic;
+                    }
                 }
 
                 if (!destination) {
@@ -226,6 +230,9 @@ bRawReflectionWorld=1
 # 1 raytraces the native reflection from the real water surface separately
 # for each eye. 0 restores the complete stock water pixel shader for A/B.
 bEnableStereoFix=1
+# Diagnostic only: with the stereo fix enabled, 1 replaces reflection
+# radiance with the reflected world direction encoded as RGB.
+bShowRayDirection=0
 )ini";
     }
 }

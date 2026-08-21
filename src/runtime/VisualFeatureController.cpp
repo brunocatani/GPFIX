@@ -29,6 +29,7 @@ namespace gpfix::runtime
         std::atomic_bool sslrFullFix{ true };
         std::atomic_bool rawReflectionWorld{ true };
         std::atomic_bool waterReflectionStereoFix{ true };
+        std::atomic_bool waterReflectionRayDiagnostic{};
 
         enum class PolicyField : std::uint8_t
         {
@@ -223,7 +224,7 @@ namespace gpfix::runtime
                             monitorMain(stopToken);
                         });
                     logging::info(
-                        "Visual controller started; GPFIX owns 8 requested gates plus main-world, complete SSLR, and native-water stereo A/B controls and hot-reloads '{}' every 250 ms.",
+                        "Visual controller started; GPFIX owns 8 requested gates plus main-world, complete SSLR, and native-water stereo/diagnostic controls and hot-reloads '{}' every 250 ms.",
                         configPath_.empty() ? "<unresolved>" :
                             configPath_.string());
                     return true;
@@ -402,7 +403,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, extendedWorldFarPlane={}, sslrFullFix={}, rawReflectionWorld={}, waterStereoFix={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, extendedWorldFarPlane={}, sslrFullFix={}, rawReflectionWorld={}, waterStereoFix={}, waterRayDiagnostic={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -414,7 +415,8 @@ namespace gpfix::runtime
                             activePolicy_.extendedWorldFarPlane,
                             activePolicy_.sslrFullFix,
                             activePolicy_.rawReflectionWorld,
-                            activePolicy_.waterReflectionStereoFix);
+                            activePolicy_.waterReflectionStereoFix,
+                            activePolicy_.waterReflectionRayDiagnostic);
                     }
                 } catch (const std::exception& error) {
                     publishRejection(error.what());
@@ -629,6 +631,9 @@ namespace gpfix::runtime
                 waterReflectionStereoFix.store(
                     policy.waterReflectionStereoFix,
                     std::memory_order_release);
+                waterReflectionRayDiagnostic.store(
+                    policy.waterReflectionRayDiagnostic,
+                    std::memory_order_release);
                 refreshSaoEffect(policy.sao);
             }
 
@@ -731,5 +736,11 @@ namespace gpfix::runtime
     bool waterReflectionStereoFixEnabled() noexcept
     {
         return waterReflectionStereoFix.load(std::memory_order_acquire);
+    }
+
+    bool waterReflectionRayDiagnosticEnabled() noexcept
+    {
+        return waterReflectionRayDiagnostic.load(
+            std::memory_order_acquire);
     }
 }

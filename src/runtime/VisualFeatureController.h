@@ -7,4 +7,5 @@ namespace gpfix::runtime
     [[nodiscard]] bool sslrFullFixEnabled() noexcept;
     [[nodiscard]] bool rawReflectionWorldEnabled() noexcept;
     [[nodiscard]] bool waterReflectionStereoFixEnabled() noexcept;
+    [[nodiscard]] bool waterReflectionRayDiagnosticEnabled() noexcept;
 }

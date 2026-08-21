@@ -24,5 +24,6 @@ namespace gpfix::fixes
         std::span<const std::byte> sampleTemplate,
         std::span<const std::byte> blendTemplate,
         std::vector<std::byte>& transformed,
-        WaterShaderTransformFailure& failure) noexcept;
+        WaterShaderTransformFailure& failure,
+        bool requireResourceDeclarations = true) noexcept;
 }

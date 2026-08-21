@@ -1,12 +1,14 @@
 if(NOT DEFINED FXC_EXECUTABLE OR
-   NOT DEFINED SAMPLE_BINARY OR NOT DEFINED BLEND_BINARY OR
+   NOT DEFINED SAMPLE_BINARY OR NOT DEFINED DIRECTION_BINARY OR
+   NOT DEFINED BLEND_BINARY OR
    NOT DEFINED SHADER_SOURCE OR NOT DEFINED TRANSFORMER_SOURCE OR
    NOT DEFINED FIX_SOURCE OR NOT DEFINED PROBE_SOURCE)
   message(FATAL_ERROR
     "VerifyWaterStereoReflection requires FXC, template, transformer, fix, and probe inputs")
 endif()
 foreach(required_file IN ITEMS
-    "${FXC_EXECUTABLE}" "${SAMPLE_BINARY}" "${BLEND_BINARY}"
+    "${FXC_EXECUTABLE}" "${SAMPLE_BINARY}" "${DIRECTION_BINARY}"
+    "${BLEND_BINARY}"
     "${SHADER_SOURCE}" "${TRANSFORMER_SOURCE}" "${FIX_SOURCE}"
     "${PROBE_SOURCE}")
   if(NOT EXISTS "${required_file}")
@@ -25,6 +27,8 @@ foreach(required_text IN ITEMS
     "WaterSceneDepth : register(t7)"
     "WaterSceneSampler : register(s1)"
     "input.eyeIndex != 0u"
+    "VisualizeWaterReflectionDirectionPS"
+    "reflectedWorld * 0.5f + 0.5f"
     "input.receiverView"
     "normalize(input.waterNormal)"
     "maximumSteps = 32u"
@@ -60,6 +64,7 @@ foreach(required_text IN ITEMS
     "isStockWaterReflectionPixel"
     "transformWaterReflectionShader"
     "gpfix_water_reflection_sample_ps"
+    "gpfix_water_reflection_direction_ps"
     "gpfix_water_reflection_blend_ps")
   string(FIND "${fix}" "${required_text}" found_at)
   if(found_at EQUAL -1)
@@ -72,11 +77,32 @@ foreach(required_text IN ITEMS
     "waterReflectionVariants.publish"
     "waterReflectionVariants.select"
     "waterReflectionStereoFixEnabled()"
+    "waterReflectionRayDiagnosticEnabled()"
     "waterReflectionStockFallbacks")
   string(FIND "${probe}" "${required_text}" found_at)
   if(found_at EQUAL -1)
     message(FATAL_ERROR
       "Water reflection hook regression: '${required_text}' is absent")
+  endif()
+endforeach()
+
+execute_process(
+  COMMAND "${FXC_EXECUTABLE}" /dumpbin /nologo "${DIRECTION_BINARY}"
+  RESULT_VARIABLE direction_result
+  OUTPUT_VARIABLE direction_assembly
+  ERROR_VARIABLE direction_error)
+if(NOT direction_result EQUAL 0)
+  message(FATAL_ERROR
+    "FXC could not disassemble water direction diagnostic: ${direction_error}")
+endif()
+foreach(pattern IN ITEMS
+    "ps_5_0"
+    "dcl_input_ps linear v0.xyz"
+    "dcl_input_ps linear v1.xyz"
+    "dcl_input_ps constant v4.x")
+  if(NOT direction_assembly MATCHES "${pattern}")
+    message(FATAL_ERROR
+      "Water direction diagnostic is missing '${pattern}'")
   endif()
 endforeach()
 

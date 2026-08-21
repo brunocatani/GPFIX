@@ -28,6 +28,7 @@ namespace
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->rawReflectionWorld);
         require(parsed.policy->waterReflectionStereoFix);
+        require(!parsed.policy->waterReflectionRayDiagnostic);
     }
 
     void testTemplateRoundTrips()
@@ -42,6 +43,7 @@ namespace
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->rawReflectionWorld);
         require(parsed.policy->waterReflectionStereoFix);
+        require(!parsed.policy->waterReflectionRayDiagnostic);
     }
 
     void testManagedValuesAreCaseInsensitiveAndLiveSwitchable()
@@ -64,6 +66,7 @@ bEnableFullFix=off
 bRawReflectionWorld=no
 [Water]
 bEnableStereoFix=false
+bShowRayDirection=true
 )ini";
         const auto parsed = gpfix::config::parseVisualFeaturePolicy(source);
         require(parsed.policy.has_value());
@@ -79,6 +82,7 @@ bEnableStereoFix=false
         require(!parsed.policy->sslrFullFix);
         require(!parsed.policy->rawReflectionWorld);
         require(!parsed.policy->waterReflectionStereoFix);
+        require(parsed.policy->waterReflectionRayDiagnostic);
     }
 
     void testInvalidOrAmbiguousSaveIsRejectedTransactionally()

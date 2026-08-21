@@ -19,10 +19,13 @@ namespace gpfix::fixes
     {
         const void* data{};
         std::size_t size{};
+        const void* diagnosticData{};
+        std::size_t diagnosticSize{};
         WaterReflectionReplacement replacement{
             WaterReflectionReplacement::none
         };
         bool replacementReady{};
+        bool diagnosticReady{};
 
         [[nodiscard]] bool targeted() const noexcept
         {
@@ -32,6 +35,11 @@ namespace gpfix::fixes
         [[nodiscard]] bool replaced() const noexcept
         {
             return targeted() && replacementReady;
+        }
+
+        [[nodiscard]] bool diagnosticReplaced() const noexcept
+        {
+            return replaced() && diagnosticReady;
         }
     };
 
@@ -55,5 +63,6 @@ namespace gpfix::fixes
         selectWaterReflectionPixelShader(
             const void* bytecode,
             std::size_t bytecodeLength,
-            std::vector<std::byte>& patchStorage) noexcept;
+            std::vector<std::byte>& patchStorage,
+            std::vector<std::byte>& diagnosticStorage) noexcept;
 }

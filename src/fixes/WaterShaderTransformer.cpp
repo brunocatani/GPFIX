@@ -839,7 +839,8 @@ namespace gpfix::fixes
         const std::span<const std::byte> sampleTemplate,
         const std::span<const std::byte> blendTemplate,
         std::vector<std::byte>& transformed,
-        WaterShaderTransformFailure& failure) noexcept
+        WaterShaderTransformFailure& failure,
+        const bool requireResourceDeclarations) noexcept
     {
         transformed.clear();
         failure = WaterShaderTransformFailure::kNone;
@@ -858,7 +859,10 @@ namespace gpfix::fixes
             }
             PatchTemplate sample;
             PatchTemplate blend;
-            if (!extractTemplate(sampleTemplate, true, sample) ||
+            if (!extractTemplate(
+                    sampleTemplate,
+                    requireResourceDeclarations,
+                    sample) ||
                 !extractTemplate(blendTemplate, false, blend)) {
                 failure = WaterShaderTransformFailure::kInvalidTemplate;
                 return false;

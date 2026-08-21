@@ -33,10 +33,13 @@ function(gpfix_verify_visual_feature_contract controller_source loader_source)
       "reloadIfChanged(false)"
       "std::atomic_bool sslrFullFix{ true }"
       "std::atomic_bool rawReflectionWorld{ true }"
+      "std::atomic_bool waterReflectionRayDiagnostic{}"
       "policy.sslrFullFix"
       "policy.rawReflectionWorld"
+      "policy.waterReflectionRayDiagnostic"
       "sslrFullFixEnabled()"
-      "rawReflectionWorldEnabled()")
+      "rawReflectionWorldEnabled()"
+      "waterReflectionRayDiagnosticEnabled()")
     string(FIND "${controller}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
