@@ -231,7 +231,7 @@ bRawReflectionWorld=1
 # for each eye. 0 restores the complete stock water pixel shader for A/B.
 bEnableStereoFix=1
 # Diagnostic only: with the stereo fix enabled, 1 replaces reflection
-# radiance with the reflected world direction encoded as RGB.
+# radiance with the current water-ray stage encoded as RGB.
 bShowRayDirection=0
 )ini";
     }

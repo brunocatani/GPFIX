@@ -43,12 +43,18 @@ float3 eyeToMidpointView(bool rightEye)
     return transformRows(0u, eyeToMidpointWorld);
 }
 
+float3 midpointReceiverView(
+    WaterRaytraceInput input,
+    bool rightEye)
+{
+    return input.receiverView + eyeToMidpointView(rightEye);
+}
+
 float3 reflectedMidpointView(
     WaterRaytraceInput input,
     bool rightEye)
 {
-    const float3 midpointReceiver =
-        input.receiverView + eyeToMidpointView(rightEye);
+    const float3 midpointReceiver = midpointReceiverView(input, rightEye);
     const float3 normalView = normalize(transformRows(
         0u,
         input.waterNormal));
@@ -281,14 +287,13 @@ float4 VisualizeWaterReflectionDirectionPS(
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }
     const bool rightEye = input.eyeIndex != 0u;
-    const float3 reflectedView = reflectedMidpointView(input, rightEye);
-    const float3 reflectedWorld = normalize(transformRows(
+    const float3 incidentWorld = normalize(transformRows(
         20u,
-        reflectedView));
-    if (!all(isfinite(reflectedWorld))) {
+        normalize(midpointReceiverView(input, rightEye))));
+    if (!all(isfinite(incidentWorld))) {
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }
-    return float4(saturate(reflectedWorld * 0.5f + 0.5f), 1.0f);
+    return float4(saturate(incidentWorld * 0.5f + 0.5f), 1.0f);
 }
 
 struct WaterBlendInput

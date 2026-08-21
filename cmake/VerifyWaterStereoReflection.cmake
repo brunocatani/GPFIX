@@ -29,9 +29,10 @@ foreach(required_text IN ITEMS
     "input.eyeIndex != 0u"
     "eyeToMidpointView"
     "CameraData[59u].xyz - CameraData[60u].xyz"
+    "midpointReceiverView"
     "reflectedMidpointView"
     "VisualizeWaterReflectionDirectionPS"
-    "reflectedWorld * 0.5f + 0.5f"
+    "incidentWorld * 0.5f + 0.5f"
     "input.receiverView"
     "input.waterNormal"
     "maximumSteps = 32u"
@@ -102,7 +103,6 @@ endif()
 foreach(pattern IN ITEMS
     "ps_5_0"
     "dcl_constantbuffer CB12\\[61\\], immediateIndexed"
-    "dcl_input_ps linear v0.xyz"
     "dcl_input_ps linear v1.xyz"
     "dcl_input_ps constant v3.x")
   if(NOT direction_assembly MATCHES "${pattern}")
