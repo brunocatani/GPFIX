@@ -53,6 +53,7 @@ foreach(required_text IN ITEMS
     "kExpectedOriginalTemporaryCount = 11"
     "kCorrectedReflectionTemporary = 11"
     "kScratchTemporary = 12"
+    "std::pair<std::uint32_t, std::uint32_t>{ 12U, 61U }"
     "RegisterSource{ kOperandInput, 5U }"
     "RegisterSource{ kOperandInput, 6U }"
     "sample.temporaryCount"

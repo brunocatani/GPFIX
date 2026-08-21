@@ -506,7 +506,7 @@ namespace gpfix::fixes
                 if (opcode == kOpcodeDclConstantBuffer &&
                     operands.size() == 1U &&
                     constantBufferRegister(operands[0]) ==
-                        std::pair<std::uint32_t, std::uint32_t>{ 12U, 48U }) {
+                        std::pair<std::uint32_t, std::uint32_t>{ 12U, 61U }) {
                     result.cameraDeclaration = true;
                 } else if (opcode == kOpcodeDclSampler &&
                     operands.size() == 1U &&
