@@ -29,7 +29,7 @@ function(gpfix_verify_probe_contract source_path)
       "hookOMSetRenderTargetsAndUnorderedAccessViews"
       "diagnostics::observeFocusShadowRenderTargets("
       "diagnostics::observeFocusShadowDepthDraw()"
-      "stock SSLR blending and final composite output remain intact"
+      "Raw SSLR isolation is active for four exact live DFComposite permutations"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)

@@ -27,20 +27,29 @@ namespace gpfix::fixes
             static_cast<const std::byte*>(bytecode),
             bytecodeLength,
         };
-        if (patchStockReflectionCompositeSurfaceAnchoredCubemap(
+        constexpr auto rawSslrIsolation =
+            kReflectionCompositeRuntimeMode ==
+            ReflectionCompositeRuntimeMode::rawSslrIsolation;
+        constexpr auto replacement = rawSslrIsolation ?
+            ReflectionCompositeReplacement::rawSslrIsolation :
+            ReflectionCompositeReplacement::surfaceAnchoredCubemap;
+        const auto patched = rawSslrIsolation ?
+            patchStockReflectionCompositeRawSslr(stockBytes, patchStorage) :
+            patchStockReflectionCompositeSurfaceAnchoredCubemap(
                 stockBytes,
-                patchStorage)) {
+                patchStorage);
+        if (patched) {
             return {
                 patchStorage.data(),
                 patchStorage.size(),
-                ReflectionCompositeReplacement::surfaceAnchoredCubemap,
+                replacement,
                 true,
             };
         }
         return {
             bytecode,
             bytecodeLength,
-            ReflectionCompositeReplacement::surfaceAnchoredCubemap,
+            replacement,
             false,
         };
     }

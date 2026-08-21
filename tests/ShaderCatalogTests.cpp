@@ -1016,6 +1016,76 @@ namespace
         require(rejected.empty());
     }
 
+    void testReflectionCompositePatchOutputsRegularRawSslr()
+    {
+        const auto fixture = makeReflectionCompositePatchFixture();
+        const auto oldShaderSize = readU32(fixture, 44);
+        const auto oldStatOffset = readU32(fixture, 36);
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            fixture,
+            patched));
+        require(patched.size() + 136 == fixture.size());
+        require(readU32(patched, 24) == patched.size());
+        require(readU32(patched, 44) + 136 == oldShaderSize);
+        require(readU32(patched, 36) + 136 == oldStatOffset);
+
+        constexpr std::size_t cameraDeclarationOffset = 48 + 8;
+        constexpr std::size_t sampleOffset = cameraDeclarationOffset +
+            (4 + 7 + 32 + 5 + 7 + 7) * sizeof(std::uint32_t);
+        require(readU32(patched, sampleOffset) == 0x08000036u);
+        require(readU32(patched, sampleOffset + 4) == 0x00100072u);
+        require(readU32(patched, sampleOffset + 8) == 4);
+        constexpr std::size_t blendOffset =
+            sampleOffset + 8 * sizeof(std::uint32_t);
+        require(readU32(patched, blendOffset) == 0x08000038u);
+        require(readU32(patched, blendOffset + 4) == 0x00100072u);
+        require(readU32(patched, blendOffset + 16) == 5);
+        constexpr std::size_t outputOffset =
+            blendOffset + 8 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x05000036u);
+        require(readU32(patched, outputOffset + 4) == 0x00102072u);
+        require(readU32(patched, outputOffset + 16) == 4);
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            patched,
+            rejected));
+        require(rejected.empty());
+    }
+
+    void testReflectionCompositePatchOutputsConditionalRawSslr()
+    {
+        const auto fixture = makeConditionalReflectionCompositePatchFixture();
+        const auto oldShaderSize = readU32(fixture, 44);
+        const auto oldStatOffset = readU32(fixture, 36);
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            fixture,
+            patched));
+        require(patched.size() + 4 == fixture.size());
+        require(readU32(patched, 24) == patched.size());
+        require(readU32(patched, 44) + 4 == oldShaderSize);
+        require(readU32(patched, 36) + 4 == oldStatOffset);
+
+        constexpr std::size_t cameraDeclarationOffset = 48 + 8;
+        constexpr std::size_t sslrSampleOffset = cameraDeclarationOffset +
+            (4 + 7 + 32 + 5 + 7 + 7 + 13) * sizeof(std::uint32_t);
+        require(readU32(patched, sslrSampleOffset) == 0x8B000045u);
+        constexpr std::size_t outputOffset =
+            sslrSampleOffset + 11 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x08000038u);
+        require(readU32(patched, outputOffset + 4) == 0x00102072u);
+        require(readU32(patched, outputOffset + 16) == 6);
+        require(readU32(patched, outputOffset + 20) == 0x00208006u);
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeRawSslr(
+            patched,
+            rejected));
+        require(rejected.empty());
+    }
+
 }
 
 int main()
@@ -1033,5 +1103,7 @@ int main()
     testSslrRaytracePatchRebuildsAndChecksumsTheContainer();
     testReflectionCompositePatchReloadsRegularSurfaceMatrices();
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();
+    testReflectionCompositePatchOutputsRegularRawSslr();
+    testReflectionCompositePatchOutputsConditionalRawSslr();
     return 0;
 }

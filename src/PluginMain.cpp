@@ -167,7 +167,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         gpfix::logging::info(
-            "GPFIX load complete; visual feature gates and the guarded main-world far-plane experiment are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, surface-anchored cubemaps, and bounded focus/directional-shadow identity capture active.");
+            "GPFIX load complete; visual feature gates and the guarded main-world far-plane experiment are GPFIX-owned with live A/B control, exact stock SAO, real SSLR, exact reflection-composite patching, and bounded focus/directional-shadow identity capture active.");
         return true;
     } catch (const std::exception& error) {
         reportBoundaryFailure("F4SEPlugin_Load", error.what());

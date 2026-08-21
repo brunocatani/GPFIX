@@ -9,10 +9,20 @@
 
 namespace gpfix::fixes
 {
+    enum class ReflectionCompositeRuntimeMode : std::uint8_t
+    {
+        correctedComposite,
+        rawSslrIsolation,
+    };
+
+    inline constexpr auto kReflectionCompositeRuntimeMode =
+        ReflectionCompositeRuntimeMode::rawSslrIsolation;
+
     enum class ReflectionCompositeReplacement : std::uint8_t
     {
         none,
         surfaceAnchoredCubemap,
+        rawSslrIsolation,
     };
 
     struct ReflectionCompositeBytecodeSelection

@@ -1504,8 +1504,15 @@ namespace gpfix::render
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
                 "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
-            logging::info(
-                "Surface-anchored cubemap correction is active for four exact live DFComposite permutations; stock SSLR blending and final composite output remain intact.");
+            if constexpr (
+                fixes::kReflectionCompositeRuntimeMode ==
+                fixes::ReflectionCompositeRuntimeMode::rawSslrIsolation) {
+                logging::info(
+                    "Raw SSLR isolation is active for four exact live DFComposite permutations; cubemaps, validity blending, and final material modulation are excluded from the diagnostic output.");
+            } else {
+                logging::info(
+                    "Surface-anchored cubemap correction is active for four exact live DFComposite permutations; stock SSLR blending and final composite output remain intact.");
+            }
             return true;
         }
 
