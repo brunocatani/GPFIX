@@ -19,6 +19,8 @@ namespace gpfix::fixes
         constexpr std::uint32_t kCubeExtent = 128;
         constexpr UINT kThreadGroupExtent = 8;
         constexpr UINT kMinimumSceneConstantRows = 71;
+        constexpr float kHistoryDecay = 0.995f;
+        constexpr float kVisibleDirectionHistoryBlend = 0.85f;
 
         struct Cube final
         {
@@ -39,9 +41,12 @@ namespace gpfix::fixes
             std::uint32_t sourceHeight{};
             std::uint32_t targetExtent{};
             std::uint32_t historyAvailable{};
+            float historyDecay{};
+            float historyBlend{};
+            std::array<std::uint32_t, 2> reserved{};
         };
 
-        static_assert(sizeof(UpdateConstants) == 16);
+        static_assert(sizeof(UpdateConstants) == 32);
 
         struct Resources final
         {
@@ -303,6 +308,9 @@ namespace gpfix::fixes
                     radianceDescription.Height,
                     kCubeExtent,
                     historyAvailable_ ? 1u : 0u,
+                    kHistoryDecay,
+                    kVisibleDirectionHistoryBlend,
+                    {},
                 };
                 context->UpdateSubresource(
                     resources_.constants.Get(),
@@ -363,7 +371,7 @@ namespace gpfix::fixes
                 if (!firstPublicationLogged_) {
                     firstPublicationLogged_ = true;
                     logging::info(
-                        "SSLR world-direction radiance history published its first 128x128x6 stereo cube; each direction now retains its highest-confidence stationary capture independent of headset rotation.");
+                        "SSLR world-direction radiance history published its first 128x128x6 stereo cube; current SSLR now transitions to directionally valid world history before raw screen coverage collapses.");
                 }
             }
 
@@ -463,7 +471,7 @@ namespace gpfix::fixes
         const auto initialized = service().initialize(device, context);
         if (initialized) {
             logging::info(
-                "Initialized standalone GPFIX SSLR world-direction history: two private R16G16B16A16_FLOAT/R32_FLOAT 128x128x6 cube pairs with immutable highest-confidence stationary capture.");
+                "Initialized standalone GPFIX SSLR world-direction history: two private R16G16B16A16_FLOAT/R32_FLOAT 128x128x6 cube pairs, exact draw binding, and bounded stereo update.");
         } else {
             logging::critical(
                 "Standalone SSLR world-direction history initialization failed closed; current-eye SSLR remains available without private history.");

@@ -2,7 +2,6 @@
 // Project both packed eyes into one shared cube and retain directions that
 // leave the current stereo frusta. Radiance is stored premultiplied by
 // directional validity so cube filtering cannot amplify sparse samples.
-// A direction changes only when a later observation has higher confidence.
 
 Texture2D<float3> SourceRadiance : register(t0);
 Texture2D<float> SourceViewDepth : register(t1);
@@ -17,6 +16,9 @@ cbuffer WorldRadianceConstants : register(b11)
     uint2 SourceExtent;
     uint TargetExtent;
     uint HistoryAvailable;
+    float HistoryDecay;
+    float HistoryBlend;
+    uint2 Reserved;
 };
 
 cbuffer Fo4VrSceneConstants : register(b12)
@@ -151,20 +153,26 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
             LinearClampSampler,
             worldDirection,
             0.0f)) : 0.0f;
-    const float4 previousRadiance = HistoryAvailable != 0u ?
+    const float retainedValidity = previousValidity *
+        saturate(HistoryDecay);
+    const float3 retainedRadiance = retainedValidity > 0.0f ?
         max(0.0f, PreviousRadiance.SampleLevel(
             LinearClampSampler,
             worldDirection,
-            0.0f)) : 0.0f;
-    const bool acceptCurrent = currentValidity > previousValidity;
-    const float selectedValidity = acceptCurrent ?
-        currentValidity : previousValidity;
-    const float3 selectedPremultipliedRadiance = acceptCurrent ?
-        max(0.0f, currentRadiance) * currentValidity :
-        previousRadiance.rgb;
+            0.0f).rgb) / max(previousValidity, 1.0e-4f) : 0.0f;
+    const float combinedValidity = saturate(
+        currentValidity + retainedValidity * (1.0f - currentValidity));
+    const float historyWeight = retainedValidity *
+        (currentValidity > 0.0f ? saturate(HistoryBlend) : 1.0f);
+    const float currentWeight = currentValidity *
+        (historyWeight > 0.0f ? 1.0f - saturate(HistoryBlend) : 1.0f);
+    const float totalBlendWeight = currentWeight + historyWeight;
+    const float3 blendedRadiance = totalBlendWeight > 0.0f ?
+        (currentRadiance * currentWeight +
+            retainedRadiance * historyWeight) / totalBlendWeight : 0.0f;
 
     OutputRadiance[dispatchId] = float4(
-        selectedPremultipliedRadiance,
-        selectedValidity);
-    OutputValidity[dispatchId] = selectedValidity;
+        max(0.0f, blendedRadiance) * combinedValidity,
+        combinedValidity);
+    OutputValidity[dispatchId] = combinedValidity;
 }
