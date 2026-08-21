@@ -7,9 +7,12 @@ Texture2D<float3> SourceRadiance : register(t0);
 Texture2D<float> SourceViewDepth : register(t1);
 TextureCube<float4> PreviousRadiance : register(t2);
 TextureCube<float> PreviousValidity : register(t3);
+TextureCube<float4> PreviousGeometry : register(t4);
 RWTexture2DArray<float4> OutputRadiance : register(u0);
 RWTexture2DArray<float> OutputValidity : register(u1);
+RWTexture2DArray<float4> OutputGeometry : register(u2);
 SamplerState LinearClampSampler : register(s0);
+SamplerState PointClampSampler : register(s1);
 
 cbuffer WorldRadianceConstants : register(b11)
 {
@@ -19,6 +22,10 @@ cbuffer WorldRadianceConstants : register(b11)
     float HistoryDecay;
     float HistoryBlend;
     uint2 Reserved;
+    float TeleportDistance;
+    float LocalTranslationStart;
+    float LocalTranslationEnd;
+    float AngularFadeTexels;
 };
 
 cbuffer Fo4VrSceneConstants : register(b12)
@@ -88,11 +95,13 @@ bool sampleEye(
     float3 worldDirection,
     uint eye,
     out float3 radiance,
+    out float4 geometry,
     out float weight)
 {
     float2 localUv;
     if (!projectEye(worldDirection, eye, localUv, weight)) {
         radiance = 0.0f;
+        geometry = 0.0f;
         return false;
     }
     const float2 halfTexel = 0.5f / float2(SourceExtent);
@@ -117,10 +126,101 @@ bool sampleEye(
         all(radiance >= 0.0f) && all(radiance < 65504.0f);
     if (!validDepth || !validRadiance) {
         radiance = 0.0f;
+        geometry = 0.0f;
         weight = 0.0f;
         return false;
     }
+
+    const float3 eyeOrigin = Scene[59u + eye].xyz;
+    const float3 sharedOrigin =
+        (Scene[59u].xyz + Scene[60u].xyz) * 0.5f;
+    if (!all(isfinite(eyeOrigin)) || !all(isfinite(sharedOrigin))) {
+        radiance = 0.0f;
+        geometry = 0.0f;
+        weight = 0.0f;
+        return false;
+    }
+    if (viewDepth <= 1.0e-5f) {
+        geometry = float4(sharedOrigin, -1.0f);
+        return true;
+    }
+
+    const float4 clipPosition = float4(
+        localUv.x * 2.0f - 1.0f,
+        (1.0f - localUv.y) * 2.0f - 1.0f,
+        0.5f,
+        1.0f);
+    const uint inverseProjectionBase = 32u + eye * 4u;
+    const float4 eyeRayH = float4(
+        dot(Scene[inverseProjectionBase + 0u], clipPosition),
+        dot(Scene[inverseProjectionBase + 1u], clipPosition),
+        dot(Scene[inverseProjectionBase + 2u], clipPosition),
+        dot(Scene[inverseProjectionBase + 3u], clipPosition));
+    if (!all(isfinite(eyeRayH)) || abs(eyeRayH.w) <= 1.0e-6f) {
+        radiance = 0.0f;
+        geometry = 0.0f;
+        weight = 0.0f;
+        return false;
+    }
+    const float3 eyeRay = eyeRayH.xyz / eyeRayH.w;
+    if (!all(isfinite(eyeRay)) || abs(eyeRay.z) <= 1.0e-6f) {
+        radiance = 0.0f;
+        geometry = 0.0f;
+        weight = 0.0f;
+        return false;
+    }
+    const float distance = length(eyeRay * (viewDepth / eyeRay.z));
+    const float3 worldPosition = eyeOrigin + worldDirection * distance;
+    if (!isfinite(distance) || distance <= 1.0e-4f ||
+        !all(isfinite(worldPosition))) {
+        radiance = 0.0f;
+        geometry = 0.0f;
+        weight = 0.0f;
+        return false;
+    }
+    geometry = float4(worldPosition, distance);
     return true;
+}
+
+float geometryHistoryConfidence(
+    float4 geometry,
+    float3 worldDirection,
+    float3 currentOrigin)
+{
+    if (!all(isfinite(geometry)) || !all(isfinite(currentOrigin)) ||
+        geometry.w == 0.0f) {
+        return 0.0f;
+    }
+
+    const bool localSample = geometry.w > 0.0f;
+    const float3 captureOrigin = localSample ?
+        geometry.xyz - worldDirection * geometry.w : geometry.xyz;
+    const float displacement = length(currentOrigin - captureOrigin);
+    if (!isfinite(displacement) || displacement >= TeleportDistance) {
+        return 0.0f;
+    }
+    if (!localSample) {
+        return 1.0f;
+    }
+
+    const float3 toPosition = geometry.xyz - currentOrigin;
+    const float currentDistance = length(toPosition);
+    if (!isfinite(currentDistance) || currentDistance <= 1.0e-4f) {
+        return 0.0f;
+    }
+    const float directionError = length(cross(
+        toPosition / currentDistance,
+        worldDirection));
+    const float texelAngle = 2.0f / max((float)TargetExtent, 1.0f);
+    const float angularConfidence = 1.0f - saturate(
+        (directionError - texelAngle * 0.5f) /
+        max(texelAngle * AngularFadeTexels, 1.0e-5f));
+    const float relativeTranslation =
+        displacement / max(geometry.w, 1.0f);
+    const float translationConfidence = 1.0f - saturate(
+        (relativeTranslation - LocalTranslationStart) /
+        max(LocalTranslationEnd - LocalTranslationStart, 1.0e-5f));
+    return angularConfidence * translationConfidence;
 }
 
 [numthreads(8, 8, 1)]
@@ -138,31 +238,73 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
 
     float3 accumulated = 0.0f;
     float totalWeight = 0.0f;
+    float3 accumulatedLocalPosition = 0.0f;
+    float accumulatedLocalDistance = 0.0f;
+    float localWeight = 0.0f;
+    float3 accumulatedDistantOrigin = 0.0f;
+    float distantWeight = 0.0f;
     [unroll]
     for (uint eye = 0u; eye < 2u; ++eye) {
         float3 eyeRadiance;
+        float4 eyeGeometry;
         float eyeWeight;
-        if (sampleEye(worldDirection, eye, eyeRadiance, eyeWeight)) {
+        if (sampleEye(
+                worldDirection,
+                eye,
+                eyeRadiance,
+                eyeGeometry,
+                eyeWeight)) {
             accumulated += eyeRadiance * eyeWeight;
             totalWeight += eyeWeight;
+            if (eyeGeometry.w > 0.0f) {
+                accumulatedLocalPosition += eyeGeometry.xyz * eyeWeight;
+                accumulatedLocalDistance += eyeGeometry.w * eyeWeight;
+                localWeight += eyeWeight;
+            } else {
+                accumulatedDistantOrigin += eyeGeometry.xyz * eyeWeight;
+                distantWeight += eyeWeight;
+            }
         }
     }
 
     const float currentValidity = saturate(totalWeight);
     const float3 currentRadiance = totalWeight > 0.0f ?
         accumulated / totalWeight : 0.0f;
-    const float previousValidity = HistoryAvailable != 0u ?
+    const float4 currentGeometry =
+        localWeight > 0.0f && localWeight >= distantWeight ?
+        float4(
+            accumulatedLocalPosition / localWeight,
+            accumulatedLocalDistance / localWeight) :
+        (distantWeight > 0.0f ?
+            float4(accumulatedDistantOrigin / distantWeight, -1.0f) :
+            0.0f);
+    const float sampledPreviousValidity = HistoryAvailable != 0u ?
         saturate(PreviousValidity.SampleLevel(
             LinearClampSampler,
             worldDirection,
             0.0f)) : 0.0f;
+    const float4 previousGeometry = HistoryAvailable != 0u ?
+        PreviousGeometry.SampleLevel(
+            PointClampSampler,
+            worldDirection,
+            0.0f) : 0.0f;
+    const float3 currentOrigin =
+        (Scene[59u].xyz + Scene[60u].xyz) * 0.5f;
+    const float geometryConfidence = HistoryAvailable != 0u ?
+        geometryHistoryConfidence(
+            previousGeometry,
+            worldDirection,
+            currentOrigin) : 0.0f;
+    const float previousValidity =
+        sampledPreviousValidity * geometryConfidence;
     const float retainedValidity = previousValidity *
         saturate(HistoryDecay);
     const float3 retainedRadiance = retainedValidity > 0.0f ?
         max(0.0f, PreviousRadiance.SampleLevel(
             LinearClampSampler,
             worldDirection,
-            0.0f).rgb) / max(previousValidity, 1.0e-4f) : 0.0f;
+            0.0f).rgb) /
+            max(sampledPreviousValidity, 1.0e-4f) : 0.0f;
     const float combinedValidity = saturate(
         currentValidity + retainedValidity * (1.0f - currentValidity));
     const float historyWeight = retainedValidity *
@@ -178,4 +320,8 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         max(0.0f, blendedRadiance) * combinedValidity,
         combinedValidity);
     OutputValidity[dispatchId] = combinedValidity;
+    const bool publishCurrentGeometry = currentValidity > 0.0f &&
+        (sampledPreviousValidity <= 0.0f || currentValidity >= 0.5f);
+    OutputGeometry[dispatchId] = publishCurrentGeometry ?
+        currentGeometry : previousGeometry;
 }

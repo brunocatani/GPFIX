@@ -7,9 +7,23 @@ cbuffer SslrParameters : register(b0)
     float4 SslrParams;
 };
 
+cbuffer WorldHistoryParameters : register(b11)
+{
+    uint2 WorldSourceExtent;
+    uint WorldTargetExtent;
+    uint WorldHistoryAvailable;
+    float WorldHistoryDecay;
+    float WorldHistoryBlend;
+    uint2 WorldReserved;
+    float WorldTeleportDistance;
+    float WorldLocalTranslationStart;
+    float WorldLocalTranslationEnd;
+    float WorldAngularFadeTexels;
+};
+
 cbuffer CameraParameters : register(b12)
 {
-    float4 CameraData[48];
+    float4 CameraData[61];
 };
 
 Texture2D<float> DepthTexture : register(t0);
@@ -18,8 +32,10 @@ Texture2D<float> ViewDepthTexture : register(t2);
 Texture2D<float4> SceneColorTexture : register(t3);
 TextureCube<float4> WorldRadianceTexture : register(t4);
 TextureCube<float> WorldValidityTexture : register(t5);
+TextureCube<float4> WorldGeometryTexture : register(t6);
 SamplerState SceneColorSampler : register(s3);
 SamplerState WorldRadianceSampler : register(s4);
+SamplerState WorldGeometrySampler : register(s5);
 
 struct PixelInput
 {
@@ -58,6 +74,51 @@ float3 decodeDirection(float2 encoded)
     return normalize(direction);
 }
 
+float geometryHistoryConfidence(
+    float4 geometry,
+    float3 worldDirection,
+    float3 currentOrigin)
+{
+    if (!all(isfinite(geometry)) || !all(isfinite(currentOrigin)) ||
+        geometry.w == 0.0f) {
+        return 0.0f;
+    }
+
+    const bool localSample = geometry.w > 0.0f;
+    const float3 captureOrigin = localSample ?
+        geometry.xyz - worldDirection * geometry.w : geometry.xyz;
+    const float displacement = length(currentOrigin - captureOrigin);
+    if (!isfinite(displacement) ||
+        displacement >= WorldTeleportDistance) {
+        return 0.0f;
+    }
+    if (!localSample) {
+        return 1.0f;
+    }
+
+    const float3 toPosition = geometry.xyz - currentOrigin;
+    const float currentDistance = length(toPosition);
+    if (!isfinite(currentDistance) || currentDistance <= 1.0e-4f) {
+        return 0.0f;
+    }
+    const float directionError = length(cross(
+        toPosition / currentDistance,
+        worldDirection));
+    const float texelAngle =
+        2.0f / max((float)WorldTargetExtent, 1.0f);
+    const float angularConfidence = 1.0f - saturate(
+        (directionError - texelAngle * 0.5f) /
+        max(texelAngle * WorldAngularFadeTexels, 1.0e-5f));
+    const float relativeTranslation =
+        displacement / max(geometry.w, 1.0f);
+    const float translationConfidence = 1.0f - saturate(
+        (relativeTranslation - WorldLocalTranslationStart) /
+        max(
+            WorldLocalTranslationEnd - WorldLocalTranslationStart,
+            1.0e-5f));
+    return angularConfidence * translationConfidence;
+}
+
 float3 loadWorldRadiance(
     float3 reflectedViewDirection,
     out float validity)
@@ -69,18 +130,28 @@ float3 loadWorldRadiance(
         validity = 0.0f;
         return 0.0f;
     }
-    validity = saturate(WorldValidityTexture.SampleLevel(
+    const float storedValidity = saturate(WorldValidityTexture.SampleLevel(
         WorldRadianceSampler,
         worldDirection,
         0.0f));
+    const float4 geometry = WorldGeometryTexture.SampleLevel(
+        WorldGeometrySampler,
+        worldDirection,
+        0.0f);
+    const float3 currentOrigin =
+        (CameraData[59u].xyz + CameraData[60u].xyz) * 0.5f;
+    validity = storedValidity * geometryHistoryConfidence(
+        geometry,
+        worldDirection,
+        currentOrigin);
     const float3 premultiplied = max(
         WorldRadianceTexture.SampleLevel(
             WorldRadianceSampler,
             worldDirection,
             0.0f).rgb,
         0.0f);
-    return validity > 1.0e-4f ?
-        premultiplied / validity : 0.0f;
+    return storedValidity > 1.0e-4f ?
+        premultiplied / storedValidity : 0.0f;
 }
 
 bool loadPrepassData(

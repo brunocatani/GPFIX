@@ -23,8 +23,11 @@ foreach(required_text IN ITEMS
     "SourceViewDepth : register(t1)"
     "PreviousRadiance : register(t2)"
     "PreviousValidity : register(t3)"
+    "PreviousGeometry : register(t4)"
     "OutputRadiance : register(u0)"
     "OutputValidity : register(u1)"
+    "OutputGeometry : register(u2)"
+    "PointClampSampler : register(s1)"
     "WorldRadianceConstants : register(b11)"
     "Fo4VrSceneConstants : register(b12)"
     "matrixBase = 63u + eye * 4u"
@@ -37,9 +40,17 @@ foreach(required_text IN ITEMS
     "HistoryAvailable"
     "HistoryDecay"
     "HistoryBlend"
+    "TeleportDistance"
+    "LocalTranslationStart"
+    "LocalTranslationEnd"
+    "AngularFadeTexels"
+    "geometryHistoryConfidence"
+    "inverseProjectionBase = 32u + eye * 4u"
+    "Scene[59u + eye].xyz"
     "combinedValidity"
     "blendedRadiance"
     "DXGI_FORMAT_R16G16B16A16_FLOAT"
+    "DXGI_FORMAT_R32G32B32A32_FLOAT"
     "kCubeExtent = 128"
     "std::array<CubePair, 2> cubes"
     "ScopedComputeState restore"
@@ -81,9 +92,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 6608 OR
+if(NOT shader_size EQUAL 14720 OR
     NOT shader_sha256 STREQUAL
-      "144b62fe510b6b51e027d8259e16e0f2c59e11fbbc3fc0ec491cf6623b7d4997")
+      "5f66a82bf17f70b59db91a3c5598a2f29955f934f7e99496e21decc10f85a931")
   message(FATAL_ERROR
     "Generated SSLR world-radiance shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -99,15 +110,18 @@ if(NOT dump_result EQUAL 0)
 endif()
 foreach(required_pattern IN ITEMS
     "cs_5_0"
-    "dcl_constantbuffer CB11\\[2\\]"
+    "dcl_constantbuffer CB11\\[3\\]"
     "dcl_constantbuffer CB12\\[71\\]"
     "dcl_sampler s0"
+    "dcl_sampler s1"
     "dcl_resource_texture2d.* t0"
     "dcl_resource_texture2d.* t1"
     "dcl_resource_texturecube.* t2"
     "dcl_resource_texturecube.* t3"
+    "dcl_resource_texturecube.* t4"
     "dcl_uav_typed_texture2darray.* u0"
     "dcl_uav_typed_texture2darray.* u1"
+    "dcl_uav_typed_texture2darray.* u2"
     "dcl_thread_group 8, 8, 1")
   if(NOT shader_assembly MATCHES "${required_pattern}")
     message(FATAL_ERROR

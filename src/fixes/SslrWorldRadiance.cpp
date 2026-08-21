@@ -22,6 +22,10 @@ namespace gpfix::fixes
         constexpr UINT kMinimumSceneConstantRows = 71;
         constexpr float kHistoryDecay = 0.995f;
         constexpr float kVisibleDirectionHistoryBlend = 0.85f;
+        constexpr float kTeleportDistance = 4096.0f;
+        constexpr float kLocalTranslationStart = 0.05f;
+        constexpr float kLocalTranslationEnd = 0.25f;
+        constexpr float kAngularFadeTexels = 4.0f;
 
         struct Cube final
         {
@@ -34,6 +38,7 @@ namespace gpfix::fixes
         {
             Cube radiance;
             Cube validity;
+            Cube geometry;
         };
 
         struct UpdateConstants final
@@ -45,15 +50,20 @@ namespace gpfix::fixes
             float historyDecay{};
             float historyBlend{};
             std::array<std::uint32_t, 2> reserved{};
+            float teleportDistance{};
+            float localTranslationStart{};
+            float localTranslationEnd{};
+            float angularFadeTexels{};
         };
 
-        static_assert(sizeof(UpdateConstants) == 32);
+        static_assert(sizeof(UpdateConstants) == 48);
 
         struct Resources final
         {
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11ComputeShader> updateShader;
-            ComPtr<ID3D11SamplerState> sampler;
+            ComPtr<ID3D11SamplerState> linearSampler;
+            ComPtr<ID3D11SamplerState> geometrySampler;
             ComPtr<ID3D11Buffer> constants;
             std::array<CubePair, 2> cubes;
         };
@@ -148,7 +158,13 @@ namespace gpfix::fixes
             samplerDescription.MaxLOD = D3D11_FLOAT32_MAX;
             if (FAILED(device->CreateSamplerState(
                     &samplerDescription,
-                    &candidate.sampler))) {
+                    &candidate.linearSampler))) {
+                return false;
+            }
+            samplerDescription.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+            if (FAILED(device->CreateSamplerState(
+                    &samplerDescription,
+                    &candidate.geometrySampler))) {
                 return false;
             }
 
@@ -162,6 +178,26 @@ namespace gpfix::fixes
                     &candidate.constants))) {
                 return false;
             }
+            const UpdateConstants initialConstants{
+                0,
+                0,
+                kCubeExtent,
+                0,
+                kHistoryDecay,
+                kVisibleDirectionHistoryBlend,
+                {},
+                kTeleportDistance,
+                kLocalTranslationStart,
+                kLocalTranslationEnd,
+                kAngularFadeTexels,
+            };
+            context->UpdateSubresource(
+                candidate.constants.Get(),
+                0,
+                nullptr,
+                &initialConstants,
+                0,
+                0);
 
             for (auto& pair : candidate.cubes) {
                 if (!createCube(
@@ -171,7 +207,11 @@ namespace gpfix::fixes
                     !createCube(
                         device,
                         DXGI_FORMAT_R32_FLOAT,
-                        pair.validity)) {
+                        pair.validity) ||
+                    !createCube(
+                        device,
+                        DXGI_FORMAT_R32G32B32A32_FLOAT,
+                        pair.geometry)) {
                     return false;
                 }
                 constexpr std::array<float, 4> clear{};
@@ -180,6 +220,9 @@ namespace gpfix::fixes
                     clear.data());
                 context->ClearUnorderedAccessViewFloat(
                     pair.validity.unorderedAccess.Get(),
+                    clear.data());
+                context->ClearUnorderedAccessViewFloat(
+                    pair.geometry.unorderedAccess.Get(),
                     clear.data());
             }
             resources = std::move(candidate);
@@ -254,9 +297,27 @@ namespace gpfix::fixes
                     nullptr;
             }
 
+            [[nodiscard]] ID3D11ShaderResourceView* geometry() const noexcept
+            {
+                return initialized_ ?
+                    resources_.cubes[frontIndex_]
+                        .geometry.shaderResource.Get() :
+                    nullptr;
+            }
+
             [[nodiscard]] ID3D11SamplerState* sampler() const noexcept
             {
-                return resources_.sampler.Get();
+                return resources_.linearSampler.Get();
+            }
+
+            [[nodiscard]] ID3D11SamplerState* geometrySampler() const noexcept
+            {
+                return resources_.geometrySampler.Get();
+            }
+
+            [[nodiscard]] ID3D11Buffer* constants() const noexcept
+            {
+                return resources_.constants.Get();
             }
 
             [[nodiscard]] bool applySuiteState(
@@ -283,6 +344,9 @@ namespace gpfix::fixes
                         clear.data());
                     context->ClearUnorderedAccessViewFloat(
                         pair.validity.unorderedAccess.Get(),
+                        clear.data());
+                    context->ClearUnorderedAccessViewFloat(
+                        pair.geometry.unorderedAccess.Get(),
                         clear.data());
                 }
                 logging::info(
@@ -312,11 +376,11 @@ namespace gpfix::fixes
                     context,
                     {
                         .firstShaderResource = 0,
-                        .shaderResourceCount = 4,
+                        .shaderResourceCount = 5,
                         .firstUnorderedAccess = 0,
-                        .unorderedAccessCount = 2,
+                        .unorderedAccessCount = 3,
                         .firstSampler = 0,
-                        .samplerCount = 1,
+                        .samplerCount = 2,
                         .firstConstantBuffer = 11,
                         .constantBufferCount = 2,
                     });
@@ -326,17 +390,20 @@ namespace gpfix::fixes
                 }
 
                 const auto backIndex = 1u - frontIndex_;
-                std::array<ID3D11ShaderResourceView*, 4> sources{
+                std::array<ID3D11ShaderResourceView*, 5> sources{
                     sourceRadiance,
                     sourceDepth,
                     historyAvailable_ ? radiance() : nullptr,
                     historyAvailable_ ? validity() : nullptr,
+                    historyAvailable_ ? geometry() : nullptr,
                 };
-                std::array<ID3D11UnorderedAccessView*, 2> outputs{
+                std::array<ID3D11UnorderedAccessView*, 3> outputs{
                     resources_.cubes[backIndex]
                         .radiance.unorderedAccess.Get(),
                     resources_.cubes[backIndex]
                         .validity.unorderedAccess.Get(),
+                    resources_.cubes[backIndex]
+                        .geometry.unorderedAccess.Get(),
                 };
                 const UpdateConstants constants{
                     radianceDescription.Width,
@@ -346,6 +413,10 @@ namespace gpfix::fixes
                     kHistoryDecay,
                     kVisibleDirectionHistoryBlend,
                     {},
+                    kTeleportDistance,
+                    kLocalTranslationStart,
+                    kLocalTranslationEnd,
+                    kAngularFadeTexels,
                 };
                 context->UpdateSubresource(
                     resources_.constants.Get(),
@@ -354,7 +425,10 @@ namespace gpfix::fixes
                     &constants,
                     0,
                     0);
-                auto* sampler = resources_.sampler.Get();
+                std::array<ID3D11SamplerState*, 2> samplers{
+                    resources_.linearSampler.Get(),
+                    resources_.geometrySampler.Get(),
+                };
                 std::array<ID3D11Buffer*, 2> constantBuffers{
                     resources_.constants.Get(),
                     sceneConstants,
@@ -372,7 +446,10 @@ namespace gpfix::fixes
                     static_cast<UINT>(outputs.size()),
                     outputs.data(),
                     nullptr);
-                context->CSSetSamplers(0, 1, &sampler);
+                context->CSSetSamplers(
+                    0,
+                    static_cast<UINT>(samplers.size()),
+                    samplers.data());
                 context->CSSetConstantBuffers(
                     11,
                     static_cast<UINT>(constantBuffers.size()),
@@ -384,8 +461,8 @@ namespace gpfix::fixes
                         kThreadGroupExtent,
                     6);
 
-                std::array<ID3D11UnorderedAccessView*, 2> nullOutputs{};
-                std::array<ID3D11ShaderResourceView*, 4> nullSources{};
+                std::array<ID3D11UnorderedAccessView*, 3> nullOutputs{};
+                std::array<ID3D11ShaderResourceView*, 5> nullSources{};
                 context->CSSetUnorderedAccessViews(
                     0,
                     static_cast<UINT>(nullOutputs.size()),
@@ -406,7 +483,7 @@ namespace gpfix::fixes
                 if (!firstPublicationLogged_) {
                     firstPublicationLogged_ = true;
                     logging::info(
-                        "SSLR world-direction radiance history published its first 128x128x6 stereo cube; current SSLR now transitions to directionally valid world history before raw screen coverage collapses.");
+                        "SSLR world-direction radiance history published its first 128x128x6 stereo radiance/validity/geometry cube; local history now rejects camera-translation parallax and large origin discontinuities.");
                 }
             }
 
@@ -508,7 +585,7 @@ namespace gpfix::fixes
         const auto initialized = service().initialize(device, context);
         if (initialized) {
             logging::info(
-                "Initialized standalone GPFIX SSLR world-direction history: two private R16G16B16A16_FLOAT/R32_FLOAT 128x128x6 cube pairs, exact draw binding, and bounded stereo update.");
+                "Initialized standalone GPFIX SSLR world-direction history: two private R16G16B16A16_FLOAT/R32_FLOAT/R32G32B32A32_FLOAT 128x128x6 cube sets with GPU-only movement ownership.");
         } else {
             logging::critical(
                 "Standalone SSLR world-direction history initialization failed closed; current-eye SSLR remains available without private history.");
@@ -543,17 +620,30 @@ namespace gpfix::fixes
             4,
             static_cast<UINT>(previousResources_.size()),
             previousResources_.data());
-        context_->PSGetSamplers(4, 1, &previousSampler_);
-        std::array<ID3D11ShaderResourceView*, 2> worldResources{
+        context_->PSGetSamplers(
+            4,
+            static_cast<UINT>(previousSamplers_.size()),
+            previousSamplers_.data());
+        context_->PSGetConstantBuffers(11, 1, &previousConstants_);
+        std::array<ID3D11ShaderResourceView*, 3> worldResources{
             history.radiance(),
             history.validity(),
+            history.geometry(),
         };
-        auto* worldSampler = history.sampler();
+        std::array<ID3D11SamplerState*, 2> worldSamplers{
+            history.sampler(),
+            history.geometrySampler(),
+        };
+        auto* worldConstants = history.constants();
         context_->PSSetShaderResources(
             4,
             static_cast<UINT>(worldResources.size()),
             worldResources.data());
-        context_->PSSetSamplers(4, 1, &worldSampler);
+        context_->PSSetSamplers(
+            4,
+            static_cast<UINT>(worldSamplers.size()),
+            worldSamplers.data());
+        context_->PSSetConstantBuffers(11, 1, &worldConstants);
         active_ = true;
     }
 
@@ -585,16 +675,26 @@ namespace gpfix::fixes
             4,
             static_cast<UINT>(previousResources_.size()),
             previousResources_.data());
-        context_->PSSetSamplers(4, 1, &previousSampler_);
+        context_->PSSetSamplers(
+            4,
+            static_cast<UINT>(previousSamplers_.size()),
+            previousSamplers_.data());
+        context_->PSSetConstantBuffers(11, 1, &previousConstants_);
         for (auto*& resource : previousResources_) {
             if (resource) {
                 resource->Release();
                 resource = nullptr;
             }
         }
-        if (previousSampler_) {
-            previousSampler_->Release();
-            previousSampler_ = nullptr;
+        for (auto*& sampler : previousSamplers_) {
+            if (sampler) {
+                sampler->Release();
+                sampler = nullptr;
+            }
+        }
+        if (previousConstants_) {
+            previousConstants_->Release();
+            previousConstants_ = nullptr;
         }
         restored_ = true;
     }

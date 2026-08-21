@@ -13,7 +13,7 @@ namespace gpfix::fixes
     // Bind GPFIX-owned world radiance only around the exact custom SSLR draw.
     // The scope retains all overwritten PS state and captures the current
     // reflection-free color, linear depth, and camera constants for the
-    // post-draw cube update.
+    // post-draw radiance, validity, and movement-geometry cube update.
     class ScopedSslrWorldRadianceDraw final
     {
     public:
@@ -36,8 +36,9 @@ namespace gpfix::fixes
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sourceDepth_;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sourceRadiance_;
         Microsoft::WRL::ComPtr<ID3D11Buffer> sceneConstants_;
-        std::array<ID3D11ShaderResourceView*, 2> previousResources_{};
-        ID3D11SamplerState* previousSampler_{};
+        std::array<ID3D11ShaderResourceView*, 3> previousResources_{};
+        std::array<ID3D11SamplerState*, 2> previousSamplers_{};
+        ID3D11Buffer* previousConstants_{};
         bool active_{};
         bool restored_{};
     };
