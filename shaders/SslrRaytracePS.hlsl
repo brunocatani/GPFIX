@@ -22,7 +22,7 @@ cbuffer WorldHistoryParameters : register(b11)
     float WorldCurrentHitFullDistance;
     float WorldCurrentHitZeroDistance;
     float WorldCurrentHitMinimumConfidence;
-    float WorldSourceBlendReserved;
+    float WorldDirectionDiagnostic;
 };
 
 cbuffer CameraParameters : register(b12)
@@ -301,6 +301,11 @@ float4 main(PixelInput input) : SV_TARGET
 
     const bool rightEye = input.uv.x >= 0.5f;
     const float3 reflectedWorld = decodeDirection(encodedDirection);
+    if (WorldDirectionDiagnostic > 0.5f) {
+        return float4(
+            saturate(reflectedWorld * 0.5f + 0.5f),
+            1.0f);
+    }
     const float3 reflected = normalize(transformRows(
         0u,
         reflectedWorld));

@@ -34,6 +34,8 @@ foreach(required_text IN ITEMS
     "distanceOwnership"
     "confidenceOwnership"
     "currentOwnership"
+    "WorldDirectionDiagnostic > 0.5f"
+    "saturate(reflectedWorld * 0.5f + 0.5f)"
     "decodeDirection"
     "reflectedWorld = decodeDirection"
     "reflected = normalize(transformRows("
@@ -64,9 +66,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 15700 OR
+if(NOT shader_size EQUAL 15852 OR
     NOT shader_sha256 STREQUAL
-      "248a6ef39a5b9a5743b59b0c8e44f21cf76b4927ec9a28a9f622c92f753624d4")
+      "47f2568b201c2184aae1f1687847d3221e34302f87410b4a55b288f4d12e9551")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

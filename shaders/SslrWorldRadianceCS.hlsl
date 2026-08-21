@@ -29,7 +29,7 @@ cbuffer WorldRadianceConstants : register(b11)
     float CurrentHitFullDistance;
     float CurrentHitZeroDistance;
     float CurrentHitMinimumConfidence;
-    float SourceBlendReserved;
+    float WorldDirectionDiagnostic;
 };
 
 cbuffer Fo4VrSceneConstants : register(b12)

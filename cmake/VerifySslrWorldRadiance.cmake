@@ -47,6 +47,8 @@ foreach(required_text IN ITEMS
     "CurrentHitFullDistance"
     "CurrentHitZeroDistance"
     "CurrentHitMinimumConfidence"
+    "kWorldDirectionDiagnostic = 1.0f"
+    "WorldDirectionDiagnostic"
     "static_assert(sizeof(UpdateConstants) == 64)"
     "geometryHistoryConfidence"
     "inverseProjectionBase = 32u + eye * 4u"
@@ -96,9 +98,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 14976 OR
+if(NOT shader_size EQUAL 14980 OR
     NOT shader_sha256 STREQUAL
-      "0c3514f01118d91ba55b9351c44b4b43ff3625577b4ddd4ed38a52b099c51a0f")
+      "58a6b0956974069e125ae2685bab5a9b36945ea8b5ec792460c7eb5fcda26cea")
   message(FATAL_ERROR
     "Generated SSLR world-radiance shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
