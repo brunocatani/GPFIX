@@ -167,6 +167,7 @@ namespace gpfix::render
         std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
         std::atomic_bool focusShadowCaptureReported{};
+        std::atomic_bool sslrRaytraceBindingReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 12> methodDetours{};
@@ -814,6 +815,49 @@ namespace gpfix::render
                 return;
             }
             record->executions.fetch_add(1, std::memory_order_relaxed);
+            if (record->semantic.load(std::memory_order_acquire) ==
+                    diagnostics::ShaderSemantic::sslrRaytracing &&
+                !sslrRaytraceBindingReported.exchange(
+                    true,
+                    std::memory_order_acq_rel)) {
+                ID3D11Buffer* parameterBuffer{};
+                ID3D11Buffer* perFrameCameraBuffer{};
+                context->PSGetConstantBuffers(0, 1, &parameterBuffer);
+                context->PSGetConstantBuffers(
+                    12,
+                    1,
+                    &perFrameCameraBuffer);
+
+                D3D11_BUFFER_DESC parameterDescription{};
+                D3D11_BUFFER_DESC perFrameCameraDescription{};
+                if (parameterBuffer) {
+                    parameterBuffer->GetDesc(&parameterDescription);
+                }
+                if (perFrameCameraBuffer) {
+                    perFrameCameraBuffer->GetDesc(
+                        &perFrameCameraDescription);
+                }
+
+                logging::info(
+                    "SSLR raytrace constant binding: b0=[present={}, bytes={}, usage={}, bind=0x{:X}, cpu=0x{:X}], b12=[present={}, bytes={}, usage={}, bind=0x{:X}, cpu=0x{:X}].",
+                    parameterBuffer != nullptr,
+                    parameterDescription.ByteWidth,
+                    static_cast<unsigned>(parameterDescription.Usage),
+                    parameterDescription.BindFlags,
+                    parameterDescription.CPUAccessFlags,
+                    perFrameCameraBuffer != nullptr,
+                    perFrameCameraDescription.ByteWidth,
+                    static_cast<unsigned>(perFrameCameraDescription.Usage),
+                    perFrameCameraDescription.BindFlags,
+                    perFrameCameraDescription.CPUAccessFlags);
+
+                if (parameterBuffer) {
+                    parameterBuffer->Release();
+                }
+                if (perFrameCameraBuffer) {
+                    perFrameCameraBuffer->Release();
+                }
+            }
             if (diagnostics::isStockFocusShadowPixel(record->identity) &&
                 diagnostics::focusShadowCaptureNeedsDrawContract()) {
                 diagnostics::FocusShadowVertexShaderBinding vertexShader;
