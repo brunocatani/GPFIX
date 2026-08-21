@@ -19,6 +19,7 @@ foreach(required_text IN ITEMS
     "eyeMatrixOffset = rightEye ? 4u : 0u"
     "eyeLocalX = (input.uv.x - (rightEye ? 0.5f : 0.0f)) * 2.0f"
     "eyeLocalEndpoint.x * 0.5f + (rightEye ? 0.5f : 0.0f)"
+    "reflected.z > 0.05f"
     "reflected * 1000.0f")
   string(FIND "${shader_source}" "${required_text}" found_at)
   if(found_at EQUAL -1)
@@ -26,12 +27,20 @@ foreach(required_text IN ITEMS
       "SSLR prepass stereo source regression: '${required_text}' is absent")
   endif()
 endforeach()
+string(FIND
+  "${shader_source}"
+  "reflected.z > SslrParams[1].y"
+  stock_gate_at)
+if(NOT stock_gate_at EQUAL -1)
+  message(FATAL_ERROR
+    "SSLR angular-gate A/B regression: the stock dynamic threshold remains")
+endif()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 4160 OR
+if(NOT shader_size EQUAL 4156 OR
     NOT shader_sha256 STREQUAL
-      "3b97e1198285cb2d6134b20f4b006d84b10fec3c201ab83d73683c5778675762")
+      "64709ea4a9bd4a41865e51ce6a0370794697c7b0497574a9321a114c81be45be")
   message(FATAL_ERROR
     "Generated SSLR prepass identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -60,6 +69,7 @@ foreach(required_pattern IN ITEMS
     "dcl_output o0.xy"
     "dcl_output o1.xyzw"
     "sample_l_indexable.*t0.yzxw"
+    "lt [^\n]*l\\(0.050000\\)"
     "mad r0.x, r0.y, l\\(0.500000\\), r3.y")
   if(NOT shader_assembly MATCHES "${required_pattern}")
     message(FATAL_ERROR

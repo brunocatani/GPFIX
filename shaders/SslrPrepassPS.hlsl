@@ -101,7 +101,9 @@ PixelOutput main(PixelInput input)
         normal = normalize(transformRows(0u, normal));
 
         const float3 reflected = reflect(-viewDirection, normal);
-        if (reflected.z > SslrParams[1].y) {
+        // Diagnostic A/B: reduce only the stock 0.2 view-space gate. Keep the
+        // stock projected endpoint and raytrace contract unchanged.
+        if (reflected.z > 0.05f) {
             const float4 reflectedPosition =
                 float4(viewPosition + reflected * 1000.0f, 1.0f);
             const float4 projectedH = multiplyRows(
