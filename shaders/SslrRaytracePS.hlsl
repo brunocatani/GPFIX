@@ -30,11 +30,6 @@ cbuffer CameraParameters : register(b12)
     float4 CameraData[61];
 };
 
-cbuffer PreviousCameraParameters : register(b13)
-{
-    float4 PreviousCameraData[61];
-};
-
 Texture2D<float> DepthTexture : register(t0);
 Texture2D<float2> DirectionTexture : register(t1);
 Texture2D<float> ViewDepthTexture : register(t2);
@@ -42,8 +37,6 @@ Texture2D<float4> SceneColorTexture : register(t3);
 TextureCube<float4> WorldRadianceTexture : register(t4);
 TextureCube<float> WorldValidityTexture : register(t5);
 TextureCube<float4> WorldGeometryTexture : register(t6);
-Texture2D<float4> PreviousReflectionTexture : register(t7);
-Texture2D<float4> PreviousReceiverTexture : register(t8);
 SamplerState SceneColorSampler : register(s3);
 SamplerState WorldRadianceSampler : register(s4);
 SamplerState WorldGeometrySampler : register(s5);
@@ -61,23 +54,6 @@ float4 multiplyRows(uint firstRow, float4 value)
         dot(CameraData[firstRow + 1u], value),
         dot(CameraData[firstRow + 2u], value),
         dot(CameraData[firstRow + 3u], value));
-}
-
-float4 multiplyPreviousRows(uint firstRow, float4 value)
-{
-    return float4(
-        dot(PreviousCameraData[firstRow + 0u], value),
-        dot(PreviousCameraData[firstRow + 1u], value),
-        dot(PreviousCameraData[firstRow + 2u], value),
-        dot(PreviousCameraData[firstRow + 3u], value));
-}
-
-float3 transformPreviousRows(uint firstRow, float3 value)
-{
-    return float3(
-        dot(PreviousCameraData[firstRow + 0u].xyz, value),
-        dot(PreviousCameraData[firstRow + 1u].xyz, value),
-        dot(PreviousCameraData[firstRow + 2u].xyz, value));
 }
 
 float3 transformRows(uint firstRow, float3 value)
@@ -311,59 +287,6 @@ float viewDepthGap(
     return rayPosition.z - scenePosition.z;
 }
 
-float3 loadSurfaceReflectionHistory(
-    float3 receiverWorld,
-    bool rightEye,
-    out float validity)
-{
-    validity = 0.0f;
-    if (WorldReserved.x == 0u || !all(isfinite(receiverWorld))) {
-        return 0.0f;
-    }
-    const uint eye = rightEye ? 1u : 0u;
-    const float3 previousRelative =
-        receiverWorld - PreviousCameraData[59u + eye].xyz;
-    const float3 previousView = transformPreviousRows(
-        0u,
-        previousRelative);
-    const float4 previousClip = multiplyPreviousRows(
-        4u + eye * 4u,
-        float4(previousView, 1.0f));
-    if (!all(isfinite(previousClip)) || previousClip.w <= 1.0e-6f) {
-        return 0.0f;
-    }
-    const float2 localUv = float2(
-        previousClip.x / previousClip.w * 0.5f + 0.5f,
-        previousClip.y / previousClip.w * -0.5f + 0.5f);
-    if (!all(isfinite(localUv)) ||
-        any(localUv <= 0.0f) || any(localUv >= 1.0f)) {
-        return 0.0f;
-    }
-    const float2 historyUv = packedUv(localUv, rightEye);
-    const float4 previousReceiver = PreviousReceiverTexture.SampleLevel(
-        WorldGeometrySampler,
-        historyUv,
-        0.0f);
-    if (!all(isfinite(previousReceiver)) || previousReceiver.w <= 0.0f) {
-        return 0.0f;
-    }
-    const float positionError = length(previousReceiver.xyz - receiverWorld);
-    const float receiverDistance = length(previousRelative);
-    const float tolerance = max(4.0f, receiverDistance * 0.005f);
-    if (!isfinite(positionError) || positionError > tolerance) {
-        return 0.0f;
-    }
-    const float4 history = PreviousReflectionTexture.SampleLevel(
-        WorldRadianceSampler,
-        historyUv,
-        0.0f);
-    if (!all(isfinite(history)) || any(history.rgb < 0.0f)) {
-        return 0.0f;
-    }
-    validity = saturate(1.0f - positionError / max(tolerance, 1.0e-5f));
-    return history.rgb;
-}
-
 float4 main(PixelInput input) : SV_TARGET
 {
     float2 encodedDirection;
@@ -381,6 +304,16 @@ float4 main(PixelInput input) : SV_TARGET
     const float3 reflected = normalize(transformRows(
         0u,
         reflectedWorld));
+    float worldValidity;
+    const float3 worldRadiance = loadWorldRadiance(
+        reflectedWorld,
+        worldValidity);
+    if (WorldSourceBlendReserved > 0.5f) {
+        // The raw reflection-world diagnostic owns one source only. Do not
+        // let a current-eye screen hit hide a defect in the persistent world
+        // capture while this mode is selected.
+        return float4(worldRadiance, worldValidity);
+    }
     float3 receiver;
     if (!all(isfinite(reflectedWorld)) ||
         !all(isfinite(reflected)) ||
@@ -390,24 +323,6 @@ float4 main(PixelInput input) : SV_TARGET
             rightEye,
             receiver)) {
         return 0.0f;
-    }
-    const uint eye = rightEye ? 1u : 0u;
-    const float3 receiverWorld =
-        CameraData[59u + eye].xyz + transformRows(20u, receiver);
-    float worldValidity;
-    const float3 worldRadiance = loadWorldRadiance(
-        reflectedWorld,
-        worldValidity);
-    if (WorldSourceBlendReserved > 0.5f) {
-        float surfaceHistoryValidity;
-        const float3 surfaceHistory = loadSurfaceReflectionHistory(
-            receiverWorld,
-            rightEye,
-            surfaceHistoryValidity);
-        if (surfaceHistoryValidity > 0.0f) {
-            return float4(surfaceHistory, surfaceHistoryValidity);
-        }
-        return float4(worldRadiance, worldValidity);
     }
 
     static const uint maximumSteps = 32u;

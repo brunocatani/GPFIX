@@ -23,17 +23,10 @@ foreach(required_text IN ITEMS
     "WorldRadianceTexture : register(t4)"
     "WorldValidityTexture : register(t5)"
     "WorldGeometryTexture : register(t6)"
-    "PreviousReflectionTexture : register(t7)"
-    "PreviousReceiverTexture : register(t8)"
-    "PreviousCameraParameters : register(b13)"
     "SceneColorSampler : register(s3)"
     "WorldRadianceSampler : register(s4)"
     "WorldGeometrySampler : register(s5)"
     "geometryHistoryConfidence"
-    "receiverWorld"
-    "loadSurfaceReflectionHistory"
-    "PreviousCameraData[59u + eye].xyz"
-    "positionError"
     "CameraData[59u].xyz + CameraData[60u].xyz"
     "WorldCurrentHitFullDistance"
     "WorldCurrentHitZeroDistance"
@@ -73,9 +66,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 19000 OR
+if(NOT shader_size EQUAL 15792 OR
     NOT shader_sha256 STREQUAL
-      "7c00228f5b9e849dfe9f30fd606900f6127fa95b8b435526a30396ddfa08c423")
+      "c29073e5cfa74d89bd23c96a5acd1e31c0fcd557b144fe3a486a810a8dbe2a5a")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -94,7 +87,6 @@ foreach(required_pattern IN ITEMS
     "ps_5_0"
     "dcl_constantbuffer CB11\\[4\\]"
     "dcl_constantbuffer CB12\\[61\\], dynamicIndexed"
-    "dcl_constantbuffer CB13\\[61\\], dynamicIndexed"
     "dcl_sampler s3"
     "dcl_sampler s4"
     "dcl_sampler s5"
@@ -105,8 +97,6 @@ foreach(required_pattern IN ITEMS
     "dcl_resource_texturecube.* t4"
     "dcl_resource_texturecube.* t5"
     "dcl_resource_texturecube.* t6"
-    "dcl_resource_texture2d.* t7"
-    "dcl_resource_texture2d.* t8"
     "dcl_input_ps_siv linear noperspective v0.xy, position"
     "dcl_input_ps linear v1.xy"
     "dcl_output o0.xyzw"
@@ -121,7 +111,7 @@ endforeach()
 foreach(forbidden_pattern IN ITEMS
     "dcl_sampler s[0-2]"
     "dcl_sampler s[6-9]"
-    "dcl_resource_[^\n]* t9"
+    "dcl_resource_[^\n]* t[7-9]"
     "dcl_uav")
   if(shader_assembly MATCHES "${forbidden_pattern}")
     message(FATAL_ERROR
@@ -130,4 +120,4 @@ foreach(forbidden_pattern IN ITEMS
 endforeach()
 
 message(STATUS
-  "Verified per-eye SSLR plus world and surface history: b11-b13, t0-t8, s3-s5, exact prepass loads, 32 steps")
+  "Verified per-eye SSLR plus movement-owned world history: b11-b12, t0-t6, s3-s5, exact prepass loads, 32 steps")
