@@ -118,24 +118,25 @@ PixelOutput main(PixelInput input)
         eyeMatrixOffset + 32u,
         rayClipPosition);
     const float3 incidentView = normalize(eyeRayH.xyz / eyeRayH.w);
-    const float3 viewDirection = -incidentView;
     float3 normal = decodeNormal(
         NormalTexture.Sample(NormalSampler, input.uv).xy);
 
-    if (dot(normal, viewDirection) >= 0.0f) {
-        float3 worldNormal = transformRows(20u, normal);
-        worldNormal.z *= SslrParams[2].x;
-        worldNormal = normalize(worldNormal);
-        const float3 incidentWorld = normalize(transformRows(
-            20u,
-            incidentView));
-        const float3 reflectedWorld = normalize(reflect(
-            incidentWorld,
-            worldNormal));
-        if (all(isfinite(reflectedWorld))) {
-            output.rayDirection = encodeDirection(reflectedWorld);
-            output.viewDepth.x = viewZ;
-        }
+    // Reflection is invariant to the sign of its normal. The stock-facing
+    // predicate discarded otherwise valid reflective pixels according to a
+    // camera-centered hemisphere, which becomes a visible circular boundary
+    // across the wide VR projection.
+    float3 worldNormal = transformRows(20u, normal);
+    worldNormal.z *= SslrParams[2].x;
+    worldNormal = normalize(worldNormal);
+    const float3 incidentWorld = normalize(transformRows(
+        20u,
+        incidentView));
+    const float3 reflectedWorld = normalize(reflect(
+        incidentWorld,
+        worldNormal));
+    if (all(isfinite(reflectedWorld))) {
+        output.rayDirection = encodeDirection(reflectedWorld);
+        output.viewDepth.x = viewZ;
     }
     return output;
 }

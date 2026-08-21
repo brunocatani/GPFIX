@@ -21,7 +21,6 @@ foreach(required_text IN ITEMS
     "rayClipPosition"
     "eyeMatrixOffset + 32u"
     "incidentView = normalize(eyeRayH.xyz / eyeRayH.w)"
-    "viewDirection = -incidentView"
     "float2 rayDirection : SV_Target0"
     "encodeDirection"
     "worldNormal = transformRows(20u, normal)"
@@ -37,6 +36,7 @@ foreach(required_text IN ITEMS
 endforeach()
 foreach(forbidden_text IN ITEMS
     "reflected.z >"
+    "dot(normal, viewDirection) >= 0.0f"
     "eyeLocalEndpoint"
     "reflected * 1000.0f")
   string(FIND "${shader_source}" "${forbidden_text}" found_at)
@@ -48,9 +48,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 4088 OR
+if(NOT shader_size EQUAL 4000 OR
     NOT shader_sha256 STREQUAL
-      "580dadd3f5c33714c653d13fde709f723b8ca52a55605abf9c44c4116423f2c2")
+      "1e1f5c7c2af2311c5d3603c5269256f4a5512166698db5ab076d44d71fd605aa")
   message(FATAL_ERROR
     "Generated SSLR prepass identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
