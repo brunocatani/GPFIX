@@ -308,9 +308,7 @@ float4 main(PixelInput input) : SV_TARGET
     const float3 worldRadiance = loadWorldRadiance(
         reflectedWorld,
         worldValidity);
-    if (WorldSourceBlendReserved > 0.5f) {
-        return float4(worldRadiance, 1.0f);
-    }
+    const bool rawCurrentOnly = WorldSourceBlendReserved > 0.5f;
     float3 receiver;
     if (!all(isfinite(reflectedWorld)) ||
         !all(isfinite(reflected)) ||
@@ -412,6 +410,9 @@ float4 main(PixelInput input) : SV_TARGET
                     SceneColorSampler,
                     hitUv,
                     0.0f).rgb;
+                if (rawCurrentOnly) {
+                    return float4(max(color, 0.0f), confidence);
+                }
                 if (worldValidity > 0.05f) {
                     // Only short, high-confidence current hits retain local
                     // parallax ownership. Long or unstable rays remain
@@ -446,5 +447,6 @@ float4 main(PixelInput input) : SV_TARGET
         previousGap = gap;
         previousValid = true;
     }
-    return float4(worldRadiance, worldValidity);
+    return rawCurrentOnly ? 0.0f :
+        float4(worldRadiance, worldValidity);
 }
