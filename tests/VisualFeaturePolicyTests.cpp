@@ -27,7 +27,6 @@ namespace
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->rawReflectionWorld);
-        require(parsed.policy->waterReflectionStereoFix);
     }
 
     void testTemplateRoundTrips()
@@ -41,7 +40,6 @@ namespace
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->rawReflectionWorld);
-        require(parsed.policy->waterReflectionStereoFix);
     }
 
     void testManagedValuesAreCaseInsensitiveAndLiveSwitchable()
@@ -62,8 +60,6 @@ bExtendedFarPlane=off
 [SSLR]
 bEnableFullFix=off
 bRawReflectionWorld=no
-[Water]
-bEnableStereoFix=false
 )ini";
         const auto parsed = gpfix::config::parseVisualFeaturePolicy(source);
         require(parsed.policy.has_value());
@@ -78,7 +74,6 @@ bEnableStereoFix=false
         require(!parsed.policy->extendedWorldFarPlane);
         require(!parsed.policy->sslrFullFix);
         require(!parsed.policy->rawReflectionWorld);
-        require(!parsed.policy->waterReflectionStereoFix);
     }
 
     void testInvalidOrAmbiguousSaveIsRejectedTransactionally()
@@ -104,10 +99,6 @@ bEnableStereoFix=false
         const auto unknownSslr = gpfix::config::parseVisualFeaturePolicy(
             "[SSLR]\nbUnknownReflectionMode=1\n");
         require(!unknownSslr.policy.has_value());
-
-        const auto unknownWater = gpfix::config::parseVisualFeaturePolicy(
-            "[Water]\nbReplaceNativeReflection=1\n");
-        require(!unknownWater.policy.has_value());
     }
 
     void testUnrelatedSectionsRemainForwardCompatible()

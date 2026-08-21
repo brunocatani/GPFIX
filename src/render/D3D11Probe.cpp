@@ -4,12 +4,12 @@
 
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
+#include "diagnostics/WaterReflectionCapture.h"
 #include "fixes/FocusShadowResourceFix.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
 #include "fixes/SslrWorldRadiance.h"
-#include "fixes/WaterReflectionFix.h"
 #include "fixes/WorldFrustumFix.h"
 #include "runtime/VisualFeatureController.h"
 #include "support/Logger.h"
@@ -176,14 +176,12 @@ namespace gpfix::render
         std::atomic_uint64_t reflectionCompositeReplacementAttempts{};
         std::atomic_uint64_t reflectionCompositeReplacementAccepted{};
         std::atomic_uint64_t reflectionCompositeStockFallbacks{};
-        std::atomic_uint64_t waterReflectionReplacementAttempts{};
-        std::atomic_uint64_t waterReflectionReplacementAccepted{};
-        std::atomic_uint64_t waterReflectionStockFallbacks{};
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
         std::array<MethodDetour, 13> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
+        thread_local diagnostics::ShaderRecord* activeVertexShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
 
         template <class Shader, std::size_t VariantCount,
@@ -264,20 +262,12 @@ namespace gpfix::render
             raw,
         };
 
-        enum class WaterReflectionVariant : std::size_t
-        {
-            corrected,
-            stock,
-        };
-
         ShaderVariantRegistry<ID3D11VertexShader, 2, 16>
             sslrVertexVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 2, 32>
             sslrPixelVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 32>
             reflectionCompositeVariants;
-        ShaderVariantRegistry<ID3D11PixelShader, 2, 16>
-            waterReflectionVariants;
 
         struct FunctionRange
         {
@@ -431,6 +421,8 @@ namespace gpfix::render
                 return "SSLRPrepass";
             case diagnostics::ShaderSemantic::sslrRaytracing:
                 return "SSLRRaytracing";
+            case diagnostics::ShaderSemantic::waterReflectionProducer:
+                return "WaterReflectionProducer";
             case diagnostics::ShaderSemantic::unknown:
             default:
                 return "unknown";
@@ -961,6 +953,23 @@ namespace gpfix::render
                     activePixelShader->identity);
         }
 
+        void observeWaterReflectionActivity(
+            ID3D11DeviceContext* context) noexcept
+        {
+            if (!context || !activePixelShader) {
+                return;
+            }
+            if (diagnostics::isStockWaterReflectionConsumer(
+                    activePixelShader->identity)) {
+                diagnostics::observeWaterReflectionConsumerDraw(context);
+            }
+            if (diagnostics::waterReflectionProducerTargetActive()) {
+                diagnostics::observeWaterReflectionProducerDraw(
+                    activePixelShader,
+                    activeVertexShader);
+            }
+        }
+
         [[nodiscard]] bool activeSslrRaytracePixel() noexcept
         {
             return activePixelShader &&
@@ -1270,90 +1279,6 @@ namespace gpfix::render
                 return result;
             }
 
-            std::vector<std::byte> waterPatchStorage;
-            const auto waterSelection =
-                fixes::selectWaterReflectionPixelShader(
-                    bytecode,
-                    bytecodeLength,
-                    waterPatchStorage);
-            if (waterSelection.targeted()) {
-                waterReflectionReplacementAttempts.fetch_add(
-                    1,
-                    std::memory_order_relaxed);
-                auto selectedBytecode = waterSelection.data;
-                auto selectedBytecodeLength = waterSelection.size;
-                auto result = originalCreatePixelShader(
-                    device,
-                    selectedBytecode,
-                    selectedBytecodeLength,
-                    linkage,
-                    shader);
-                if (waterSelection.replaced() && SUCCEEDED(result) &&
-                    shader && *shader) {
-                    ID3D11PixelShader* stockShader{};
-                    const auto stockResult = originalCreatePixelShader(
-                        device,
-                        bytecode,
-                        bytecodeLength,
-                        linkage,
-                        &stockShader);
-                    const auto variantsPublished =
-                        SUCCEEDED(stockResult) && stockShader &&
-                        waterReflectionVariants.publish(
-                            *shader,
-                            { *shader, stockShader });
-                    if (variantsPublished) {
-                        waterReflectionReplacementAccepted.fetch_add(
-                            1,
-                            std::memory_order_relaxed);
-                        (void)shaderCatalog.registerShader(
-                            stockShader,
-                            diagnostics::ShaderStage::pixel,
-                            bytecode,
-                            bytecodeLength);
-                    } else {
-                        waterReflectionStockFallbacks.fetch_add(
-                            1,
-                            std::memory_order_relaxed);
-                        (*shader)->Release();
-                        *shader = nullptr;
-                        selectedBytecode = bytecode;
-                        selectedBytecodeLength = bytecodeLength;
-                        result = originalCreatePixelShader(
-                            device,
-                            bytecode,
-                            bytecodeLength,
-                            linkage,
-                            shader);
-                    }
-                    if (stockShader) {
-                        stockShader->Release();
-                    }
-                } else {
-                    waterReflectionStockFallbacks.fetch_add(
-                        1,
-                        std::memory_order_relaxed);
-                    if (waterSelection.replaced()) {
-                        selectedBytecode = bytecode;
-                        selectedBytecodeLength = bytecodeLength;
-                        result = originalCreatePixelShader(
-                            device,
-                            bytecode,
-                            bytecodeLength,
-                            linkage,
-                            shader);
-                    }
-                }
-                if (SUCCEEDED(result) && shader && *shader) {
-                    (void)shaderCatalog.registerShader(
-                        *shader,
-                        diagnostics::ShaderStage::pixel,
-                        selectedBytecode,
-                        selectedBytecodeLength);
-                }
-                return result;
-            }
-
             const auto result = originalCreatePixelShader(
                 device,
                 bytecode,
@@ -1435,8 +1360,11 @@ namespace gpfix::render
             auto* const selected = sslrVertexVariants.select(
                 shader,
                 static_cast<std::size_t>(variant));
-            if (auto* record = shaderCatalog.find(selected)) {
-                record->binds.fetch_add(1, std::memory_order_relaxed);
+            activeVertexShader = shaderCatalog.find(selected);
+            if (activeVertexShader) {
+                activeVertexShader->binds.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
             }
             if (originalVSSetShader) {
                 originalVSSetShader(context, selected, instances, count);
@@ -1461,13 +1389,6 @@ namespace gpfix::render
             selected = reflectionCompositeVariants.select(
                 selected,
                 static_cast<std::size_t>(compositeVariant));
-            const auto waterVariant =
-                runtime::waterReflectionStereoFixEnabled() ?
-                WaterReflectionVariant::corrected :
-                WaterReflectionVariant::stock;
-            selected = waterReflectionVariants.select(
-                selected,
-                static_cast<std::size_t>(waterVariant));
             activePixelShader = shaderCatalog.find(selected);
             if (activePixelShader) {
                 classifyPixelShaderBinding(*activePixelShader);
@@ -1500,6 +1421,7 @@ namespace gpfix::render
             INT baseVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            observeWaterReflectionActivity(context);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
@@ -1527,6 +1449,7 @@ namespace gpfix::render
             UINT startVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            observeWaterReflectionActivity(context);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
@@ -1556,6 +1479,7 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            observeWaterReflectionActivity(context);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
@@ -1593,6 +1517,7 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            observeWaterReflectionActivity(context);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
@@ -1641,6 +1566,9 @@ namespace gpfix::render
                 renderTargetViewCount,
                 renderTargetViews,
                 depthTarget);
+            diagnostics::observeWaterReflectionRenderTargets(
+                renderTargetViewCount,
+                renderTargetViews);
             if (originalOMSetRenderTargets) {
                 originalOMSetRenderTargets(
                     context,
@@ -1664,6 +1592,9 @@ namespace gpfix::render
                 renderTargetViewCount,
                 renderTargetViews,
                 depthTarget);
+            diagnostics::observeWaterReflectionRenderTargets(
+                renderTargetViewCount,
+                renderTargetViews);
             if (originalOMSetRenderTargetsAndUnorderedAccessViews) {
                 originalOMSetRenderTargetsAndUnorderedAccessViews(
                     context,
@@ -2075,6 +2006,10 @@ namespace gpfix::render
             // F4SE plugins are process-lifetime modules. This bounded reporter
             // is deliberately retained until ExitProcess and performs all file
             // logging outside D3D callbacks.
+            std::uint64_t reportedWaterTargetBinds{};
+            std::uint64_t reportedWaterProducerDraws{};
+            bool reportedWaterTargets{};
+            bool reportedWaterProducer{};
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(5));
                 try {
@@ -2082,6 +2017,36 @@ namespace gpfix::render
                         diagnostics::focusShadowCaptureSnapshot();
                     const auto focusResourceFix =
                         fixes::focusShadowResourceFixSnapshot();
+                    const auto waterProducer =
+                        diagnostics::waterReflectionProducerSnapshot();
+                    if (waterProducer.targetsCaptured &&
+                        (!reportedWaterTargets ||
+                         waterProducer.producerTargetBinds !=
+                             reportedWaterTargetBinds ||
+                         waterProducer.producerDraws !=
+                             reportedWaterProducerDraws ||
+                         waterProducer.producerCaptured !=
+                             reportedWaterProducer)) {
+                        logging::info(
+                            "Native water reflection producer trace: targetsCaptured={}, producerCaptured={}, consumers={}, targetBinds={}, producerDraws={}, target=t{}, PS={:016X}/{}, VS={:016X}/{}.",
+                            waterProducer.targetsCaptured,
+                            waterProducer.producerCaptured,
+                            waterProducer.consumerDraws,
+                            waterProducer.producerTargetBinds,
+                            waterProducer.producerDraws,
+                            waterProducer.targetSlot,
+                            waterProducer.pixelShader.hash,
+                            waterProducer.pixelShader.bytecodeSize,
+                            waterProducer.vertexShader.hash,
+                            waterProducer.vertexShader.bytecodeSize);
+                        reportedWaterTargetBinds =
+                            waterProducer.producerTargetBinds;
+                        reportedWaterProducerDraws =
+                            waterProducer.producerDraws;
+                        reportedWaterProducer =
+                            waterProducer.producerCaptured;
+                        reportedWaterTargets = true;
+                    }
                     auto focusReportExpected = false;
                     if ((focusCapture.complete || focusCapture.failed) &&
                         focusShadowCaptureReported.compare_exchange_strong(
@@ -2655,15 +2620,6 @@ namespace gpfix::render
                     std::memory_order_relaxed),
             .reflectionCompositeStockFallbacks =
                 reflectionCompositeStockFallbacks.load(
-                    std::memory_order_relaxed),
-            .waterReflectionReplacementAttempts =
-                waterReflectionReplacementAttempts.load(
-                    std::memory_order_relaxed),
-            .waterReflectionReplacementAccepted =
-                waterReflectionReplacementAccepted.load(
-                    std::memory_order_relaxed),
-            .waterReflectionStockFallbacks =
-                waterReflectionStockFallbacks.load(
                     std::memory_order_relaxed),
         };
     }

@@ -6,5 +6,4 @@ namespace gpfix::runtime
     [[nodiscard]] bool extendedWorldFarPlaneEnabled() noexcept;
     [[nodiscard]] bool sslrFullFixEnabled() noexcept;
     [[nodiscard]] bool rawReflectionWorldEnabled() noexcept;
-    [[nodiscard]] bool waterReflectionStereoFixEnabled() noexcept;
 }

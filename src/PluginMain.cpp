@@ -48,7 +48,7 @@ namespace
         if (message->type == F4SE::MessagingInterface::kGameDataReady) {
             const auto snapshot = gpfix::render::probeSnapshot();
             gpfix::logging::info(
-                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}, reflectionCompositeAttempts={}, reflectionCompositeAccepted={}, reflectionCompositeFallbacks={}, waterReflectionAttempts={}, waterReflectionAccepted={}, waterReflectionFallbacks={}.",
+                "GameDataReady probe state: import={}, device={}, methods={}, createCalls={}, shaders={}, dropped={}, saoRawAoAttempts={}, saoRawAoAccepted={}, saoRawAoFallbacks={}, saoBlurAttempts={}, saoBlurAccepted={}, saoBlurFallbacks={}, sslrBlurVsAttempts={}, sslrBlurVsAccepted={}, sslrBlurVsFallbacks={}, sslrPrepassAttempts={}, sslrPrepassAccepted={}, sslrPrepassFallbacks={}, sslrRaytraceAttempts={}, sslrRaytraceAccepted={}, sslrRaytraceFallbacks={}, reflectionCompositeAttempts={}, reflectionCompositeAccepted={}, reflectionCompositeFallbacks={}.",
                 snapshot.importInstalled,
                 snapshot.deviceCaptured,
                 snapshot.methodHooksInstalled,
@@ -72,10 +72,7 @@ namespace
                 snapshot.sslrRaytraceStockFallbacks,
                 snapshot.reflectionCompositeReplacementAttempts,
                 snapshot.reflectionCompositeReplacementAccepted,
-                snapshot.reflectionCompositeStockFallbacks,
-                snapshot.waterReflectionReplacementAttempts,
-                snapshot.waterReflectionReplacementAccepted,
-                snapshot.waterReflectionStockFallbacks);
+                snapshot.reflectionCompositeStockFallbacks);
             const auto frustum = gpfix::fixes::worldFrustumFixSnapshot();
             gpfix::logging::info(
                 "GameDataReady world far-plane state: hook={}, enabled={}, mainCalls={}, extendedCalls={}, rejectedInputs={}.",

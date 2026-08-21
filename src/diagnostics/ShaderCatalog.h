@@ -22,6 +22,7 @@ namespace gpfix::diagnostics
         sslrBlurV,
         sslrPrepass,
         sslrRaytracing,
+        waterReflectionProducer,
     };
 
     struct ShaderIdentity
