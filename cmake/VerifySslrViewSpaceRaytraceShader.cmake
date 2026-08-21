@@ -45,8 +45,7 @@ foreach(required_text IN ITEMS
     "loadWorldRadiance"
     "worldValidity"
     "WorldSourceBlendReserved > 0.5f"
-    "directionRoundTripError"
-    "sampledDirection - reflectedWorld"
+    "return float4(worldRadiance, 1.0f)"
     "worldValidity > 0.05f"
     "loadViewDepth"
     "reconstructLinearPosition"
@@ -67,9 +66,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 16024 OR
+if(NOT shader_size EQUAL 15812 OR
     NOT shader_sha256 STREQUAL
-      "63714369f784cf543680e4b20214e5f7d7c6253cc7458d8e1aa84708e2477f31")
+      "72f2e953ae79ec69d04e606590646c9100f02d13f38a02714aeff08607ccb27b")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

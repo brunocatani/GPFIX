@@ -309,13 +309,7 @@ float4 main(PixelInput input) : SV_TARGET
         reflectedWorld,
         worldValidity);
     if (WorldSourceBlendReserved > 0.5f) {
-        const float3 sampledDirection = normalize(
-            worldRadiance * 2.0f - 1.0f);
-        const float3 directionRoundTripError = abs(
-            sampledDirection - reflectedWorld);
-        return float4(
-            saturate(directionRoundTripError * 8.0f),
-            1.0f);
+        return float4(worldRadiance, 1.0f);
     }
     float3 receiver;
     if (!all(isfinite(reflectedWorld)) ||

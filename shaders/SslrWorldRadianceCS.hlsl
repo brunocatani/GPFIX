@@ -247,11 +247,49 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
     const float3 worldDirection = cubeDirection(dispatchId.z, coordinate);
 
     if (SourceBlendReserved > 0.5f) {
-        // Strict cube-coordinate round trip. Store the exact direction
-        // represented by each UAV face texel; raw mode samples this through
-        // TextureCube addressing and compares it with the query direction.
+        // Strict visible-field projection round trip. Project this world
+        // direction into each accepting eye, inverse-project that screen
+        // coordinate, return it to world space, and display the error.
+        float3 accumulatedError = 0.0f;
+        float totalWeight = 0.0f;
+        [unroll]
+        for (uint eye = 0u; eye < 2u; ++eye) {
+            float2 localUv;
+            float eyeWeight;
+            if (!projectEye(worldDirection, eye, localUv, eyeWeight)) {
+                continue;
+            }
+            const float4 clipPosition = float4(
+                localUv.x * 2.0f - 1.0f,
+                (1.0f - localUv.y) * 2.0f - 1.0f,
+                0.5f,
+                1.0f);
+            const uint inverseBase = 32u + eye * 4u;
+            const float4 eyeRayH = float4(
+                dot(Scene[inverseBase + 0u], clipPosition),
+                dot(Scene[inverseBase + 1u], clipPosition),
+                dot(Scene[inverseBase + 2u], clipPosition),
+                dot(Scene[inverseBase + 3u], clipPosition));
+            if (!all(isfinite(eyeRayH)) || abs(eyeRayH.w) <= 1.0e-6f) {
+                continue;
+            }
+            const float3 viewDirection = normalize(eyeRayH.xyz / eyeRayH.w);
+            const float3 reconstructedWorld = normalize(float3(
+                dot(Scene[20u].xyz, viewDirection),
+                dot(Scene[21u].xyz, viewDirection),
+                dot(Scene[22u].xyz, viewDirection)));
+            if (!all(isfinite(reconstructedWorld))) {
+                continue;
+            }
+            accumulatedError += abs(
+                reconstructedWorld - worldDirection) * eyeWeight;
+            totalWeight += eyeWeight;
+        }
+        const float3 projectionRoundTripError = totalWeight > 0.0f ?
+            saturate(accumulatedError / totalWeight * 8.0f) :
+            float3(1.0f, 0.0f, 1.0f);
         OutputRadiance[dispatchId] =
-            float4(worldDirection * 0.5f + 0.5f, 1.0f);
+            float4(projectionRoundTripError, 1.0f);
         OutputValidity[dispatchId] = 1.0f;
         const float3 currentOrigin =
             (Scene[59u].xyz + Scene[60u].xyz) * 0.5f;
