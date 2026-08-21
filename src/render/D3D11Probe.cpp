@@ -1503,7 +1503,7 @@ namespace gpfix::render
             }
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO and per-eye SSLR substitutions are armed.");
+                "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO and per-eye view-space SSLR substitutions are armed.");
             if constexpr (
                 fixes::kReflectionCompositeRuntimeMode ==
                 fixes::ReflectionCompositeRuntimeMode::rawSslrIsolation) {

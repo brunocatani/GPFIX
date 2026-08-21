@@ -1,8 +1,6 @@
 // FO4VR ImageSpace[130] / BSImagespaceShaderSSLRPrepass replacement.
-// The stock prepass reconstructs each eye independently, but emits its ray
-// endpoint in eye-local X. The retained flat raytrace shader consumes a packed
-// start UV. Preserve the prepass and repack only its final endpoint X so both
-// values enter the stock 32-step marcher in the same coordinate domain.
+// Reconstruct the receiver and material normal in one eye-local view space.
+// Store the reflected direction for the matching view-space raytrace pass.
 
 cbuffer SslrParameters : register(b0)
 {
@@ -29,7 +27,7 @@ struct PixelInput
 
 struct PixelOutput
 {
-    float2 rayEndpoint : SV_Target0;
+    float2 rayDirection : SV_Target0;
     float4 viewDepth : SV_Target1;
 };
 
@@ -56,6 +54,21 @@ float3 decodeNormal(float2 encoded)
     const float lengthSquared = dot(xy, xy);
     xy *= sqrt(1.0f - lengthSquared * 0.25f);
     return normalize(float3(xy, -(1.0f - lengthSquared * 0.5f)));
+}
+
+float2 encodeDirection(float3 direction)
+{
+    direction /= max(
+        abs(direction.x) + abs(direction.y) + abs(direction.z),
+        1.0e-6f);
+    float2 encoded = direction.xy;
+    if (direction.z < 0.0f) {
+        const float2 signs = float2(
+            encoded.x >= 0.0f ? 1.0f : -1.0f,
+            encoded.y >= 0.0f ? 1.0f : -1.0f);
+        encoded = (1.0f - abs(encoded.yx)) * signs;
+    }
+    return encoded;
 }
 
 PixelOutput main(PixelInput input)
@@ -100,29 +113,9 @@ PixelOutput main(PixelInput input)
         normal = normalize(normal);
         normal = normalize(transformRows(0u, normal));
 
-        const float3 reflected = reflect(-viewDirection, normal);
-        // Diagnostic A/B: reduce only the stock 0.2 view-space gate. Keep the
-        // stock projected endpoint and raytrace contract unchanged.
-        if (reflected.z > 0.05f) {
-            const float4 reflectedPosition =
-                float4(viewPosition + reflected * 1000.0f, 1.0f);
-            const float4 projectedH = multiplyRows(
-                eyeMatrixOffset + 4u,
-                reflectedPosition);
-            const float3 projected = projectedH.w == 0.0f ?
-                1.0f.xxx : projectedH.xyz / projectedH.w;
-            const float3 projectedUvDepth = float3(
-                projected.x * 0.5f + 0.5f,
-                projected.y * -0.5f + 0.5f,
-                projected.z);
-            const float3 start = float3(eyeLocalX, input.uv.y, depth);
-            const float3 delta = projectedUvDepth - start;
-            const float2 eyeLocalEndpoint =
-                start.xy - depth * (delta.xy / delta.z);
-
-            output.rayEndpoint = float2(
-                eyeLocalEndpoint.x * 0.5f + (rightEye ? 0.5f : 0.0f),
-                eyeLocalEndpoint.y);
+        const float3 reflected = normalize(reflect(-viewDirection, normal));
+        if (all(isfinite(reflected))) {
+            output.rayDirection = encodeDirection(reflected);
             output.viewDepth.x = viewZ;
         }
     }

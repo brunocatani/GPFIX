@@ -9,6 +9,15 @@
 
 namespace gpfix::fixes
 {
+    enum class SslrRaytraceRuntimeMode : std::uint8_t
+    {
+        correctedProjectedDda,
+        viewSpaceRay,
+    };
+
+    inline constexpr auto kSslrRaytraceRuntimeMode =
+        SslrRaytraceRuntimeMode::viewSpaceRay;
+
     enum class SslrShaderReplacement : std::uint8_t
     {
         none,

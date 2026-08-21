@@ -75,6 +75,7 @@ set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
 set(SSLR_PREPASS_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrPrepassPS.hlsl")
+set(SSLR_RAYTRACE_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrRaytracePS.hlsl")
 set(GENERATED_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(SAO_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sao_blur_h_cs.dxbc")
@@ -92,6 +93,10 @@ set(SSLR_PREPASS_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sslr_prepass_ps.dxbc")
 set(SSLR_PREPASS_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_sslr_prepass_ps.h")
+set(SSLR_RAYTRACE_SHADER_BINARY
+  "${GENERATED_SHADER_DIR}/gpfix_sslr_raytrace_ps.dxbc")
+set(SSLR_RAYTRACE_SHADER_HEADER
+  "${GENERATED_SHADER_DIR}/gpfix_sslr_raytrace_ps.h")
 
 find_program(FXC_EXECUTABLE
   NAMES fxc.exe fxc
@@ -179,6 +184,26 @@ add_custom_command(
   COMMENT "Compiling and verifying per-eye FO4VR SSLR prepass"
   VERBATIM)
 
+add_custom_command(
+  OUTPUT "${SSLR_RAYTRACE_SHADER_BINARY}" "${SSLR_RAYTRACE_SHADER_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T ps_5_0 /E main /O3 /Ges
+    "/Fo${SSLR_RAYTRACE_SHADER_BINARY}"
+    "/Fh${SSLR_RAYTRACE_SHADER_HEADER}"
+    /Vngpfix_sslr_raytrace_ps
+    "${SSLR_RAYTRACE_SHADER_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
+    "-DSHADER_BINARY=${SSLR_RAYTRACE_SHADER_BINARY}"
+    "-DSHADER_SOURCE=${SSLR_RAYTRACE_SHADER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySslrViewSpaceRaytraceShader.cmake"
+  DEPENDS
+    "${SSLR_RAYTRACE_SHADER_SOURCE}"
+    "${ROOT_DIR}/cmake/VerifySslrViewSpaceRaytraceShader.cmake"
+  COMMENT "Compiling and verifying view-space FO4VR SSLR raytrace"
+  VERBATIM)
+
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
@@ -227,6 +252,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SAO_RAW_SHADER_SOURCE}"
   "${SSLR_BLUR_SHADER_SOURCE}"
   "${SSLR_PREPASS_SHADER_SOURCE}"
+  "${SSLR_RAYTRACE_SHADER_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
@@ -249,6 +275,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrBlurShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrPrepassShader.cmake"
+  "${ROOT_DIR}/cmake/VerifySslrViewSpaceRaytraceShader.cmake"
   "${ROOT_DIR}/cmake/VerifySslrProductionMode.cmake"
   "${ROOT_DIR}/cmake/VerifyReflectionCompositeIsolation.cmake"
   "${ROOT_DIR}/cmake/VerifyVisualFeatureContract.cmake"
@@ -369,6 +396,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SAO_RAW_SHADER_HEADER}"
   "${SSLR_BLUR_SHADER_HEADER}"
   "${SSLR_PREPASS_SHADER_HEADER}"
+  "${SSLR_RAYTRACE_SHADER_HEADER}"
   "${PROBE_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Probe.h"
   "${SOURCE_DIR}/support/Logger.cpp"

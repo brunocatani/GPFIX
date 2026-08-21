@@ -6,6 +6,8 @@ function(gpfix_verify_sslr_production_mode source_path)
 
   file(READ "${source_path}" implementation_source)
   foreach(required_text IN ITEMS
+      "gpfix_sslr_raytrace_ps"
+      "SslrRaytraceRuntimeMode::viewSpaceRay"
       "patchStockSslrRaytracePixel(stockBytes, patchStorage)"
       "SslrShaderReplacement::raytracePixel")
     string(FIND "${implementation_source}" "${required_text}" found_at)

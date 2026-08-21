@@ -6,6 +6,7 @@
 
 #include "gpfix_sslr_blur_h_vs.h"
 #include "gpfix_sslr_prepass_ps.h"
+#include "gpfix_sslr_raytrace_ps.h"
 
 namespace gpfix::fixes
 {
@@ -48,6 +49,16 @@ namespace gpfix::fixes
             };
         }
         if (isStockSslrRaytracePixel(identity)) {
+            if constexpr (
+                kSslrRaytraceRuntimeMode ==
+                SslrRaytraceRuntimeMode::viewSpaceRay) {
+                return {
+                    gpfix_sslr_raytrace_ps,
+                    sizeof(gpfix_sslr_raytrace_ps),
+                    SslrShaderReplacement::raytracePixel,
+                    true,
+                };
+            }
             const auto stockBytes = std::span<const std::byte>{
                 static_cast<const std::byte*>(bytecode),
                 bytecodeLength,

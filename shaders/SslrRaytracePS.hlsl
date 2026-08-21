@@ -1,0 +1,265 @@
+// FO4VR ImageSpace[129] / BSImagespaceShaderSSLRRaytracing replacement.
+// March the reflected ray in one eye-local view space. Project each sample
+// through the matching eye matrix and reject all cross-eye coordinates.
+
+cbuffer SslrParameters : register(b0)
+{
+    float4 SslrParams;
+};
+
+cbuffer CameraParameters : register(b12)
+{
+    float4 CameraData[48];
+};
+
+Texture2D<float> DepthTexture : register(t0);
+Texture2D<float2> DirectionTexture : register(t1);
+Texture2D<float> ViewDepthTexture : register(t2);
+Texture2D<float4> SceneColorTexture : register(t3);
+SamplerState DirectionSampler : register(s1);
+SamplerState ViewDepthSampler : register(s2);
+SamplerState SceneColorSampler : register(s3);
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+float4 multiplyRows(uint firstRow, float4 value)
+{
+    return float4(
+        dot(CameraData[firstRow + 0u], value),
+        dot(CameraData[firstRow + 1u], value),
+        dot(CameraData[firstRow + 2u], value),
+        dot(CameraData[firstRow + 3u], value));
+}
+
+float3 decodeDirection(float2 encoded)
+{
+    float3 direction = float3(
+        encoded,
+        1.0f - abs(encoded.x) - abs(encoded.y));
+    if (direction.z < 0.0f) {
+        const float2 signs = float2(
+            direction.x >= 0.0f ? 1.0f : -1.0f,
+            direction.y >= 0.0f ? 1.0f : -1.0f);
+        direction.xy = (1.0f - abs(direction.yx)) * signs;
+    }
+    return normalize(direction);
+}
+
+float loadDepth(float2 uv)
+{
+    uint width;
+    uint height;
+    DepthTexture.GetDimensions(width, height);
+    const uint2 maximumPixel = uint2(width - 1u, height - 1u);
+    const uint2 pixel = min(
+        (uint2)(saturate(uv) * float2(width, height)),
+        maximumPixel);
+    return DepthTexture.Load(int3(pixel, 0));
+}
+
+float2 eyeLocalUv(float2 packedUv, bool rightEye)
+{
+    return float2(
+        (packedUv.x - (rightEye ? 0.5f : 0.0f)) * 2.0f,
+        packedUv.y);
+}
+
+float2 packedUv(float2 localUv, bool rightEye)
+{
+    return float2(
+        localUv.x * 0.5f + (rightEye ? 0.5f : 0.0f),
+        localUv.y);
+}
+
+bool reconstructPosition(
+    float2 uv,
+    float depth,
+    bool rightEye,
+    out float3 position)
+{
+    const float2 localUv = eyeLocalUv(uv, rightEye);
+    const bool compressedDepth = depth <= 0.01f;
+    const float4 clipPosition = float4(
+        localUv.x * 2.0f - 1.0f,
+        (1.0f - localUv.y) * 2.0f - 1.0f,
+        compressedDepth ? depth * 100.0f : depth * 1.01f - 0.01f,
+        1.0f);
+    const uint eyeOffset = rightEye ? 4u : 0u;
+    const float4 homogeneous = multiplyRows(
+        eyeOffset + (compressedDepth ? 40u : 32u),
+        clipPosition);
+    if (!all(isfinite(homogeneous)) || abs(homogeneous.w) <= 1.0e-6f) {
+        position = 0.0f;
+        return false;
+    }
+    position = homogeneous.xyz / homogeneous.w;
+    return all(isfinite(position));
+}
+
+bool projectPosition(
+    float3 position,
+    bool rightEye,
+    out float2 uv)
+{
+    const uint eyeOffset = rightEye ? 4u : 0u;
+    const float4 clipPosition = multiplyRows(
+        eyeOffset + 4u,
+        float4(position, 1.0f));
+    if (!all(isfinite(clipPosition)) || clipPosition.w <= 1.0e-6f) {
+        uv = 0.0f;
+        return false;
+    }
+    const float2 localUv = float2(
+        clipPosition.x / clipPosition.w * 0.5f + 0.5f,
+        clipPosition.y / clipPosition.w * -0.5f + 0.5f);
+    if (!all(isfinite(localUv)) ||
+        any(localUv <= 0.0f) || any(localUv >= 1.0f)) {
+        uv = 0.0f;
+        return false;
+    }
+    uv = packedUv(localUv, rightEye);
+    return rightEye ? uv.x > 0.5f : uv.x < 0.5f;
+}
+
+float viewDepthGap(
+    float3 rayPosition,
+    float2 uv,
+    bool rightEye,
+    out float3 scenePosition)
+{
+    const float sceneDepth = loadDepth(uv);
+    if (!isfinite(sceneDepth) ||
+        !reconstructPosition(uv, sceneDepth, rightEye, scenePosition)) {
+        scenePosition = 0.0f;
+        return -1.0e20f;
+    }
+    return rayPosition.z - scenePosition.z;
+}
+
+float4 main(PixelInput input) : SV_TARGET
+{
+    const float sourceViewDepth = ViewDepthTexture.SampleLevel(
+        ViewDepthSampler,
+        input.uv,
+        0.0f);
+    if (!isfinite(sourceViewDepth) || abs(sourceViewDepth) <= 1.0e-5f) {
+        return 0.0f;
+    }
+
+    const bool rightEye = input.uv.x >= 0.5f;
+    const float3 reflected = decodeDirection(
+        DirectionTexture.SampleLevel(
+            DirectionSampler,
+            input.uv,
+            0.0f));
+    const float sourceDepth = loadDepth(input.uv);
+    float3 receiver;
+    if (!all(isfinite(reflected)) ||
+        !reconstructPosition(input.uv, sourceDepth, rightEye, receiver)) {
+        return 0.0f;
+    }
+
+    static const uint maximumSteps = 32u;
+    static const uint refinementSteps = 5u;
+    static const float minimumTravel = 2.0f;
+    static const float maximumTravel = 1000.0f;
+    float previousTravel = minimumTravel;
+    float previousGap = 0.0f;
+    bool previousValid = false;
+
+    [loop]
+    for (uint step = 0u; step < maximumSteps; ++step) {
+        const float normalizedStep = (float)(step + 1u) /
+            (float)maximumSteps;
+        const float travel = lerp(
+            minimumTravel,
+            maximumTravel,
+            normalizedStep * normalizedStep);
+        const float3 rayPosition = receiver + reflected * travel;
+        float2 rayUv;
+        if (!projectPosition(rayPosition, rightEye, rayUv)) {
+            break;
+        }
+
+        float3 scenePosition;
+        const float gap = viewDepthGap(
+            rayPosition,
+            rayUv,
+            rightEye,
+            scenePosition);
+        if (gap <= -1.0e19f) {
+            previousValid = false;
+            continue;
+        }
+
+        if (previousValid && previousGap < 0.0f && gap >= 0.0f) {
+            float lower = previousTravel;
+            float upper = travel;
+            float2 hitUv = rayUv;
+            float3 hitScene = scenePosition;
+            [loop]
+            for (uint refine = 0u; refine < refinementSteps; ++refine) {
+                const float candidateTravel = (lower + upper) * 0.5f;
+                const float3 candidateRay =
+                    receiver + reflected * candidateTravel;
+                float2 candidateUv;
+                if (!projectPosition(candidateRay, rightEye, candidateUv)) {
+                    lower = candidateTravel;
+                    continue;
+                }
+                float3 candidateScene;
+                const float candidateGap = viewDepthGap(
+                    candidateRay,
+                    candidateUv,
+                    rightEye,
+                    candidateScene);
+                if (candidateGap >= 0.0f) {
+                    upper = candidateTravel;
+                    hitUv = candidateUv;
+                    hitScene = candidateScene;
+                } else {
+                    lower = candidateTravel;
+                }
+            }
+
+            const float hitTravel = dot(hitScene - receiver, reflected);
+            const float3 closestPoint =
+                receiver + reflected * max(hitTravel, 0.0f);
+            const float separation = length(hitScene - closestPoint);
+            const float thickness = 1.0f + max(hitTravel, 0.0f) * 0.01f;
+            if (hitTravel > minimumTravel && separation <= thickness) {
+                const float2 localHit = eyeLocalUv(hitUv, rightEye);
+                const float edge = min(
+                    min(localHit.x, 1.0f - localHit.x),
+                    min(localHit.y, 1.0f - localHit.y));
+                const float edgeFade = saturate(edge / 0.05f);
+                const float travelFade =
+                    1.0f - saturate(upper / maximumTravel);
+                uint width;
+                uint height;
+                DepthTexture.GetDimensions(width, height);
+                const float selfFade = saturate(
+                    length((hitUv - input.uv) * float2(width, height)) /
+                    4.0f);
+                const float separationFade =
+                    1.0f - saturate(separation / thickness);
+                const float confidence =
+                    edgeFade * travelFade * selfFade * separationFade;
+                const float3 color = SceneColorTexture.SampleLevel(
+                    SceneColorSampler,
+                    hitUv,
+                    0.0f).rgb;
+                return float4(max(color, 0.0f), confidence);
+            }
+        }
+
+        previousTravel = travel;
+        previousGap = gap;
+        previousValid = true;
+    }
+    return 0.0f;
+}
