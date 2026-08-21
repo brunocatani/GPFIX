@@ -28,25 +28,28 @@ cbuffer Fo4VrSceneConstants : register(b12)
 
 float3 cubeDirection(uint face, float2 coordinate)
 {
+    // D3D TextureCube addressing uses -Y as increasing face V on the
+    // four lateral faces. The +/-Y faces use +Z/-Z respectively for V.
+    // This is the exact inverse of the direction-to-face sampler mapping.
     float3 direction;
     switch (face) {
     case 0u:
-        direction = float3(1.0f, coordinate.y, -coordinate.x);
+        direction = float3(1.0f, -coordinate.y, -coordinate.x);
         break;
     case 1u:
-        direction = float3(-1.0f, coordinate.y, coordinate.x);
+        direction = float3(-1.0f, -coordinate.y, coordinate.x);
         break;
     case 2u:
-        direction = float3(coordinate.x, 1.0f, -coordinate.y);
+        direction = float3(coordinate.x, 1.0f, coordinate.y);
         break;
     case 3u:
-        direction = float3(coordinate.x, -1.0f, coordinate.y);
+        direction = float3(coordinate.x, -1.0f, -coordinate.y);
         break;
     case 4u:
-        direction = float3(coordinate.x, coordinate.y, 1.0f);
+        direction = float3(coordinate.x, -coordinate.y, 1.0f);
         break;
     default:
-        direction = float3(-coordinate.x, coordinate.y, -1.0f);
+        direction = float3(-coordinate.x, -coordinate.y, -1.0f);
         break;
     }
     return normalize(direction);

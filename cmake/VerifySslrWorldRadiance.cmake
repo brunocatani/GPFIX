@@ -28,6 +28,12 @@ foreach(required_text IN ITEMS
     "WorldRadianceConstants : register(b11)"
     "Fo4VrSceneConstants : register(b12)"
     "matrixBase = 63u + eye * 4u"
+    "float3(1.0f, -coordinate.y, -coordinate.x)"
+    "float3(-1.0f, -coordinate.y, coordinate.x)"
+    "float3(coordinate.x, 1.0f, coordinate.y)"
+    "float3(coordinate.x, -1.0f, -coordinate.y)"
+    "float3(coordinate.x, -coordinate.y, 1.0f)"
+    "float3(-coordinate.x, -coordinate.y, -1.0f)"
     "HistoryAvailable"
     "HistoryDecay"
     "HistoryBlend"
@@ -72,9 +78,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 6600 OR
+if(NOT shader_size EQUAL 6608 OR
     NOT shader_sha256 STREQUAL
-      "9571f275459c2f2b4bd92e42ddfcdff77ba5558b1038c2600f9ef7024ad2e8b5")
+      "144b62fe510b6b51e027d8259e16e0f2c59e11fbbc3fc0ec491cf6623b7d4997")
   message(FATAL_ERROR
     "Generated SSLR world-radiance shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
