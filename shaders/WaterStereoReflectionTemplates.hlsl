@@ -1,0 +1,267 @@
+cbuffer CameraParameters : register(b12)
+{
+    float4 CameraData[61];
+};
+
+Texture2D<float4> WaterSceneColor : register(t1);
+Texture2D<float4> WaterSceneDepth : register(t7);
+SamplerState WaterSceneSampler : register(s1);
+
+struct WaterRaytraceInput
+{
+    float3 viewDirection : TEXCOORD0;
+    float3 waterNormal : TEXCOORD1;
+    float3 receiverVector : TEXCOORD2;
+    float2 packedUv : TEXCOORD3;
+    nointerpolation uint eyeIndex : EYEINDEX;
+};
+
+float4 multiplyRows(uint firstRow, float4 value)
+{
+    return float4(
+        dot(CameraData[firstRow + 0u], value),
+        dot(CameraData[firstRow + 1u], value),
+        dot(CameraData[firstRow + 2u], value),
+        dot(CameraData[firstRow + 3u], value));
+}
+
+float3 transformRows(uint firstRow, float3 value)
+{
+    return float3(
+        dot(CameraData[firstRow + 0u].xyz, value),
+        dot(CameraData[firstRow + 1u].xyz, value),
+        dot(CameraData[firstRow + 2u].xyz, value));
+}
+
+float2 eyeLocalUv(float2 packed, bool rightEye)
+{
+    return float2(
+        (packed.x - (rightEye ? 0.5f : 0.0f)) * 2.0f,
+        packed.y);
+}
+
+float2 packEyeUv(float2 local, bool rightEye)
+{
+    return float2(
+        local.x * 0.5f + (rightEye ? 0.5f : 0.0f),
+        local.y);
+}
+
+bool reconstructScenePosition(
+    float2 packed,
+    bool rightEye,
+    out float3 position)
+{
+    uint width;
+    uint height;
+    WaterSceneDepth.GetDimensions(width, height);
+    if (width == 0u || height == 0u) {
+        position = 0.0f;
+        return false;
+    }
+    const uint2 pixel = min(
+        (uint2)(saturate(packed) * float2(width, height)),
+        uint2(width - 1u, height - 1u));
+    const float rawDepth = WaterSceneDepth.Load(int3(pixel, 0)).y;
+    if (!isfinite(rawDepth)) {
+        position = 0.0f;
+        return false;
+    }
+
+    const bool compressedNear = rawDepth <= 0.01f;
+    const float adjustedDepth = compressedNear ?
+        rawDepth * 100.0f : rawDepth * 1.01f - 0.01f;
+    const float2 local = eyeLocalUv(packed, rightEye);
+    const float4 clip = float4(
+        local.x * 2.0f - 1.0f,
+        (1.0f - local.y) * 2.0f - 1.0f,
+        adjustedDepth,
+        1.0f);
+    const uint eyeOffset = rightEye ? 4u : 0u;
+    const uint firstRow = eyeOffset + (compressedNear ? 40u : 32u);
+    const float4 homogeneous = multiplyRows(firstRow, clip);
+    if (!all(isfinite(homogeneous)) || abs(homogeneous.w) <= 1.0e-6f) {
+        position = 0.0f;
+        return false;
+    }
+    position = homogeneous.xyz / homogeneous.w;
+    return all(isfinite(position));
+}
+
+bool projectPosition(
+    float3 position,
+    bool rightEye,
+    out float2 packed)
+{
+    const uint eyeOffset = rightEye ? 4u : 0u;
+    const float4 clip = multiplyRows(
+        eyeOffset + 4u,
+        float4(position, 1.0f));
+    if (!all(isfinite(clip)) || clip.w <= 1.0e-6f) {
+        packed = 0.0f;
+        return false;
+    }
+    const float2 local = float2(
+        clip.x / clip.w * 0.5f + 0.5f,
+        clip.y / clip.w * -0.5f + 0.5f);
+    if (!all(isfinite(local)) ||
+        any(local <= 0.0f) || any(local >= 1.0f)) {
+        packed = 0.0f;
+        return false;
+    }
+    packed = packEyeUv(local, rightEye);
+    return rightEye ? packed.x > 0.5f : packed.x < 0.5f;
+}
+
+float depthGap(
+    float3 rayPosition,
+    float2 packed,
+    bool rightEye,
+    out float3 scenePosition)
+{
+    if (!reconstructScenePosition(packed, rightEye, scenePosition)) {
+        scenePosition = 0.0f;
+        return -1.0e20f;
+    }
+    return rayPosition.z - scenePosition.z;
+}
+
+float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
+{
+    const bool rightEye = input.eyeIndex != 0u;
+    const float3 normalWorld = normalize(input.waterNormal);
+    const float3 reflectionWorld = normalize(reflect(
+        normalize(input.viewDirection),
+        normalWorld));
+    const float3 receiver = transformRows(0u, input.receiverVector);
+    const float3 reflection = normalize(transformRows(
+        0u,
+        reflectionWorld));
+    if (!all(isfinite(receiver)) || !all(isfinite(reflection))) {
+        return 0.0f;
+    }
+
+    static const uint maximumSteps = 32u;
+    static const uint refinementSteps = 5u;
+    static const float minimumTravel = 2.0f;
+    static const float maximumTravel = 1000.0f;
+    float previousTravel = minimumTravel;
+    float previousGap = 0.0f;
+    bool previousValid = false;
+
+    [loop]
+    for (uint step = 0u; step < maximumSteps; ++step) {
+        const float normalizedStep =
+            (float)(step + 1u) / (float)maximumSteps;
+        const float travel = lerp(
+            minimumTravel,
+            maximumTravel,
+            normalizedStep * normalizedStep);
+        const float3 rayPosition = receiver + reflection * travel;
+        float2 rayUv;
+        if (!projectPosition(rayPosition, rightEye, rayUv)) {
+            break;
+        }
+
+        float3 scenePosition;
+        const float gap = depthGap(
+            rayPosition,
+            rayUv,
+            rightEye,
+            scenePosition);
+        if (gap <= -1.0e19f) {
+            previousValid = false;
+            continue;
+        }
+
+        if (previousValid && previousGap < 0.0f && gap >= 0.0f) {
+            float lower = previousTravel;
+            float upper = travel;
+            float2 hitUv = rayUv;
+            float3 hitScene = scenePosition;
+            [loop]
+            for (uint refine = 0u; refine < refinementSteps; ++refine) {
+                const float candidateTravel = (lower + upper) * 0.5f;
+                const float3 candidateRay =
+                    receiver + reflection * candidateTravel;
+                float2 candidateUv;
+                if (!projectPosition(
+                        candidateRay,
+                        rightEye,
+                        candidateUv)) {
+                    lower = candidateTravel;
+                    continue;
+                }
+                float3 candidateScene;
+                const float candidateGap = depthGap(
+                    candidateRay,
+                    candidateUv,
+                    rightEye,
+                    candidateScene);
+                if (candidateGap >= 0.0f) {
+                    upper = candidateTravel;
+                    hitUv = candidateUv;
+                    hitScene = candidateScene;
+                } else {
+                    lower = candidateTravel;
+                }
+            }
+
+            const float hitTravel = dot(
+                hitScene - receiver,
+                reflection);
+            const float3 closest = receiver +
+                reflection * max(hitTravel, 0.0f);
+            const float separation = length(hitScene - closest);
+            const float thickness =
+                1.0f + max(hitTravel, 0.0f) * 0.01f;
+            if (hitTravel > minimumTravel && separation <= thickness) {
+                const float2 localHit = eyeLocalUv(hitUv, rightEye);
+                const float edge = min(
+                    min(localHit.x, 1.0f - localHit.x),
+                    min(localHit.y, 1.0f - localHit.y));
+                const float edgeFade = saturate(edge / 0.05f);
+                const float travelFade =
+                    1.0f - saturate(upper / maximumTravel);
+                uint width;
+                uint height;
+                WaterSceneDepth.GetDimensions(width, height);
+                const float selfFade = saturate(
+                    length(
+                        (hitUv - input.packedUv) *
+                        float2(width, height)) /
+                    4.0f);
+                const float separationFade =
+                    1.0f - saturate(separation / thickness);
+                const float confidence =
+                    edgeFade * travelFade * selfFade * separationFade;
+                const float3 color = WaterSceneColor.SampleLevel(
+                    WaterSceneSampler,
+                    hitUv,
+                    0.0f).rgb;
+                return float4(max(color, 0.0f), confidence);
+            }
+        }
+
+        previousTravel = travel;
+        previousGap = gap;
+        previousValid = true;
+    }
+    return 0.0f;
+}
+
+struct WaterBlendInput
+{
+    float4 nativeReflection : TEXCOORD0;
+    float4 correctedReflection : TEXCOORD1;
+};
+
+float4 BlendWaterReflectionPS(WaterBlendInput input) : SV_Target0
+{
+    return float4(
+        lerp(
+            input.nativeReflection.rgb,
+            input.correctedReflection.rgb,
+            saturate(input.correctedReflection.a)),
+        input.nativeReflection.a);
+}

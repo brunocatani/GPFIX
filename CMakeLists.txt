@@ -71,10 +71,6 @@ set(FOCUS_SHADOW_CAPTURE_HEADER
   "${SOURCE_DIR}/diagnostics/FocusShadowCapture.h")
 set(FOCUS_SHADOW_CAPTURE_SOURCE
   "${SOURCE_DIR}/diagnostics/FocusShadowCapture.cpp")
-set(WATER_REFLECTION_CAPTURE_HEADER
-  "${SOURCE_DIR}/diagnostics/WaterReflectionCapture.h")
-set(WATER_REFLECTION_CAPTURE_SOURCE
-  "${SOURCE_DIR}/diagnostics/WaterReflectionCapture.cpp")
 set(FOCUS_SHADOW_RESOURCE_FIX_HEADER
   "${SOURCE_DIR}/fixes/FocusShadowResourceFix.h")
 set(FOCUS_SHADOW_RESOURCE_FIX_SOURCE
@@ -83,6 +79,14 @@ set(WORLD_FRUSTUM_FIX_HEADER
   "${SOURCE_DIR}/fixes/WorldFrustumFix.h")
 set(WORLD_FRUSTUM_FIX_SOURCE
   "${SOURCE_DIR}/fixes/WorldFrustumFix.cpp")
+set(WATER_SHADER_TRANSFORMER_HEADER
+  "${SOURCE_DIR}/fixes/WaterShaderTransformer.h")
+set(WATER_SHADER_TRANSFORMER_SOURCE
+  "${SOURCE_DIR}/fixes/WaterShaderTransformer.cpp")
+set(WATER_REFLECTION_FIX_HEADER
+  "${SOURCE_DIR}/fixes/WaterReflectionFix.h")
+set(WATER_REFLECTION_FIX_SOURCE
+  "${SOURCE_DIR}/fixes/WaterReflectionFix.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -90,6 +94,8 @@ set(SSLR_PREPASS_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrPrepassPS.hlsl")
 set(SSLR_RAYTRACE_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrRaytracePS.hlsl")
 set(SSLR_WORLD_RADIANCE_SHADER_SOURCE
   "${ROOT_DIR}/shaders/SslrWorldRadianceCS.hlsl")
+set(WATER_STEREO_REFLECTION_SHADER_SOURCE
+  "${ROOT_DIR}/shaders/WaterStereoReflectionTemplates.hlsl")
 set(GENERATED_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(SAO_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sao_blur_h_cs.dxbc")
@@ -115,6 +121,14 @@ set(SSLR_WORLD_RADIANCE_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sslr_world_radiance_cs.dxbc")
 set(SSLR_WORLD_RADIANCE_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_sslr_world_radiance_cs.h")
+set(WATER_STEREO_REFLECTION_SAMPLE_BINARY
+  "${GENERATED_SHADER_DIR}/gpfix_water_reflection_sample_ps.dxbc")
+set(WATER_STEREO_REFLECTION_SAMPLE_HEADER
+  "${GENERATED_SHADER_DIR}/gpfix_water_reflection_sample_ps.h")
+set(WATER_STEREO_REFLECTION_BLEND_BINARY
+  "${GENERATED_SHADER_DIR}/gpfix_water_reflection_blend_ps.dxbc")
+set(WATER_STEREO_REFLECTION_BLEND_HEADER
+  "${GENERATED_SHADER_DIR}/gpfix_water_reflection_blend_ps.h")
 
 find_program(FXC_EXECUTABLE
   NAMES fxc.exe fxc
@@ -248,6 +262,57 @@ add_custom_command(
   COMMENT "Compiling and verifying standalone SSLR world radiance"
   VERBATIM)
 
+add_custom_command(
+  OUTPUT
+    "${WATER_STEREO_REFLECTION_SAMPLE_BINARY}"
+    "${WATER_STEREO_REFLECTION_SAMPLE_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T ps_5_0 /E RaytraceWaterReflectionPS /O3 /Ges /WX
+    "/Fo${WATER_STEREO_REFLECTION_SAMPLE_BINARY}"
+    "/Fh${WATER_STEREO_REFLECTION_SAMPLE_HEADER}"
+    /Vngpfix_water_reflection_sample_ps
+    "${WATER_STEREO_REFLECTION_SHADER_SOURCE}"
+  DEPENDS "${WATER_STEREO_REFLECTION_SHADER_SOURCE}"
+  COMMENT "Compiling per-eye native water reflection raytrace template"
+  VERBATIM)
+
+add_custom_command(
+  OUTPUT
+    "${WATER_STEREO_REFLECTION_BLEND_BINARY}"
+    "${WATER_STEREO_REFLECTION_BLEND_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T ps_5_0 /E BlendWaterReflectionPS /O3 /Ges /WX
+    "/Fo${WATER_STEREO_REFLECTION_BLEND_BINARY}"
+    "/Fh${WATER_STEREO_REFLECTION_BLEND_HEADER}"
+    /Vngpfix_water_reflection_blend_ps
+    "${WATER_STEREO_REFLECTION_SHADER_SOURCE}"
+  DEPENDS "${WATER_STEREO_REFLECTION_SHADER_SOURCE}"
+  COMMENT "Compiling native water reflection blend template"
+  VERBATIM)
+
+add_custom_target(WaterStereoReflectionTemplates
+  DEPENDS
+    "${WATER_STEREO_REFLECTION_SAMPLE_BINARY}"
+    "${WATER_STEREO_REFLECTION_SAMPLE_HEADER}"
+    "${WATER_STEREO_REFLECTION_BLEND_BINARY}"
+    "${WATER_STEREO_REFLECTION_BLEND_HEADER}")
+
+add_custom_target(VerifyWaterStereoReflection ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
+    "-DSAMPLE_BINARY=${WATER_STEREO_REFLECTION_SAMPLE_BINARY}"
+    "-DBLEND_BINARY=${WATER_STEREO_REFLECTION_BLEND_BINARY}"
+    "-DSHADER_SOURCE=${WATER_STEREO_REFLECTION_SHADER_SOURCE}"
+    "-DTRANSFORMER_SOURCE=${WATER_SHADER_TRANSFORMER_SOURCE}"
+    "-DFIX_SOURCE=${WATER_REFLECTION_FIX_SOURCE}"
+    "-DPROBE_SOURCE=${PROBE_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyWaterStereoReflection.cmake"
+  DEPENDS WaterStereoReflectionTemplates
+  COMMENT "Verifying per-eye native water reflection raytrace"
+  VERBATIM)
+
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
@@ -281,11 +346,6 @@ gpfix_verify_world_frustum_fix(
   "${WORLD_FRUSTUM_FIX_SOURCE}"
   "${VISUAL_CONTROLLER_SOURCE}"
   "${PROBE_SOURCE}")
-include("${ROOT_DIR}/cmake/VerifyWaterReflectionCapture.cmake")
-gpfix_verify_water_reflection_capture(
-  "${WATER_REFLECTION_CAPTURE_HEADER}"
-  "${WATER_REFLECTION_CAPTURE_SOURCE}"
-  "${PROBE_SOURCE}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${PLUGIN_SOURCE}"
   "${VISUAL_POLICY_HEADER}"
@@ -302,6 +362,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SSLR_PREPASS_SHADER_SOURCE}"
   "${SSLR_RAYTRACE_SHADER_SOURCE}"
   "${SSLR_WORLD_RADIANCE_SHADER_SOURCE}"
+  "${WATER_STEREO_REFLECTION_SHADER_SOURCE}"
   "${SSLR_WORLD_RADIANCE_HEADER}"
   "${SSLR_WORLD_RADIANCE_SOURCE}"
   "${COMPUTE_STATE_SCOPE_HEADER}"
@@ -314,12 +375,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
   "${FOCUS_SHADOW_CAPTURE_HEADER}"
   "${FOCUS_SHADOW_CAPTURE_SOURCE}"
-  "${WATER_REFLECTION_CAPTURE_HEADER}"
-  "${WATER_REFLECTION_CAPTURE_SOURCE}"
   "${FOCUS_SHADOW_RESOURCE_FIX_HEADER}"
   "${FOCUS_SHADOW_RESOURCE_FIX_SOURCE}"
   "${WORLD_FRUSTUM_FIX_HEADER}"
   "${WORLD_FRUSTUM_FIX_SOURCE}"
+  "${WATER_SHADER_TRANSFORMER_HEADER}"
+  "${WATER_SHADER_TRANSFORMER_SOURCE}"
+  "${WATER_REFLECTION_FIX_HEADER}"
+  "${WATER_REFLECTION_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
@@ -341,7 +404,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyWorldFrustumFix.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${ROOT_DIR}/cmake/VerifyWaterReflectionCapture.cmake")
+  "${ROOT_DIR}/cmake/VerifyWaterStereoReflection.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -407,14 +470,6 @@ add_custom_target(VerifyWorldFrustumFix ALL
     -P "${ROOT_DIR}/cmake/VerifyWorldFrustumFix.cmake"
   COMMENT "Verifying synchronized main-world far-plane correction"
   VERBATIM)
-add_custom_target(VerifyWaterReflectionCapture ALL
-  COMMAND "${CMAKE_COMMAND}"
-    "-DWATER_REFLECTION_CAPTURE_HEADER=${WATER_REFLECTION_CAPTURE_HEADER}"
-    "-DWATER_REFLECTION_CAPTURE_SOURCE=${WATER_REFLECTION_CAPTURE_SOURCE}"
-    "-DPROBE_SOURCE=${PROBE_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifyWaterReflectionCapture.cmake"
-  COMMENT "Verifying read-only native water reflection producer trace"
-  VERBATIM)
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
@@ -449,12 +504,14 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${FOCUS_SHADOW_CAPTURE_SOURCE}"
   "${FOCUS_SHADOW_CAPTURE_HEADER}"
-  "${WATER_REFLECTION_CAPTURE_SOURCE}"
-  "${WATER_REFLECTION_CAPTURE_HEADER}"
   "${FOCUS_SHADOW_RESOURCE_FIX_SOURCE}"
   "${FOCUS_SHADOW_RESOURCE_FIX_HEADER}"
   "${WORLD_FRUSTUM_FIX_SOURCE}"
   "${WORLD_FRUSTUM_FIX_HEADER}"
+  "${WATER_SHADER_TRANSFORMER_SOURCE}"
+  "${WATER_SHADER_TRANSFORMER_HEADER}"
+  "${WATER_REFLECTION_FIX_SOURCE}"
+  "${WATER_REFLECTION_FIX_HEADER}"
   "${SOURCE_DIR}/fixes/SslrFix.cpp"
   "${SOURCE_DIR}/fixes/SslrFix.h"
   "${SSLR_WORLD_RADIANCE_SOURCE}"
@@ -468,6 +525,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SSLR_PREPASS_SHADER_HEADER}"
   "${SSLR_RAYTRACE_SHADER_HEADER}"
   "${SSLR_WORLD_RADIANCE_SHADER_HEADER}"
+  "${WATER_STEREO_REFLECTION_SAMPLE_HEADER}"
+  "${WATER_STEREO_REFLECTION_BLEND_HEADER}"
   "${PROBE_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Probe.h"
   "${COMPUTE_STATE_SCOPE_SOURCE}"
@@ -481,7 +540,8 @@ add_dependencies(${PROJECT_NAME}
   VerifyVisualFeatureContract VerifyFocusShadowCapture)
 add_dependencies(${PROJECT_NAME} VerifyFocusShadowResourceFix)
 add_dependencies(${PROJECT_NAME} VerifyWorldFrustumFix)
-add_dependencies(${PROJECT_NAME} VerifyWaterReflectionCapture)
+add_dependencies(${PROJECT_NAME} WaterStereoReflectionTemplates)
+add_dependencies(${PROJECT_NAME} VerifyWaterStereoReflection)
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX NOMMNOSOUND)
@@ -575,5 +635,18 @@ if(BUILD_GPFIX_TESTS)
     GPFIXReflectionCompositePatchTool PRIVATE "${SOURCE_DIR}")
   target_compile_options(GPFIXReflectionCompositePatchTool PRIVATE
     /sdl /utf-8 /permissive- /W4)
+
+  add_executable(GPFIXWaterReflectionPatchTool
+    "${ROOT_DIR}/tests/WaterReflectionPatchTool.cpp"
+    "${WATER_SHADER_TRANSFORMER_SOURCE}")
+  add_dependencies(
+    GPFIXWaterReflectionPatchTool WaterStereoReflectionTemplates)
+  target_compile_features(
+    GPFIXWaterReflectionPatchTool PRIVATE cxx_std_23)
+  target_include_directories(
+    GPFIXWaterReflectionPatchTool PRIVATE "${SOURCE_DIR}")
+  target_compile_options(GPFIXWaterReflectionPatchTool PRIVATE
+    /sdl /utf-8 /permissive- /W4)
+  target_link_libraries(GPFIXWaterReflectionPatchTool PRIVATE d3d11.lib)
 
 endif()
