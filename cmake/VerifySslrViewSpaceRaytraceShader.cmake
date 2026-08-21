@@ -19,10 +19,11 @@ foreach(required_text IN ITEMS
     "DirectionTexture : register(t1)"
     "ViewDepthTexture : register(t2)"
     "SceneColorTexture : register(t3)"
-    "DirectionSampler : register(s1)"
-    "ViewDepthSampler : register(s2)"
     "SceneColorSampler : register(s3)"
     "decodeDirection"
+    "loadPrepassData"
+    "DirectionTexture.Load"
+    "ViewDepthTexture.Load"
     "loadViewDepth"
     "reconstructLinearPosition"
     "viewDepth / eyeRay.z"
@@ -42,9 +43,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 10796 OR
+if(NOT shader_size EQUAL 11120 OR
     NOT shader_sha256 STREQUAL
-      "e02fa46c411add74f51d5787ba84fbd2549b87ad54414fed3a95184881f1c0dc")
+      "e6b4bcee9708f60e0b83838c9b490b86749d562c8c051b449cf7c34ebdfcc960")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -62,13 +63,12 @@ endif()
 foreach(required_pattern IN ITEMS
     "ps_5_0"
     "dcl_constantbuffer CB12\\[40\\], dynamicIndexed"
-    "dcl_sampler s1"
-    "dcl_sampler s2"
     "dcl_sampler s3"
     "dcl_resource_texture2d.* t0"
     "dcl_resource_texture2d.* t1"
     "dcl_resource_texture2d.* t2"
     "dcl_resource_texture2d.* t3"
+    "dcl_input_ps_siv linear noperspective v0.xy, position"
     "dcl_input_ps linear v1.xy"
     "dcl_output o0.xyzw"
     "loop"
@@ -80,7 +80,7 @@ foreach(required_pattern IN ITEMS
   endif()
 endforeach()
 foreach(forbidden_pattern IN ITEMS
-    "dcl_sampler s0"
+    "dcl_sampler s[0-2]"
     "dcl_sampler s[4-9]"
     "dcl_resource_[^\n]* t[4-9]"
     "dcl_uav")
@@ -91,4 +91,4 @@ foreach(forbidden_pattern IN ITEMS
 endforeach()
 
 message(STATUS
-  "Verified per-eye view-space SSLR contract: b12, t0-t3, s1-s3, 32 steps")
+  "Verified per-eye view-space SSLR contract: b12, t0-t3, s3, exact prepass loads, 32 steps")

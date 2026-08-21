@@ -16,8 +16,6 @@ Texture2D<float> DepthTexture : register(t0);
 Texture2D<float2> DirectionTexture : register(t1);
 Texture2D<float> ViewDepthTexture : register(t2);
 Texture2D<float4> SceneColorTexture : register(t3);
-SamplerState DirectionSampler : register(s1);
-SamplerState ViewDepthSampler : register(s2);
 SamplerState SceneColorSampler : register(s3);
 
 struct PixelInput
@@ -47,6 +45,34 @@ float3 decodeDirection(float2 encoded)
         direction.xy = (1.0f - abs(direction.yx)) * signs;
     }
     return normalize(direction);
+}
+
+bool loadPrepassData(
+    float2 rasterPosition,
+    out float2 encodedDirection,
+    out float sourceViewDepth)
+{
+    uint directionWidth;
+    uint directionHeight;
+    uint depthWidth;
+    uint depthHeight;
+    DirectionTexture.GetDimensions(directionWidth, directionHeight);
+    ViewDepthTexture.GetDimensions(depthWidth, depthHeight);
+    if (directionWidth == 0u || directionHeight == 0u ||
+        directionWidth != depthWidth || directionHeight != depthHeight) {
+        encodedDirection = 0.0f;
+        sourceViewDepth = 0.0f;
+        return false;
+    }
+    const uint2 maximumPixel = uint2(
+        directionWidth - 1u,
+        directionHeight - 1u);
+    const uint2 pixel = min(
+        (uint2)max(rasterPosition, 0.0f),
+        maximumPixel);
+    encodedDirection = DirectionTexture.Load(int3(pixel, 0));
+    sourceViewDepth = ViewDepthTexture.Load(int3(pixel, 0));
+    return true;
 }
 
 float loadViewDepth(float2 uv)
@@ -154,20 +180,18 @@ float viewDepthGap(
 
 float4 main(PixelInput input) : SV_TARGET
 {
-    const float sourceViewDepth = ViewDepthTexture.SampleLevel(
-        ViewDepthSampler,
-        input.uv,
-        0.0f);
-    if (!isfinite(sourceViewDepth) || abs(sourceViewDepth) <= 1.0e-5f) {
+    float2 encodedDirection;
+    float sourceViewDepth;
+    if (!loadPrepassData(
+            input.position.xy,
+            encodedDirection,
+            sourceViewDepth) ||
+        !isfinite(sourceViewDepth) || abs(sourceViewDepth) <= 1.0e-5f) {
         return 0.0f;
     }
 
     const bool rightEye = input.uv.x >= 0.5f;
-    const float3 reflected = decodeDirection(
-        DirectionTexture.SampleLevel(
-            DirectionSampler,
-            input.uv,
-            0.0f));
+    const float3 reflected = decodeDirection(encodedDirection);
     float3 receiver;
     if (!all(isfinite(reflected)) ||
         !reconstructLinearPosition(
