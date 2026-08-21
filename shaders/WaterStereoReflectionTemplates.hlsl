@@ -32,42 +32,39 @@ float3 transformRows(uint firstRow, float3 value)
         dot(CameraData[firstRow + 2u].xyz, value));
 }
 
-float3 eyeToMidpointView(bool rightEye)
-{
-    // CB12[59] and CB12[60] are the two world-space eye origins paired with
-    // the ordinary inverse projections. Convert an eye-relative receiver to
-    // the midpoint between them without changing the shared view rotation.
-    const float eyeSign = rightEye ? -0.5f : 0.5f;
-    const float3 eyeToMidpointWorld =
-        (CameraData[59u].xyz - CameraData[60u].xyz) * eyeSign;
-    return transformRows(0u, eyeToMidpointWorld);
-}
-
-float3 midpointReceiverView(
-    WaterRaytraceInput input,
-    bool rightEye)
-{
-    return input.receiverView + eyeToMidpointView(rightEye);
-}
-
-float3 reflectedMidpointView(
-    WaterRaytraceInput input,
-    bool rightEye)
-{
-    const float3 midpointReceiver = midpointReceiverView(input, rightEye);
-    const float3 normalView = normalize(transformRows(
-        0u,
-        input.waterNormal));
-    return normalize(reflect(
-        normalize(midpointReceiver),
-        normalView));
-}
-
 float2 eyeLocalUv(float2 packed, bool rightEye)
 {
     return float2(
         (packed.x - (rightEye ? 0.5f : 0.0f)) * 2.0f,
         packed.y);
+}
+
+float3 incidentViewFromScreen(float2 packed, bool rightEye)
+{
+    // Direction and receiver are separate contracts. A fixed clip plane
+    // supplies only the angular camera ray, so water depth and eye-relative
+    // vertex translation cannot rotate the reflection as the HMD moves.
+    const float2 local = eyeLocalUv(packed, rightEye);
+    const float4 clip = float4(
+        local.x * 2.0f - 1.0f,
+        (1.0f - local.y) * 2.0f - 1.0f,
+        0.5f,
+        1.0f);
+    const uint eyeOffset = rightEye ? 4u : 0u;
+    const float4 homogeneous = multiplyRows(eyeOffset + 32u, clip);
+    return normalize(homogeneous.xyz / homogeneous.w);
+}
+
+float3 reflectedWaterView(
+    WaterRaytraceInput input,
+    bool rightEye)
+{
+    const float3 normalView = normalize(transformRows(
+        0u,
+        input.waterNormal));
+    return normalize(reflect(
+        incidentViewFromScreen(input.packedUv, rightEye),
+        normalView));
 }
 
 float2 packEyeUv(float2 local, bool rightEye)
@@ -162,7 +159,7 @@ float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
     // The stock water VS already transforms this position with CB12[0..2],
     // including each row's stereo translation. Use that exact interpolant.
     const float3 receiver = input.receiverView;
-    const float3 reflection = reflectedMidpointView(input, rightEye);
+    const float3 reflection = reflectedWaterView(input, rightEye);
     if (!all(isfinite(receiver)) || !all(isfinite(reflection))) {
         return 0.0f;
     }
@@ -289,7 +286,7 @@ float4 VisualizeWaterReflectionDirectionPS(
     const bool rightEye = input.eyeIndex != 0u;
     const float3 incidentWorld = normalize(transformRows(
         20u,
-        normalize(midpointReceiverView(input, rightEye))));
+        incidentViewFromScreen(input.packedUv, rightEye)));
     if (!all(isfinite(incidentWorld))) {
         return float4(1.0f, 0.0f, 1.0f, 1.0f);
     }
