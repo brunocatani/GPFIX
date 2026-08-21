@@ -308,6 +308,12 @@ float4 main(PixelInput input) : SV_TARGET
     const float3 worldRadiance = loadWorldRadiance(
         reflectedWorld,
         worldValidity);
+    if (WorldSourceBlendReserved > 0.5f) {
+        // The raw reflection-world diagnostic owns one source only. Do not
+        // let a current-eye screen hit hide a defect in the persistent world
+        // capture while this mode is selected.
+        return float4(worldRadiance, worldValidity);
+    }
     float3 receiver;
     if (!all(isfinite(reflectedWorld)) ||
         !all(isfinite(reflected)) ||

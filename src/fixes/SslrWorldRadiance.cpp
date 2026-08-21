@@ -200,7 +200,7 @@ namespace gpfix::fixes
                 kCurrentHitFullDistance,
                 kCurrentHitZeroDistance,
                 kCurrentHitMinimumConfidence,
-                0.0f,
+                runtime::rawReflectionWorldEnabled() ? 1.0f : 0.0f,
             };
             context->UpdateSubresource(
                 candidate.constants.Get(),
@@ -431,7 +431,7 @@ namespace gpfix::fixes
                     kCurrentHitFullDistance,
                     kCurrentHitZeroDistance,
                     kCurrentHitMinimumConfidence,
-                    0.0f,
+                    runtime::rawReflectionWorldEnabled() ? 1.0f : 0.0f,
                 };
                 context->UpdateSubresource(
                     resources_.constants.Get(),
