@@ -292,7 +292,14 @@ float4 VisualizeWaterReflectionDirectionPS(
     }
     const float3 encodedDirection =
         saturate(incidentWorld * 0.5f + 0.5f);
-    return float4(0.5f + encodedDirection * 0.5f, 1.0f);
+    const float minimumChannel = min(
+        encodedDirection.x,
+        min(encodedDirection.y, encodedDirection.z));
+    const float3 chroma = encodedDirection - minimumChannel;
+    const float peak = max(chroma.x, max(chroma.y, chroma.z));
+    const float3 hue = peak > 1.0e-4f ?
+        chroma / peak : float3(1.0f, 0.0f, 1.0f);
+    return float4(0.02f + hue * 0.16f, 1.0f);
 }
 
 struct WaterDiagnosticPresentInput
