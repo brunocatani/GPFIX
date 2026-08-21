@@ -6,6 +6,7 @@
 
 #include "gpfix_water_reflection_blend_ps.h"
 #include "gpfix_water_reflection_direction_ps.h"
+#include "gpfix_water_reflection_present_ps.h"
 #include "gpfix_water_reflection_sample_ps.h"
 
 namespace gpfix::fixes
@@ -54,6 +55,8 @@ namespace gpfix::fixes
                 gpfix_water_reflection_blend_ps }),
             diagnosticStorage,
             diagnosticFailure,
+            std::as_bytes(std::span{
+                gpfix_water_reflection_present_ps }),
             false);
         if (transformed) {
             return {

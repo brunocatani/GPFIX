@@ -293,6 +293,21 @@ float4 VisualizeWaterReflectionDirectionPS(
     return float4(saturate(incidentWorld * 0.5f + 0.5f), 1.0f);
 }
 
+struct WaterDiagnosticPresentInput
+{
+    float4 diagnostic : TEXCOORD0;
+};
+
+float4 PresentWaterDiagnosticPS(
+    WaterDiagnosticPresentInput input) : SV_Target0
+{
+    // This entry point is inserted after the stock water shader has completed
+    // Fresnel, refraction, lighting, water color, and fog. Keep a nontrivial
+    // temporary so the bytecode body has the same remappable template shape.
+    const float scale = 0.75f + 0.25f * input.diagnostic.a;
+    return float4(input.diagnostic.rgb * scale, 1.0f);
+}
+
 struct WaterBlendInput
 {
     float4 nativeReflection : TEXCOORD0;

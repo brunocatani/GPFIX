@@ -1,6 +1,6 @@
 if(NOT DEFINED FXC_EXECUTABLE OR
    NOT DEFINED SAMPLE_BINARY OR NOT DEFINED DIRECTION_BINARY OR
-   NOT DEFINED BLEND_BINARY OR
+   NOT DEFINED PRESENT_BINARY OR NOT DEFINED BLEND_BINARY OR
    NOT DEFINED SHADER_SOURCE OR NOT DEFINED TRANSFORMER_SOURCE OR
    NOT DEFINED FIX_SOURCE OR NOT DEFINED PROBE_SOURCE)
   message(FATAL_ERROR
@@ -8,7 +8,7 @@ if(NOT DEFINED FXC_EXECUTABLE OR
 endif()
 foreach(required_file IN ITEMS
     "${FXC_EXECUTABLE}" "${SAMPLE_BINARY}" "${DIRECTION_BINARY}"
-    "${BLEND_BINARY}"
+    "${PRESENT_BINARY}" "${BLEND_BINARY}"
     "${SHADER_SOURCE}" "${TRANSFORMER_SOURCE}" "${FIX_SOURCE}"
     "${PROBE_SOURCE}")
   if(NOT EXISTS "${required_file}")
@@ -30,6 +30,8 @@ foreach(required_text IN ITEMS
     "incidentViewFromScreen"
     "reflectedWaterView"
     "VisualizeWaterReflectionDirectionPS"
+    "PresentWaterDiagnosticPS"
+    "input.diagnostic.rgb * scale"
     "incidentWorld * 0.5f + 0.5f"
     "input.receiverView"
     "input.waterNormal"
@@ -56,6 +58,9 @@ foreach(required_text IN ITEMS
     "RegisterSource{ kOperandInput, 5U }"
     "RegisterSource{ kOperandInput, 6U }"
     "sample.temporaryCount"
+    "presentationBody"
+    "finalInsertionWord"
+    "preserveOutput"
     "blend.temporaryCount")
   string(FIND "${transformer}" "${required_text}" found_at)
   if(found_at EQUAL -1)
@@ -68,6 +73,7 @@ foreach(required_text IN ITEMS
     "transformWaterReflectionShader"
     "gpfix_water_reflection_sample_ps"
     "gpfix_water_reflection_direction_ps"
+    "gpfix_water_reflection_present_ps"
     "gpfix_water_reflection_blend_ps")
   string(FIND "${fix}" "${required_text}" found_at)
   if(found_at EQUAL -1)
@@ -86,6 +92,26 @@ foreach(required_text IN ITEMS
   if(found_at EQUAL -1)
     message(FATAL_ERROR
       "Water reflection hook regression: '${required_text}' is absent")
+  endif()
+endforeach()
+
+execute_process(
+  COMMAND "${FXC_EXECUTABLE}" /dumpbin /nologo "${PRESENT_BINARY}"
+  RESULT_VARIABLE present_result
+  OUTPUT_VARIABLE present_assembly
+  ERROR_VARIABLE present_error)
+if(NOT present_result EQUAL 0)
+  message(FATAL_ERROR
+    "FXC could not disassemble final water diagnostic presentation: ${present_error}")
+endif()
+foreach(pattern IN ITEMS
+    "ps_5_0"
+    "dcl_input_ps linear v0.xyzw"
+    "dcl_output o0.xyzw"
+    "mov o0.w, l\\(1\\.000000\\)")
+  if(NOT present_assembly MATCHES "${pattern}")
+    message(FATAL_ERROR
+      "Water diagnostic presentation is missing '${pattern}'")
   endif()
 endforeach()
 
