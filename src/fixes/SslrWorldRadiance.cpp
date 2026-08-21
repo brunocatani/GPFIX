@@ -26,6 +26,9 @@ namespace gpfix::fixes
         constexpr float kLocalTranslationStart = 0.05f;
         constexpr float kLocalTranslationEnd = 0.25f;
         constexpr float kAngularFadeTexels = 4.0f;
+        constexpr float kCurrentHitFullDistance = 64.0f;
+        constexpr float kCurrentHitZeroDistance = 256.0f;
+        constexpr float kCurrentHitMinimumConfidence = 0.65f;
 
         struct Cube final
         {
@@ -54,9 +57,13 @@ namespace gpfix::fixes
             float localTranslationStart{};
             float localTranslationEnd{};
             float angularFadeTexels{};
+            float currentHitFullDistance{};
+            float currentHitZeroDistance{};
+            float currentHitMinimumConfidence{};
+            float sourceBlendReserved{};
         };
 
-        static_assert(sizeof(UpdateConstants) == 48);
+        static_assert(sizeof(UpdateConstants) == 64);
 
         struct Resources final
         {
@@ -190,6 +197,10 @@ namespace gpfix::fixes
                 kLocalTranslationStart,
                 kLocalTranslationEnd,
                 kAngularFadeTexels,
+                kCurrentHitFullDistance,
+                kCurrentHitZeroDistance,
+                kCurrentHitMinimumConfidence,
+                0.0f,
             };
             context->UpdateSubresource(
                 candidate.constants.Get(),
@@ -417,6 +428,10 @@ namespace gpfix::fixes
                     kLocalTranslationStart,
                     kLocalTranslationEnd,
                     kAngularFadeTexels,
+                    kCurrentHitFullDistance,
+                    kCurrentHitZeroDistance,
+                    kCurrentHitMinimumConfidence,
+                    0.0f,
                 };
                 context->UpdateSubresource(
                     resources_.constants.Get(),
@@ -586,6 +601,11 @@ namespace gpfix::fixes
         if (initialized) {
             logging::info(
                 "Initialized standalone GPFIX SSLR world-direction history: two private R16G16B16A16_FLOAT/R32_FLOAT/R32G32B32A32_FLOAT 128x128x6 cube sets with GPU-only movement ownership.");
+            logging::info(
+                "SSLR production source blend is armed: current-hit ownership is full through {} units, zero at {} units, and requires confidence above {}; longer or weaker hits remain world-history owned.",
+                kCurrentHitFullDistance,
+                kCurrentHitZeroDistance,
+                kCurrentHitMinimumConfidence);
         } else {
             logging::critical(
                 "Standalone SSLR world-direction history initialization failed closed; current-eye SSLR remains available without private history.");

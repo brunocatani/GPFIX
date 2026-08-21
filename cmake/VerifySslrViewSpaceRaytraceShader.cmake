@@ -28,6 +28,12 @@ foreach(required_text IN ITEMS
     "WorldGeometrySampler : register(s5)"
     "geometryHistoryConfidence"
     "CameraData[59u].xyz + CameraData[60u].xyz"
+    "WorldCurrentHitFullDistance"
+    "WorldCurrentHitZeroDistance"
+    "WorldCurrentHitMinimumConfidence"
+    "distanceOwnership"
+    "confidenceOwnership"
+    "currentOwnership"
     "decodeDirection"
     "loadPrepassData"
     "DirectionTexture.Load"
@@ -54,9 +60,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 14884 OR
+if(NOT shader_size EQUAL 15692 OR
     NOT shader_sha256 STREQUAL
-      "53c76ef78b2cf89d005aa571e964425fd3871ec91ddc760dbb4954f4ee8ec75a")
+      "e4b07a0f06a17bc77e7c55bc55ec737a91301be5d2b3ef2d6fbf65d2d0ac7a34")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -73,7 +79,7 @@ endif()
 
 foreach(required_pattern IN ITEMS
     "ps_5_0"
-    "dcl_constantbuffer CB11\\[3\\]"
+    "dcl_constantbuffer CB11\\[4\\]"
     "dcl_constantbuffer CB12\\[61\\], dynamicIndexed"
     "dcl_sampler s3"
     "dcl_sampler s4"

@@ -19,6 +19,10 @@ cbuffer WorldHistoryParameters : register(b11)
     float WorldLocalTranslationStart;
     float WorldLocalTranslationEnd;
     float WorldAngularFadeTexels;
+    float WorldCurrentHitFullDistance;
+    float WorldCurrentHitZeroDistance;
+    float WorldCurrentHitMinimumConfidence;
+    float WorldSourceBlendReserved;
 };
 
 cbuffer CameraParameters : register(b12)
@@ -404,7 +408,30 @@ float4 main(PixelInput input) : SV_TARGET
                     hitUv,
                     0.0f).rgb;
                 if (worldValidity > 0.05f) {
-                    return float4(worldRadiance, worldValidity);
+                    // Only short, high-confidence current hits retain local
+                    // parallax ownership. Long or unstable rays remain
+                    // world-direction owned and cannot follow screen center.
+                    const float distanceOwnership = 1.0f - smoothstep(
+                        WorldCurrentHitFullDistance,
+                        WorldCurrentHitZeroDistance,
+                        hitTravel);
+                    const float confidenceOwnership = saturate(
+                        (confidence - WorldCurrentHitMinimumConfidence) /
+                        max(
+                            1.0f - WorldCurrentHitMinimumConfidence,
+                            1.0e-5f));
+                    const float currentOwnership =
+                        distanceOwnership * confidenceOwnership;
+                    const float3 selectedRadiance = lerp(
+                        worldRadiance,
+                        max(color, 0.0f),
+                        currentOwnership);
+                    const float selectedValidity = max(
+                        worldValidity,
+                        confidence * currentOwnership);
+                    return float4(
+                        selectedRadiance,
+                        selectedValidity);
                 }
                 return float4(max(color, 0.0f), confidence);
             }

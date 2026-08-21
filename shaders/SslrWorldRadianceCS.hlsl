@@ -26,6 +26,10 @@ cbuffer WorldRadianceConstants : register(b11)
     float LocalTranslationStart;
     float LocalTranslationEnd;
     float AngularFadeTexels;
+    float CurrentHitFullDistance;
+    float CurrentHitZeroDistance;
+    float CurrentHitMinimumConfidence;
+    float SourceBlendReserved;
 };
 
 cbuffer Fo4VrSceneConstants : register(b12)

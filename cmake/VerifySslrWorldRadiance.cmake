@@ -44,6 +44,10 @@ foreach(required_text IN ITEMS
     "LocalTranslationStart"
     "LocalTranslationEnd"
     "AngularFadeTexels"
+    "CurrentHitFullDistance"
+    "CurrentHitZeroDistance"
+    "CurrentHitMinimumConfidence"
+    "static_assert(sizeof(UpdateConstants) == 64)"
     "geometryHistoryConfidence"
     "inverseProjectionBase = 32u + eye * 4u"
     "Scene[59u + eye].xyz"
@@ -92,9 +96,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 14720 OR
+if(NOT shader_size EQUAL 14976 OR
     NOT shader_sha256 STREQUAL
-      "5f66a82bf17f70b59db91a3c5598a2f29955f934f7e99496e21decc10f85a931")
+      "0c3514f01118d91ba55b9351c44b4b43ff3625577b4ddd4ed38a52b099c51a0f")
   message(FATAL_ERROR
     "Generated SSLR world-radiance shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
