@@ -35,6 +35,10 @@ foreach(required_text IN ITEMS
     "confidenceOwnership"
     "currentOwnership"
     "decodeDirection"
+    "reflectedWorld = decodeDirection"
+    "reflected = normalize(transformRows("
+    "loadWorldRadiance("
+    "reflectedWorld,"
     "loadPrepassData"
     "DirectionTexture.Load"
     "ViewDepthTexture.Load"
@@ -60,9 +64,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 15692 OR
+if(NOT shader_size EQUAL 15700 OR
     NOT shader_sha256 STREQUAL
-      "e4b07a0f06a17bc77e7c55bc55ec737a91301be5d2b3ef2d6fbf65d2d0ac7a34")
+      "248a6ef39a5b9a5743b59b0c8e44f21cf76b4927ec9a28a9f622c92f753624d4")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

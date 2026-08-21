@@ -124,12 +124,10 @@ float geometryHistoryConfidence(
 }
 
 float3 loadWorldRadiance(
-    float3 reflectedViewDirection,
+    float3 reflectedWorldDirection,
     out float validity)
 {
-    const float3 worldDirection = normalize(transformRows(
-        20u,
-        reflectedViewDirection));
+    const float3 worldDirection = normalize(reflectedWorldDirection);
     if (!all(isfinite(worldDirection))) {
         validity = 0.0f;
         return 0.0f;
@@ -302,13 +300,17 @@ float4 main(PixelInput input) : SV_TARGET
     }
 
     const bool rightEye = input.uv.x >= 0.5f;
-    const float3 reflected = decodeDirection(encodedDirection);
+    const float3 reflectedWorld = decodeDirection(encodedDirection);
+    const float3 reflected = normalize(transformRows(
+        0u,
+        reflectedWorld));
     float worldValidity;
     const float3 worldRadiance = loadWorldRadiance(
-        reflected,
+        reflectedWorld,
         worldValidity);
     float3 receiver;
-    if (!all(isfinite(reflected)) ||
+    if (!all(isfinite(reflectedWorld)) ||
+        !all(isfinite(reflected)) ||
         !reconstructLinearPosition(
             input.uv,
             sourceViewDepth,

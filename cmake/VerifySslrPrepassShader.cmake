@@ -20,8 +20,11 @@ foreach(required_text IN ITEMS
     "eyeLocalX = (input.uv.x - (rightEye ? 0.5f : 0.0f)) * 2.0f"
     "float2 rayDirection : SV_Target0"
     "encodeDirection"
-    "normalize(reflect(-viewDirection, normal))"
-    "all(isfinite(reflected))")
+    "worldNormal = transformRows(20u, normal)"
+    "incidentWorld = normalize(transformRows("
+    "reflectedWorld = normalize(reflect("
+    "encodeDirection(reflectedWorld)"
+    "all(isfinite(reflectedWorld))")
   string(FIND "${shader_source}" "${required_text}" found_at)
   if(found_at EQUAL -1)
     message(FATAL_ERROR
@@ -41,9 +44,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 3948 OR
+if(NOT shader_size EQUAL 3952 OR
     NOT shader_sha256 STREQUAL
-      "0cd962c673f76943f6a7f0cbd3332b16f77c43e4b25644a4b03032aa524cb3c2")
+      "8c9319ad097eadcb9193ae3f243a14961d51aaf9e3ebb2574392309f88588c2b")
   message(FATAL_ERROR
     "Generated SSLR prepass identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

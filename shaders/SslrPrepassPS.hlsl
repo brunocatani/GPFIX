@@ -1,6 +1,8 @@
 // FO4VR ImageSpace[130] / BSImagespaceShaderSSLRPrepass replacement.
 // Reconstruct the receiver and material normal in one eye-local view space.
-// Store the reflected direction for the matching view-space raytrace pass.
+// Store the reflected direction in a stable world basis. The matching
+// raytrace converts it back to the selected eye's view space only for depth
+// marching, so headset rotation cannot change the persistent lookup key.
 
 cbuffer SslrParameters : register(b0)
 {
@@ -108,14 +110,17 @@ PixelOutput main(PixelInput input)
         NormalTexture.Sample(NormalSampler, input.uv).xy);
 
     if (dot(normal, viewDirection) >= 0.0f) {
-        normal = transformRows(20u, normal);
-        normal.z *= SslrParams[2].x;
-        normal = normalize(normal);
-        normal = normalize(transformRows(0u, normal));
-
-        const float3 reflected = normalize(reflect(-viewDirection, normal));
-        if (all(isfinite(reflected))) {
-            output.rayDirection = encodeDirection(reflected);
+        float3 worldNormal = transformRows(20u, normal);
+        worldNormal.z *= SslrParams[2].x;
+        worldNormal = normalize(worldNormal);
+        const float3 incidentWorld = normalize(transformRows(
+            20u,
+            -viewDirection));
+        const float3 reflectedWorld = normalize(reflect(
+            incidentWorld,
+            worldNormal));
+        if (all(isfinite(reflectedWorld))) {
+            output.rayDirection = encodeDirection(reflectedWorld);
             output.viewDepth.x = viewZ;
         }
     }
