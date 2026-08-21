@@ -19,11 +19,17 @@ foreach(required_text IN ITEMS
     "DirectionTexture : register(t1)"
     "ViewDepthTexture : register(t2)"
     "SceneColorTexture : register(t3)"
+    "WorldRadianceTexture : register(t4)"
+    "WorldValidityTexture : register(t5)"
     "SceneColorSampler : register(s3)"
+    "WorldRadianceSampler : register(s4)"
     "decodeDirection"
     "loadPrepassData"
     "DirectionTexture.Load"
     "ViewDepthTexture.Load"
+    "loadWorldRadiance"
+    "worldValidity"
+    "worldBlend"
     "loadViewDepth"
     "reconstructLinearPosition"
     "viewDepth / eyeRay.z"
@@ -43,9 +49,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 11120 OR
+if(NOT shader_size EQUAL 12140 OR
     NOT shader_sha256 STREQUAL
-      "e6b4bcee9708f60e0b83838c9b490b86749d562c8c051b449cf7c34ebdfcc960")
+      "22584fb25ba47ab8d5aaf9b2cf55e35376932cfe5ac8f5a5f50edca791eaf83e")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -64,10 +70,13 @@ foreach(required_pattern IN ITEMS
     "ps_5_0"
     "dcl_constantbuffer CB12\\[40\\], dynamicIndexed"
     "dcl_sampler s3"
+    "dcl_sampler s4"
     "dcl_resource_texture2d.* t0"
     "dcl_resource_texture2d.* t1"
     "dcl_resource_texture2d.* t2"
     "dcl_resource_texture2d.* t3"
+    "dcl_resource_texturecube.* t4"
+    "dcl_resource_texturecube.* t5"
     "dcl_input_ps_siv linear noperspective v0.xy, position"
     "dcl_input_ps linear v1.xy"
     "dcl_output o0.xyzw"
@@ -81,8 +90,8 @@ foreach(required_pattern IN ITEMS
 endforeach()
 foreach(forbidden_pattern IN ITEMS
     "dcl_sampler s[0-2]"
-    "dcl_sampler s[4-9]"
-    "dcl_resource_[^\n]* t[4-9]"
+    "dcl_sampler s[5-9]"
+    "dcl_resource_[^\n]* t[6-9]"
     "dcl_uav")
   if(shader_assembly MATCHES "${forbidden_pattern}")
     message(FATAL_ERROR
@@ -91,4 +100,4 @@ foreach(forbidden_pattern IN ITEMS
 endforeach()
 
 message(STATUS
-  "Verified per-eye view-space SSLR contract: b12, t0-t3, s3, exact prepass loads, 32 steps")
+  "Verified per-eye SSLR plus world-radiance contract: b12, t0-t5, s3-s4, exact prepass loads, 32 steps")

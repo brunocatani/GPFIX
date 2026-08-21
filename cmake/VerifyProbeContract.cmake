@@ -29,7 +29,10 @@ function(gpfix_verify_probe_contract source_path)
       "hookOMSetRenderTargetsAndUnorderedAccessViews"
       "diagnostics::observeFocusShadowRenderTargets("
       "diagnostics::observeFocusShadowDepthDraw()"
-      "Raw SSLR isolation is active for four exact live DFComposite permutations"
+      "activeSslrRaytracePixel"
+      "ScopedSslrWorldRadianceDraw"
+      "initializeSslrWorldRadiance(device, context)"
+      "Raw reflection-source isolation is active for four exact live DFComposite permutations"
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)

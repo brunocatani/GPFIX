@@ -1,0 +1,177 @@
+// Standalone GPFIX world-direction radiance history for FO4VR SSLR.
+// Project both packed eyes into one shared cube and retain directions that
+// leave the current stereo frusta. Radiance is stored premultiplied by
+// directional validity so cube filtering cannot amplify sparse samples.
+
+Texture2D<float3> SourceRadiance : register(t0);
+Texture2D<float> SourceViewDepth : register(t1);
+TextureCube<float3> PreviousRadiance : register(t2);
+TextureCube<float> PreviousValidity : register(t3);
+RWTexture2DArray<float3> OutputRadiance : register(u0);
+RWTexture2DArray<float> OutputValidity : register(u1);
+SamplerState LinearClampSampler : register(s0);
+
+cbuffer WorldRadianceConstants : register(b11)
+{
+    uint2 SourceExtent;
+    uint TargetExtent;
+    uint HistoryAvailable;
+    float HistoryDecay;
+    float HistoryBlend;
+    uint2 Reserved;
+};
+
+cbuffer Fo4VrSceneConstants : register(b12)
+{
+    float4 Scene[85];
+};
+
+float3 cubeDirection(uint face, float2 coordinate)
+{
+    float3 direction;
+    switch (face) {
+    case 0u:
+        direction = float3(1.0f, coordinate.y, -coordinate.x);
+        break;
+    case 1u:
+        direction = float3(-1.0f, coordinate.y, coordinate.x);
+        break;
+    case 2u:
+        direction = float3(coordinate.x, 1.0f, -coordinate.y);
+        break;
+    case 3u:
+        direction = float3(coordinate.x, -1.0f, coordinate.y);
+        break;
+    case 4u:
+        direction = float3(coordinate.x, coordinate.y, 1.0f);
+        break;
+    default:
+        direction = float3(-coordinate.x, coordinate.y, -1.0f);
+        break;
+    }
+    return normalize(direction);
+}
+
+bool projectEye(
+    float3 worldDirection,
+    uint eye,
+    out float2 localUv,
+    out float edgeWeight)
+{
+    const uint matrixBase = 63u + eye * 4u;
+    const float4 direction = float4(worldDirection, 0.0f);
+    const float clipW = dot(Scene[matrixBase + 3u], direction);
+    if (!(clipW > 1.0e-5f)) {
+        localUv = 0.0f;
+        edgeWeight = 0.0f;
+        return false;
+    }
+    const float2 ndc = float2(
+        dot(Scene[matrixBase], direction),
+        dot(Scene[matrixBase + 1u], direction)) / clipW;
+    const float2 edge = 1.0f - abs(ndc);
+    if (min(edge.x, edge.y) <= 0.0f) {
+        localUv = 0.0f;
+        edgeWeight = 0.0f;
+        return false;
+    }
+    localUv = ndc * float2(0.5f, -0.5f) + 0.5f;
+    edgeWeight = saturate(min(edge.x, edge.y) * 8.0f);
+    edgeWeight *= edgeWeight;
+    return true;
+}
+
+bool sampleEye(
+    float3 worldDirection,
+    uint eye,
+    out float3 radiance,
+    out float weight)
+{
+    float2 localUv;
+    if (!projectEye(worldDirection, eye, localUv, weight)) {
+        radiance = 0.0f;
+        return false;
+    }
+    const float2 halfTexel = 0.5f / float2(SourceExtent);
+    float2 packedUv = float2(
+        (localUv.x + (float)eye) * 0.5f,
+        localUv.y);
+    const float eyeMinimum = (float)eye * 0.5f + halfTexel.x;
+    const float eyeMaximum = ((float)eye + 1.0f) * 0.5f - halfTexel.x;
+    packedUv.x = clamp(packedUv.x, eyeMinimum, eyeMaximum);
+    packedUv.y = clamp(packedUv.y, halfTexel.y, 1.0f - halfTexel.y);
+
+    const float viewDepth = SourceViewDepth.SampleLevel(
+        LinearClampSampler,
+        packedUv,
+        0.0f);
+    radiance = SourceRadiance.SampleLevel(
+        LinearClampSampler,
+        packedUv,
+        0.0f);
+    const bool validDepth = isfinite(viewDepth) && viewDepth >= 0.0f;
+    const bool validRadiance = all(isfinite(radiance)) &&
+        all(radiance >= 0.0f) && all(radiance < 65504.0f);
+    if (!validDepth || !validRadiance) {
+        radiance = 0.0f;
+        weight = 0.0f;
+        return false;
+    }
+    return true;
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchId : SV_DispatchThreadID)
+{
+    if (dispatchId.x >= TargetExtent ||
+        dispatchId.y >= TargetExtent || dispatchId.z >= 6u) {
+        return;
+    }
+
+    const float2 coordinate =
+        ((float2(dispatchId.xy) + 0.5f) / (float)TargetExtent) * 2.0f -
+        1.0f;
+    const float3 worldDirection = cubeDirection(dispatchId.z, coordinate);
+
+    float3 accumulated = 0.0f;
+    float totalWeight = 0.0f;
+    [unroll]
+    for (uint eye = 0u; eye < 2u; ++eye) {
+        float3 eyeRadiance;
+        float eyeWeight;
+        if (sampleEye(worldDirection, eye, eyeRadiance, eyeWeight)) {
+            accumulated += eyeRadiance * eyeWeight;
+            totalWeight += eyeWeight;
+        }
+    }
+
+    const float currentValidity = saturate(totalWeight);
+    const float3 currentRadiance = totalWeight > 0.0f ?
+        accumulated / totalWeight : 0.0f;
+    const float previousValidity = HistoryAvailable != 0u ?
+        saturate(PreviousValidity.SampleLevel(
+            LinearClampSampler,
+            worldDirection,
+            0.0f)) : 0.0f;
+    const float retainedValidity = previousValidity *
+        saturate(HistoryDecay);
+    const float3 retainedRadiance = retainedValidity > 0.0f ?
+        max(0.0f, PreviousRadiance.SampleLevel(
+            LinearClampSampler,
+            worldDirection,
+            0.0f)) / max(previousValidity, 1.0e-4f) : 0.0f;
+    const float combinedValidity = saturate(
+        currentValidity + retainedValidity * (1.0f - currentValidity));
+    const float historyWeight = retainedValidity *
+        (currentValidity > 0.0f ? saturate(HistoryBlend) : 1.0f);
+    const float currentWeight = currentValidity *
+        (historyWeight > 0.0f ? 1.0f - saturate(HistoryBlend) : 1.0f);
+    const float totalBlendWeight = currentWeight + historyWeight;
+    const float3 blendedRadiance = totalBlendWeight > 0.0f ?
+        (currentRadiance * currentWeight +
+            retainedRadiance * historyWeight) / totalBlendWeight : 0.0f;
+
+    OutputRadiance[dispatchId] =
+        max(0.0f, blendedRadiance) * combinedValidity;
+    OutputValidity[dispatchId] = combinedValidity;
+}

@@ -8,6 +8,7 @@
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
+#include "fixes/SslrWorldRadiance.h"
 #include "fixes/WorldFrustumFix.h"
 #include "support/Logger.h"
 
@@ -855,6 +856,13 @@ namespace gpfix::render
                     activePixelShader->identity);
         }
 
+        [[nodiscard]] bool activeSslrRaytracePixel() noexcept
+        {
+            return activePixelShader &&
+                activePixelShader->semantic.load(std::memory_order_acquire) ==
+                diagnostics::ShaderSemantic::sslrRaytracing;
+        }
+
         void recordComputeExecution(
             ID3D11DeviceContext* context,
             UINT x,
@@ -1126,6 +1134,9 @@ namespace gpfix::render
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
+            fixes::ScopedSslrWorldRadianceDraw worldRadiance(
+                context,
+                activeSslrRaytracePixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1138,6 +1149,7 @@ namespace gpfix::render
             if (originalDrawIndexed) {
                 originalDrawIndexed(context, indexCount, startIndex, baseVertex);
             }
+            worldRadiance.finish();
         }
 
         void STDMETHODCALLTYPE hookDraw(
@@ -1149,6 +1161,9 @@ namespace gpfix::render
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
+            fixes::ScopedSslrWorldRadianceDraw worldRadiance(
+                context,
+                activeSslrRaytracePixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1160,6 +1175,7 @@ namespace gpfix::render
             if (originalDraw) {
                 originalDraw(context, vertexCount, startVertex);
             }
+            worldRadiance.finish();
         }
 
         void STDMETHODCALLTYPE hookDrawIndexedInstanced(
@@ -1174,6 +1190,9 @@ namespace gpfix::render
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
+            fixes::ScopedSslrWorldRadianceDraw worldRadiance(
+                context,
+                activeSslrRaytracePixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1194,6 +1213,7 @@ namespace gpfix::render
                     baseVertex,
                     startInstance);
             }
+            worldRadiance.finish();
         }
 
         void STDMETHODCALLTYPE hookDrawInstanced(
@@ -1207,6 +1227,9 @@ namespace gpfix::render
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel());
+            fixes::ScopedSslrWorldRadianceDraw worldRadiance(
+                context,
+                activeSslrRaytracePixel());
             recordPixelExecution(
                 context,
                 diagnostics::FocusShadowDrawCall{
@@ -1224,6 +1247,7 @@ namespace gpfix::render
                     startVertex,
                     startInstance);
             }
+            worldRadiance.finish();
         }
 
         void STDMETHODCALLTYPE hookDispatch(
@@ -1501,14 +1525,15 @@ namespace gpfix::render
                 logging::critical(
                     "Main-world far-plane identity/hook gate failed; the camera projection remains stock.");
             }
+            (void)fixes::initializeSslrWorldRadiance(device, context);
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO and per-eye view-space SSLR substitutions are armed.");
+                "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO, per-eye view-space SSLR, and standalone world-direction radiance history are armed.");
             if constexpr (
                 fixes::kReflectionCompositeRuntimeMode ==
                 fixes::ReflectionCompositeRuntimeMode::rawSslrIsolation) {
                 logging::info(
-                    "Raw SSLR isolation is active for four exact live DFComposite permutations; cubemaps, validity blending, and final material modulation are excluded from the diagnostic output.");
+                    "Raw reflection-source isolation is active for four exact live DFComposite permutations; vanilla cubemaps and final material modulation are excluded, while the custom raytrace contains current-eye SSLR plus standalone world-direction history.");
             } else {
                 logging::info(
                     "Surface-anchored cubemap correction is active for four exact live DFComposite permutations; stock SSLR blending and final composite output remain intact.");

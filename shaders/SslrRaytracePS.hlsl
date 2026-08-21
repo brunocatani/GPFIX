@@ -16,7 +16,10 @@ Texture2D<float> DepthTexture : register(t0);
 Texture2D<float2> DirectionTexture : register(t1);
 Texture2D<float> ViewDepthTexture : register(t2);
 Texture2D<float4> SceneColorTexture : register(t3);
+TextureCube<float3> WorldRadianceTexture : register(t4);
+TextureCube<float> WorldValidityTexture : register(t5);
 SamplerState SceneColorSampler : register(s3);
+SamplerState WorldRadianceSampler : register(s4);
 
 struct PixelInput
 {
@@ -33,6 +36,14 @@ float4 multiplyRows(uint firstRow, float4 value)
         dot(CameraData[firstRow + 3u], value));
 }
 
+float3 transformRows(uint firstRow, float3 value)
+{
+    return float3(
+        dot(CameraData[firstRow + 0u].xyz, value),
+        dot(CameraData[firstRow + 1u].xyz, value),
+        dot(CameraData[firstRow + 2u].xyz, value));
+}
+
 float3 decodeDirection(float2 encoded)
 {
     float3 direction = float3(
@@ -45,6 +56,31 @@ float3 decodeDirection(float2 encoded)
         direction.xy = (1.0f - abs(direction.yx)) * signs;
     }
     return normalize(direction);
+}
+
+float3 loadWorldRadiance(
+    float3 reflectedViewDirection,
+    out float validity)
+{
+    const float3 worldDirection = normalize(transformRows(
+        20u,
+        reflectedViewDirection));
+    if (!all(isfinite(worldDirection))) {
+        validity = 0.0f;
+        return 0.0f;
+    }
+    validity = saturate(WorldValidityTexture.SampleLevel(
+        WorldRadianceSampler,
+        worldDirection,
+        0.0f));
+    const float3 premultiplied = max(
+        WorldRadianceTexture.SampleLevel(
+            WorldRadianceSampler,
+            worldDirection,
+            0.0f),
+        0.0f);
+    return validity > 1.0e-4f ?
+        premultiplied / validity : 0.0f;
 }
 
 bool loadPrepassData(
@@ -192,6 +228,10 @@ float4 main(PixelInput input) : SV_TARGET
 
     const bool rightEye = input.uv.x >= 0.5f;
     const float3 reflected = decodeDirection(encodedDirection);
+    float worldValidity;
+    const float3 worldRadiance = loadWorldRadiance(
+        reflected,
+        worldValidity);
     float3 receiver;
     if (!all(isfinite(reflected)) ||
         !reconstructLinearPosition(
@@ -292,7 +332,15 @@ float4 main(PixelInput input) : SV_TARGET
                     SceneColorSampler,
                     hitUv,
                     0.0f).rgb;
-                return float4(max(color, 0.0f), confidence);
+                const float worldBlend = worldValidity > 1.0e-4f ?
+                    1.0f - confidence : 0.0f;
+                const float3 resolved = lerp(
+                    max(color, 0.0f),
+                    worldRadiance,
+                    worldBlend);
+                return float4(
+                    resolved,
+                    max(confidence, worldValidity * worldBlend));
             }
         }
 
@@ -300,5 +348,5 @@ float4 main(PixelInput input) : SV_TARGET
         previousGap = gap;
         previousValid = true;
     }
-    return 0.0f;
+    return float4(worldRadiance, worldValidity);
 }
