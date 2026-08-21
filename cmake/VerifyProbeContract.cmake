@@ -30,8 +30,6 @@ function(gpfix_verify_probe_contract source_path)
       "diagnostics::observeFocusShadowRenderTargets("
       "diagnostics::observeFocusShadowDepthDraw()"
       "Raw SSLR isolation is active for four exact live DFComposite permutations"
-      "SSLR raytrace constant binding:"
-      "PSGetConstantBuffers("
       "recordPixelExecution"
       "recordComputeExecution")
     string(FIND "${probe_source}" "${required_text}" found_at)

@@ -49,7 +49,7 @@ float3 decodeDirection(float2 encoded)
     return normalize(direction);
 }
 
-float loadDepth(float2 uv)
+float loadViewDepth(float2 uv)
 {
     uint width;
     uint height;
@@ -75,28 +75,36 @@ float2 packedUv(float2 localUv, bool rightEye)
         localUv.y);
 }
 
-bool reconstructPosition(
+bool reconstructLinearPosition(
     float2 uv,
-    float depth,
+    float viewDepth,
     bool rightEye,
     out float3 position)
 {
+    if (!isfinite(viewDepth) || viewDepth <= 1.0e-5f) {
+        position = 0.0f;
+        return false;
+    }
     const float2 localUv = eyeLocalUv(uv, rightEye);
-    const bool compressedDepth = depth <= 0.01f;
     const float4 clipPosition = float4(
         localUv.x * 2.0f - 1.0f,
         (1.0f - localUv.y) * 2.0f - 1.0f,
-        compressedDepth ? depth * 100.0f : depth * 1.01f - 0.01f,
+        0.5f,
         1.0f);
     const uint eyeOffset = rightEye ? 4u : 0u;
     const float4 homogeneous = multiplyRows(
-        eyeOffset + (compressedDepth ? 40u : 32u),
+        eyeOffset + 32u,
         clipPosition);
     if (!all(isfinite(homogeneous)) || abs(homogeneous.w) <= 1.0e-6f) {
         position = 0.0f;
         return false;
     }
-    position = homogeneous.xyz / homogeneous.w;
+    const float3 eyeRay = homogeneous.xyz / homogeneous.w;
+    if (!all(isfinite(eyeRay)) || abs(eyeRay.z) <= 1.0e-6f) {
+        position = 0.0f;
+        return false;
+    }
+    position = eyeRay * (viewDepth / eyeRay.z);
     return all(isfinite(position));
 }
 
@@ -131,9 +139,13 @@ float viewDepthGap(
     bool rightEye,
     out float3 scenePosition)
 {
-    const float sceneDepth = loadDepth(uv);
-    if (!isfinite(sceneDepth) ||
-        !reconstructPosition(uv, sceneDepth, rightEye, scenePosition)) {
+    const float sceneViewDepth = loadViewDepth(uv);
+    if (!isfinite(sceneViewDepth) ||
+        !reconstructLinearPosition(
+            uv,
+            sceneViewDepth,
+            rightEye,
+            scenePosition)) {
         scenePosition = 0.0f;
         return -1.0e20f;
     }
@@ -156,10 +168,13 @@ float4 main(PixelInput input) : SV_TARGET
             DirectionSampler,
             input.uv,
             0.0f));
-    const float sourceDepth = loadDepth(input.uv);
     float3 receiver;
     if (!all(isfinite(reflected)) ||
-        !reconstructPosition(input.uv, sourceDepth, rightEye, receiver)) {
+        !reconstructLinearPosition(
+            input.uv,
+            sourceViewDepth,
+            rightEye,
+            receiver)) {
         return 0.0f;
     }
 

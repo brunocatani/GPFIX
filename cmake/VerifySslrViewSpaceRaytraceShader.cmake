@@ -23,7 +23,9 @@ foreach(required_text IN ITEMS
     "ViewDepthSampler : register(s2)"
     "SceneColorSampler : register(s3)"
     "decodeDirection"
-    "reconstructPosition"
+    "loadViewDepth"
+    "reconstructLinearPosition"
+    "viewDepth / eyeRay.z"
     "projectPosition"
     "viewDepthGap"
     "rightEye = input.uv.x >= 0.5f"
@@ -40,9 +42,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 10304 OR
+if(NOT shader_size EQUAL 10796 OR
     NOT shader_sha256 STREQUAL
-      "a0543c9fddb87e4823db75725245c3950f9c343492f9732fb82dd75198021084")
+      "e02fa46c411add74f51d5787ba84fbd2549b87ad54414fed3a95184881f1c0dc")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -59,7 +61,7 @@ endif()
 
 foreach(required_pattern IN ITEMS
     "ps_5_0"
-    "dcl_constantbuffer CB12\\[48\\], dynamicIndexed"
+    "dcl_constantbuffer CB12\\[40\\], dynamicIndexed"
     "dcl_sampler s1"
     "dcl_sampler s2"
     "dcl_sampler s3"
