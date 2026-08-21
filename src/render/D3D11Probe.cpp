@@ -10,6 +10,7 @@
 #include "fixes/SslrFix.h"
 #include "fixes/SslrWorldRadiance.h"
 #include "fixes/WorldFrustumFix.h"
+#include "runtime/VisualFeatureController.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -65,6 +66,11 @@ namespace gpfix::render
             ID3D11PixelShader*,
             ID3D11ClassInstance* const*,
             UINT);
+        using VSSetShaderFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*,
+            ID3D11VertexShader*,
+            ID3D11ClassInstance* const*,
+            UINT);
         using CSSetShaderFunction = void(STDMETHODCALLTYPE*)(
             ID3D11DeviceContext*,
             ID3D11ComputeShader*,
@@ -102,6 +108,7 @@ namespace gpfix::render
         constexpr std::size_t kCreatePixelShaderVtableIndex = 15;
         constexpr std::size_t kCreateComputeShaderVtableIndex = 18;
         constexpr std::size_t kPSSetShaderVtableIndex = 9;
+        constexpr std::size_t kVSSetShaderVtableIndex = 11;
         constexpr std::size_t kDrawIndexedVtableIndex = 12;
         constexpr std::size_t kDrawVtableIndex = 13;
         constexpr std::size_t kDrawIndexedInstancedVtableIndex = 20;
@@ -135,6 +142,7 @@ namespace gpfix::render
         CreatePixelShaderFunction originalCreatePixelShader{};
         CreateComputeShaderFunction originalCreateComputeShader{};
         PSSetShaderFunction originalPSSetShader{};
+        VSSetShaderFunction originalVSSetShader{};
         CSSetShaderFunction originalCSSetShader{};
         DrawIndexedFunction originalDrawIndexed{};
         DrawFunction originalDraw{};
@@ -170,9 +178,94 @@ namespace gpfix::render
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
-        std::array<MethodDetour, 12> methodDetours{};
+        std::array<MethodDetour, 13> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
+
+        template <class Shader, std::size_t VariantCount,
+            std::size_t Capacity>
+        class ShaderVariantRegistry final
+        {
+        public:
+            [[nodiscard]] bool publish(
+                Shader* engineShader,
+                const std::array<Shader*, VariantCount>& variants) noexcept
+            {
+                if (!engineShader || std::ranges::any_of(
+                        variants,
+                        [](const auto* shader) noexcept {
+                            return shader == nullptr;
+                        })) {
+                    return false;
+                }
+                auto* const busy = reinterpret_cast<Shader*>(
+                    std::uintptr_t{ 1 });
+                for (auto& entry : entries_) {
+                    auto* expected = static_cast<Shader*>(nullptr);
+                    if (!entry.key.compare_exchange_strong(
+                            expected,
+                            busy,
+                            std::memory_order_acq_rel)) {
+                        if (expected == engineShader) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    for (auto* shader : variants) {
+                        shader->AddRef();
+                    }
+                    entry.variants = variants;
+                    entry.key.store(engineShader, std::memory_order_release);
+                    return true;
+                }
+                return false;
+            }
+
+            [[nodiscard]] Shader* select(
+                Shader* engineShader,
+                const std::size_t variant) const noexcept
+            {
+                if (!engineShader || variant >= VariantCount) {
+                    return engineShader;
+                }
+                for (const auto& entry : entries_) {
+                    if (entry.key.load(std::memory_order_acquire) ==
+                        engineShader) {
+                        return entry.variants[variant];
+                    }
+                }
+                return engineShader;
+            }
+
+        private:
+            struct Entry final
+            {
+                std::atomic<Shader*> key{};
+                std::array<Shader*, VariantCount> variants{};
+            };
+
+            std::array<Entry, Capacity> entries_{};
+        };
+
+        enum class SslrVariant : std::size_t
+        {
+            fixed,
+            stock,
+        };
+
+        enum class CompositeVariant : std::size_t
+        {
+            stock,
+            corrected,
+            raw,
+        };
+
+        ShaderVariantRegistry<ID3D11VertexShader, 2, 16>
+            sslrVertexVariants;
+        ShaderVariantRegistry<ID3D11PixelShader, 2, 32>
+            sslrPixelVariants;
+        ShaderVariantRegistry<ID3D11PixelShader, 3, 32>
+            reflectionCompositeVariants;
 
         struct FunctionRange
         {
@@ -911,8 +1004,45 @@ namespace gpfix::render
                 shader);
             if (selection.replaced()) {
                 if (SUCCEEDED(result)) {
-                    sslrBlurVertexReplacementAccepted.fetch_add(
-                        1, std::memory_order_relaxed);
+                    ID3D11VertexShader* stockShader{};
+                    const auto stockResult = originalCreateVertexShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        &stockShader);
+                    const auto variantsPublished =
+                        SUCCEEDED(stockResult) && stockShader && shader &&
+                        *shader && sslrVertexVariants.publish(
+                            *shader,
+                            { *shader, stockShader });
+                    if (variantsPublished) {
+                        sslrBlurVertexReplacementAccepted.fetch_add(
+                            1, std::memory_order_relaxed);
+                        (void)shaderCatalog.registerShader(
+                            stockShader,
+                            diagnostics::ShaderStage::vertex,
+                            bytecode,
+                            bytecodeLength);
+                    } else {
+                        sslrBlurVertexStockFallbacks.fetch_add(
+                            1, std::memory_order_relaxed);
+                        if (shader && *shader) {
+                            (*shader)->Release();
+                            *shader = nullptr;
+                        }
+                        selectedBytecode = bytecode;
+                        selectedBytecodeLength = bytecodeLength;
+                        result = originalCreateVertexShader(
+                            device,
+                            bytecode,
+                            bytecodeLength,
+                            linkage,
+                            shader);
+                    }
+                    if (stockShader) {
+                        stockShader->Release();
+                    }
                 } else {
                     sslrBlurVertexStockFallbacks.fetch_add(
                         1, std::memory_order_relaxed);
@@ -954,68 +1084,155 @@ namespace gpfix::render
                 bytecode,
                 bytecodeLength,
                 patchStorage);
-            auto compositeSelection =
-                fixes::ReflectionCompositeBytecodeSelection{
-                    bytecode,
-                    bytecodeLength,
-                    fixes::ReflectionCompositeReplacement::none,
-                    false,
-                };
-            if (!sslrSelection.targeted()) {
-                compositeSelection =
-                    fixes::selectReflectionCompositePixelShader(
-                        bytecode,
-                        bytecodeLength,
-                        patchStorage);
-            }
             const auto replacementCounters =
                 sslrReplacementCounters(sslrSelection.replacement);
-            if (replacementCounters.attempts) {
+            if (sslrSelection.targeted()) {
                 replacementCounters.attempts->fetch_add(
                     1, std::memory_order_relaxed);
-            }
-            if (compositeSelection.targeted()) {
-                reflectionCompositeReplacementAttempts.fetch_add(
-                    1, std::memory_order_relaxed);
-            }
-            auto selectedBytecode = sslrSelection.data;
-            auto selectedBytecodeLength = sslrSelection.size;
-            if (compositeSelection.targeted()) {
-                selectedBytecode = compositeSelection.data;
-                selectedBytecodeLength = compositeSelection.size;
-            }
-            auto result = originalCreatePixelShader(
-                device,
-                selectedBytecode,
-                selectedBytecodeLength,
-                linkage,
-                shader);
-            if (sslrSelection.replaced()) {
-                if (SUCCEEDED(result)) {
-                    replacementCounters.accepted->fetch_add(
-                        1, std::memory_order_relaxed);
+                auto selectedBytecode = sslrSelection.data;
+                auto selectedBytecodeLength = sslrSelection.size;
+                auto result = originalCreatePixelShader(
+                    device,
+                    selectedBytecode,
+                    selectedBytecodeLength,
+                    linkage,
+                    shader);
+                if (sslrSelection.replaced() && SUCCEEDED(result) &&
+                    shader && *shader) {
+                    ID3D11PixelShader* stockShader{};
+                    const auto stockResult = originalCreatePixelShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        &stockShader);
+                    const auto variantsPublished =
+                        SUCCEEDED(stockResult) && stockShader &&
+                        sslrPixelVariants.publish(
+                            *shader,
+                            { *shader, stockShader });
+                    if (variantsPublished) {
+                        replacementCounters.accepted->fetch_add(
+                            1, std::memory_order_relaxed);
+                        (void)shaderCatalog.registerShader(
+                            stockShader,
+                            diagnostics::ShaderStage::pixel,
+                            bytecode,
+                            bytecodeLength);
+                    } else {
+                        replacementCounters.fallbacks->fetch_add(
+                            1, std::memory_order_relaxed);
+                        (*shader)->Release();
+                        *shader = nullptr;
+                        selectedBytecode = bytecode;
+                        selectedBytecodeLength = bytecodeLength;
+                        result = originalCreatePixelShader(
+                            device,
+                            bytecode,
+                            bytecodeLength,
+                            linkage,
+                            shader);
+                    }
+                    if (stockShader) {
+                        stockShader->Release();
+                    }
                 } else {
                     replacementCounters.fallbacks->fetch_add(
                         1, std::memory_order_relaxed);
-                    selectedBytecode = bytecode;
-                    selectedBytecodeLength = bytecodeLength;
-                    result = originalCreatePixelShader(
+                    if (sslrSelection.replaced()) {
+                        selectedBytecode = bytecode;
+                        selectedBytecodeLength = bytecodeLength;
+                        result = originalCreatePixelShader(
+                            device,
+                            bytecode,
+                            bytecodeLength,
+                            linkage,
+                            shader);
+                    }
+                }
+                if (SUCCEEDED(result) && shader && *shader) {
+                    (void)shaderCatalog.registerShader(
+                        *shader,
+                        diagnostics::ShaderStage::pixel,
+                        selectedBytecode,
+                        selectedBytecodeLength);
+                }
+                return result;
+            }
+
+            std::vector<std::byte> rawCompositeStorage;
+            std::vector<std::byte> correctedCompositeStorage;
+            const auto rawComposite =
+                fixes::selectReflectionCompositePixelShader(
+                    bytecode,
+                    bytecodeLength,
+                    fixes::ReflectionCompositeRuntimeMode::rawSslrIsolation,
+                    rawCompositeStorage);
+            if (rawComposite.targeted()) {
+                reflectionCompositeReplacementAttempts.fetch_add(
+                    1, std::memory_order_relaxed);
+                const auto correctedComposite =
+                    fixes::selectReflectionCompositePixelShader(
+                        bytecode,
+                        bytecodeLength,
+                        fixes::ReflectionCompositeRuntimeMode::
+                            correctedComposite,
+                        correctedCompositeStorage);
+                auto selectedBytecode = rawComposite.data;
+                auto selectedBytecodeLength = rawComposite.size;
+                auto result = rawComposite.replaced() &&
+                        correctedComposite.replaced() ?
+                    originalCreatePixelShader(
+                        device,
+                        rawComposite.data,
+                        rawComposite.size,
+                        linkage,
+                        shader) : E_FAIL;
+                ID3D11PixelShader* correctedShader{};
+                ID3D11PixelShader* stockShader{};
+                HRESULT correctedResult{ E_FAIL };
+                HRESULT stockResult{ E_FAIL };
+                if (SUCCEEDED(result) && shader && *shader) {
+                    correctedResult = originalCreatePixelShader(
+                        device,
+                        correctedComposite.data,
+                        correctedComposite.size,
+                        linkage,
+                        &correctedShader);
+                    stockResult = originalCreatePixelShader(
                         device,
                         bytecode,
                         bytecodeLength,
                         linkage,
-                        shader);
+                        &stockShader);
                 }
-            } else if (sslrSelection.targeted()) {
-                replacementCounters.fallbacks->fetch_add(
-                    1, std::memory_order_relaxed);
-            } else if (compositeSelection.replaced()) {
-                if (SUCCEEDED(result)) {
+                const auto variantsPublished =
+                    SUCCEEDED(result) && shader && *shader &&
+                    SUCCEEDED(correctedResult) && correctedShader &&
+                    SUCCEEDED(stockResult) && stockShader &&
+                    reflectionCompositeVariants.publish(
+                        *shader,
+                        { stockShader, correctedShader, *shader });
+                if (variantsPublished) {
                     reflectionCompositeReplacementAccepted.fetch_add(
                         1, std::memory_order_relaxed);
+                    (void)shaderCatalog.registerShader(
+                        correctedShader,
+                        diagnostics::ShaderStage::pixel,
+                        correctedComposite.data,
+                        correctedComposite.size);
+                    (void)shaderCatalog.registerShader(
+                        stockShader,
+                        diagnostics::ShaderStage::pixel,
+                        bytecode,
+                        bytecodeLength);
                 } else {
                     reflectionCompositeStockFallbacks.fetch_add(
                         1, std::memory_order_relaxed);
+                    if (shader && *shader) {
+                        (*shader)->Release();
+                        *shader = nullptr;
+                    }
                     selectedBytecode = bytecode;
                     selectedBytecodeLength = bytecodeLength;
                     result = originalCreatePixelShader(
@@ -1025,16 +1242,34 @@ namespace gpfix::render
                         linkage,
                         shader);
                 }
-            } else if (compositeSelection.targeted()) {
-                reflectionCompositeStockFallbacks.fetch_add(
-                    1, std::memory_order_relaxed);
+                if (correctedShader) {
+                    correctedShader->Release();
+                }
+                if (stockShader) {
+                    stockShader->Release();
+                }
+                if (SUCCEEDED(result) && shader && *shader) {
+                    (void)shaderCatalog.registerShader(
+                        *shader,
+                        diagnostics::ShaderStage::pixel,
+                        selectedBytecode,
+                        selectedBytecodeLength);
+                }
+                return result;
             }
+
+            const auto result = originalCreatePixelShader(
+                device,
+                bytecode,
+                bytecodeLength,
+                linkage,
+                shader);
             if (SUCCEEDED(result) && shader && *shader) {
                 (void)shaderCatalog.registerShader(
                     *shader,
                     diagnostics::ShaderStage::pixel,
-                    selectedBytecode,
-                    selectedBytecodeLength);
+                    bytecode,
+                    bytecodeLength);
             }
             return result;
         }
@@ -1093,19 +1328,50 @@ namespace gpfix::render
             return result;
         }
 
+        void STDMETHODCALLTYPE hookVSSetShader(
+            ID3D11DeviceContext* context,
+            ID3D11VertexShader* shader,
+            ID3D11ClassInstance* const* instances,
+            UINT count) noexcept
+        {
+            const auto variant = runtime::sslrFullFixEnabled() ?
+                SslrVariant::fixed : SslrVariant::stock;
+            auto* const selected = sslrVertexVariants.select(
+                shader,
+                static_cast<std::size_t>(variant));
+            if (auto* record = shaderCatalog.find(selected)) {
+                record->binds.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (originalVSSetShader) {
+                originalVSSetShader(context, selected, instances, count);
+            }
+        }
+
         void STDMETHODCALLTYPE hookPSSetShader(
             ID3D11DeviceContext* context,
             ID3D11PixelShader* shader,
             ID3D11ClassInstance* const* instances,
             UINT count) noexcept
         {
-            activePixelShader = shaderCatalog.find(shader);
+            const auto fullFix = runtime::sslrFullFixEnabled();
+            auto* selected = sslrPixelVariants.select(
+                shader,
+                static_cast<std::size_t>(fullFix ?
+                    SslrVariant::fixed : SslrVariant::stock));
+            const auto compositeVariant = !fullFix ?
+                CompositeVariant::stock :
+                (runtime::rawReflectionWorldEnabled() ?
+                    CompositeVariant::raw : CompositeVariant::corrected);
+            selected = reflectionCompositeVariants.select(
+                selected,
+                static_cast<std::size_t>(compositeVariant));
+            activePixelShader = shaderCatalog.find(selected);
             if (activePixelShader) {
                 classifyPixelShaderBinding(*activePixelShader);
                 activePixelShader->binds.fetch_add(1, std::memory_order_relaxed);
             }
             if (originalPSSetShader) {
-                originalPSSetShader(context, shader, instances, count);
+                originalPSSetShader(context, selected, instances, count);
             }
         }
 
@@ -1314,7 +1580,7 @@ namespace gpfix::render
             return text ? text : "MH_UNKNOWN_STATUS";
         }
 
-        void rollbackDetours(std::array<MethodDetour, 12>& detours) noexcept
+        void rollbackDetours(std::array<MethodDetour, 13>& detours) noexcept
         {
             methodHooksInstalled.store(false, std::memory_order_release);
             for (auto& detour : detours) {
@@ -1330,6 +1596,7 @@ namespace gpfix::render
             originalCreatePixelShader = nullptr;
             originalCreateComputeShader = nullptr;
             originalPSSetShader = nullptr;
+            originalVSSetShader = nullptr;
             originalCSSetShader = nullptr;
             originalDrawIndexed = nullptr;
             originalDraw = nullptr;
@@ -1372,6 +1639,10 @@ namespace gpfix::render
                     "PSSetShader",
                     contextVtable[kPSSetShaderVtableIndex],
                     reinterpret_cast<void*>(&hookPSSetShader) },
+                MethodDetour{
+                    "VSSetShader",
+                    contextVtable[kVSSetShaderVtableIndex],
+                    reinterpret_cast<void*>(&hookVSSetShader) },
                 MethodDetour{
                     "CSSetShader",
                     contextVtable[kCSSetShaderVtableIndex],
@@ -1463,27 +1734,29 @@ namespace gpfix::render
                     detours[2].trampoline);
             originalPSSetShader =
                 reinterpret_cast<PSSetShaderFunction>(detours[3].trampoline);
+            originalVSSetShader =
+                reinterpret_cast<VSSetShaderFunction>(detours[4].trampoline);
             originalCSSetShader =
-                reinterpret_cast<CSSetShaderFunction>(detours[4].trampoline);
+                reinterpret_cast<CSSetShaderFunction>(detours[5].trampoline);
             originalDrawIndexed =
-                reinterpret_cast<DrawIndexedFunction>(detours[5].trampoline);
+                reinterpret_cast<DrawIndexedFunction>(detours[6].trampoline);
             originalDraw =
-                reinterpret_cast<DrawFunction>(detours[6].trampoline);
+                reinterpret_cast<DrawFunction>(detours[7].trampoline);
             originalDrawIndexedInstanced =
                 reinterpret_cast<DrawIndexedInstancedFunction>(
-                    detours[7].trampoline);
+                    detours[8].trampoline);
             originalDrawInstanced =
                 reinterpret_cast<DrawInstancedFunction>(
-                    detours[8].trampoline);
+                    detours[9].trampoline);
             originalDispatch =
-                reinterpret_cast<DispatchFunction>(detours[9].trampoline);
+                reinterpret_cast<DispatchFunction>(detours[10].trampoline);
             originalOMSetRenderTargets =
                 reinterpret_cast<OMSetRenderTargetsFunction>(
-                    detours[10].trampoline);
+                    detours[11].trampoline);
             originalOMSetRenderTargetsAndUnorderedAccessViews =
                 reinterpret_cast<
                     OMSetRenderTargetsAndUnorderedAccessViewsFunction>(
-                    detours[11].trampoline);
+                    detours[12].trampoline);
             for (const auto& detour : detours) {
                 const auto status = MH_QueueEnableHook(detour.target);
                 if (status != MH_OK) {
@@ -1528,16 +1801,9 @@ namespace gpfix::render
             (void)fixes::initializeSslrWorldRadiance(device, context);
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified twelve-method D3D11 boundary; exact SAO, per-eye view-space SSLR, and standalone world-direction radiance history are armed.");
-            if constexpr (
-                fixes::kReflectionCompositeRuntimeMode ==
-                fixes::ReflectionCompositeRuntimeMode::rawSslrIsolation) {
-                logging::info(
-                    "Raw reflection-source isolation is active for four exact live DFComposite permutations; vanilla cubemaps and final material modulation are excluded, while the custom raytrace contains current-eye SSLR plus standalone world-direction history.");
-            } else {
-                logging::info(
-                    "Surface-anchored cubemap correction is active for four exact live DFComposite permutations; stock SSLR blending and final composite output remain intact.");
-            }
+                "Installed and ownership-verified thirteen-method D3D11 boundary; stock and fixed SSLR shader suites plus both reflection worlds are armed for hot A/B.");
+            logging::info(
+                "Complete SSLR hot A/B follows GPFIX.ini: bEnableFullFix selects all stock/fixed SSLR stages, and bRawReflectionWorld selects the raw diagnostic or corrected normal composite while enabled.");
             return true;
         }
 

@@ -59,8 +59,8 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "0x00102072u"
       "patchStockReflectionCompositeSurfaceAnchoredCubemap"
       "patchStockReflectionCompositeRawSslr"
-      "kReflectionCompositeRuntimeMode"
-      "ReflectionCompositeRuntimeMode::rawSslrIsolation"
+      "ReflectionCompositeRuntimeMode mode"
+      "rawSslrIsolation"
       "recomputeDxbcChecksum(candidate)"
       "patchedBytecode.clear()")
     string(FIND

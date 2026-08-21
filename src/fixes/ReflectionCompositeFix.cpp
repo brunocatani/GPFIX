@@ -9,6 +9,7 @@ namespace gpfix::fixes
     ReflectionCompositeBytecodeSelection selectReflectionCompositePixelShader(
         const void* bytecode,
         std::size_t bytecodeLength,
+        const ReflectionCompositeRuntimeMode mode,
         std::vector<std::byte>& patchStorage) noexcept
     {
         patchStorage.clear();
@@ -27,10 +28,9 @@ namespace gpfix::fixes
             static_cast<const std::byte*>(bytecode),
             bytecodeLength,
         };
-        constexpr auto rawSslrIsolation =
-            kReflectionCompositeRuntimeMode ==
-            ReflectionCompositeRuntimeMode::rawSslrIsolation;
-        constexpr auto replacement = rawSslrIsolation ?
+        const auto rawSslrIsolation =
+            mode == ReflectionCompositeRuntimeMode::rawSslrIsolation;
+        const auto replacement = rawSslrIsolation ?
             ReflectionCompositeReplacement::rawSslrIsolation :
             ReflectionCompositeReplacement::surfaceAnchoredCubemap;
         const auto patched = rawSslrIsolation ?

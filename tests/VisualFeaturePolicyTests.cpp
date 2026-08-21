@@ -25,6 +25,8 @@ namespace
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
         require(parsed.policy->extendedWorldFarPlane);
+        require(parsed.policy->sslrFullFix);
+        require(parsed.policy->rawReflectionWorld);
     }
 
     void testTemplateRoundTrips()
@@ -36,6 +38,8 @@ namespace
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
         require(parsed.policy->extendedWorldFarPlane);
+        require(parsed.policy->sslrFullFix);
+        require(parsed.policy->rawReflectionWorld);
     }
 
     void testManagedValuesAreCaseInsensitiveAndLiveSwitchable()
@@ -53,6 +57,9 @@ bVrAllowFocusShadows=true
 bUseSunbeams=0
 [WorldCamera]
 bExtendedFarPlane=off
+[SSLR]
+bEnableFullFix=off
+bRawReflectionWorld=no
 )ini";
         const auto parsed = gpfix::config::parseVisualFeaturePolicy(source);
         require(parsed.policy.has_value());
@@ -65,6 +72,8 @@ bExtendedFarPlane=off
         require(parsed.policy->focusShadows);
         require(!parsed.policy->sunbeams);
         require(!parsed.policy->extendedWorldFarPlane);
+        require(!parsed.policy->sslrFullFix);
+        require(!parsed.policy->rawReflectionWorld);
     }
 
     void testInvalidOrAmbiguousSaveIsRejectedTransactionally()
@@ -86,6 +95,10 @@ bExtendedFarPlane=off
             gpfix::config::parseVisualFeaturePolicy(
                 "[WorldCamera]\nbExtendedFarPlane=100000\n");
         require(!invalidWorldCamera.policy.has_value());
+
+        const auto unknownSslr = gpfix::config::parseVisualFeaturePolicy(
+            "[SSLR]\nbUnknownReflectionMode=1\n");
+        require(!unknownSslr.policy.has_value());
     }
 
     void testUnrelatedSectionsRemainForwardCompatible()

@@ -15,9 +15,6 @@ namespace gpfix::fixes
         rawSslrIsolation,
     };
 
-    inline constexpr auto kReflectionCompositeRuntimeMode =
-        ReflectionCompositeRuntimeMode::rawSslrIsolation;
-
     enum class ReflectionCompositeReplacement : std::uint8_t
     {
         none,
@@ -116,5 +113,6 @@ namespace gpfix::fixes
         selectReflectionCompositePixelShader(
             const void* bytecode,
             std::size_t bytecodeLength,
+            ReflectionCompositeRuntimeMode mode,
             std::vector<std::byte>& patchStorage) noexcept;
 }

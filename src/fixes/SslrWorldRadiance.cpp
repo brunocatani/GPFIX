@@ -4,6 +4,7 @@
 
 #include "gpfix_sslr_world_radiance_cs.h"
 #include "render/ComputeStateScope.h"
+#include "runtime/VisualFeatureController.h"
 #include "support/Logger.h"
 
 #include <algorithm>
@@ -222,6 +223,8 @@ namespace gpfix::fixes
                 resources_ = std::move(candidate);
                 frontIndex_ = 0;
                 historyAvailable_ = false;
+                suiteStateKnown_ = false;
+                suiteEnabled_ = false;
                 updates_ = 0;
                 rejectedUpdates_ = 0;
                 firstPublicationLogged_ = false;
@@ -254,6 +257,38 @@ namespace gpfix::fixes
             [[nodiscard]] ID3D11SamplerState* sampler() const noexcept
             {
                 return resources_.sampler.Get();
+            }
+
+            [[nodiscard]] bool applySuiteState(
+                ID3D11DeviceContext* context,
+                const bool enabled) noexcept
+            {
+                if (!initialized_ || !context ||
+                    !sameDevice(context, resources_.device.Get())) {
+                    return false;
+                }
+                if (suiteStateKnown_ && suiteEnabled_ == enabled) {
+                    return enabled;
+                }
+
+                suiteStateKnown_ = true;
+                suiteEnabled_ = enabled;
+                frontIndex_ = 0;
+                historyAvailable_ = false;
+                firstPublicationLogged_ = false;
+                constexpr std::array<float, 4> clear{};
+                for (auto& pair : resources_.cubes) {
+                    context->ClearUnorderedAccessViewFloat(
+                        pair.radiance.unorderedAccess.Get(),
+                        clear.data());
+                    context->ClearUnorderedAccessViewFloat(
+                        pair.validity.unorderedAccess.Get(),
+                        clear.data());
+                }
+                logging::info(
+                    "SSLR full-suite hot A/B applied: enabled={}; private world-radiance history was reset on the render thread.",
+                    enabled);
+                return enabled;
             }
 
             void update(
@@ -451,6 +486,8 @@ namespace gpfix::fixes
             std::uint64_t rejectedUpdates_{};
             bool initialized_{};
             bool historyAvailable_{};
+            bool suiteStateKnown_{};
+            bool suiteEnabled_{};
             bool firstPublicationLogged_{};
             bool firstRejectedUpdateLogged_{};
         };
@@ -485,7 +522,10 @@ namespace gpfix::fixes
         context_(context)
     {
         auto& history = service();
-        if (!context_ || !exactSslrRaytrace || !history.initialized()) {
+        if (!context_ || !exactSslrRaytrace || !history.initialized() ||
+            !history.applySuiteState(
+                context_,
+                runtime::sslrFullFixEnabled())) {
             return;
         }
 

@@ -17,6 +17,8 @@ namespace gpfix::config
         bool focusShadows{};
         bool sunbeams{ true };
         bool extendedWorldFarPlane{ true };
+        bool sslrFullFix{ true };
+        bool rawReflectionWorld{ true };
 
         [[nodiscard]] bool operator==(
             const VisualFeaturePolicy&) const noexcept = default;

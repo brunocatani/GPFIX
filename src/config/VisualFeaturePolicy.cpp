@@ -119,7 +119,8 @@ namespace gpfix::config
                 }
 
                 const auto managedSection = section == "vrdisplay" ||
-                    section == "display" || section == "worldcamera";
+                    section == "display" || section == "worldcamera" ||
+                    section == "sslr";
                 if (!managedSection) {
                     continue;
                 }
@@ -162,6 +163,12 @@ namespace gpfix::config
                 } else if (section == "worldcamera" &&
                            key == "bextendedfarplane") {
                     destination = &policy.extendedWorldFarPlane;
+                } else if (section == "sslr") {
+                    if (key == "benablefullfix") {
+                        destination = &policy.sslrFullFix;
+                    } else if (key == "brawreflectionworld") {
+                        destination = &policy.rawReflectionWorld;
+                    }
                 }
 
                 if (!destination) {
@@ -203,6 +210,14 @@ bUseSunbeams=1
 # planar far plane to 100000. Shadow, UI, scope, and reflection cameras are
 # left untouched. Save with 0/1 for a live headset A/B.
 bExtendedFarPlane=1
+
+[SSLR]
+# 1 binds the complete GPFIX SSLR suite. 0 binds the original stock prepass,
+# raytrace, stereo blur, reflection composite, and disables world history.
+bEnableFullFix=1
+# With the full fix enabled: 1 shows the raw black diagnostic world; 0 shows
+# the corrected normal game composite with cubemaps and material modulation.
+bRawReflectionWorld=1
 )ini";
     }
 }
