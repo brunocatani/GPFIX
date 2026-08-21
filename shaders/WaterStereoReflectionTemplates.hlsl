@@ -11,7 +11,7 @@ struct WaterRaytraceInput
 {
     float3 viewDirection : TEXCOORD0;
     float3 waterNormal : TEXCOORD1;
-    float3 receiverVector : TEXCOORD2;
+    float3 receiverView : TEXCOORD2;
     float2 packedUv : TEXCOORD3;
     nointerpolation uint eyeIndex : EYEINDEX;
 };
@@ -133,7 +133,9 @@ float4 RaytraceWaterReflectionPS(WaterRaytraceInput input) : SV_Target0
     const float3 reflectionWorld = normalize(reflect(
         normalize(input.viewDirection),
         normalWorld));
-    const float3 receiver = transformRows(0u, input.receiverVector);
+    // The stock water VS already transforms this position with CB12[0..2],
+    // including each row's stereo translation. Use that exact interpolant.
+    const float3 receiver = input.receiverView;
     const float3 reflection = normalize(transformRows(
         0u,
         reflectionWorld));

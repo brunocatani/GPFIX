@@ -766,7 +766,7 @@ namespace gpfix::fixes
             constexpr std::array sampleInputs{
                 RegisterSource{ kOperandTemporary, 0U },
                 RegisterSource{ kOperandTemporary, 3U },
-                RegisterSource{ kOperandInput, 1U },
+                RegisterSource{ kOperandInput, 5U },
                 RegisterSource{ kOperandTemporary, 1U },
                 RegisterSource{ kOperandInput, 6U },
             };

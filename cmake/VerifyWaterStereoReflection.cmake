@@ -25,7 +25,7 @@ foreach(required_text IN ITEMS
     "WaterSceneDepth : register(t7)"
     "WaterSceneSampler : register(s1)"
     "input.eyeIndex != 0u"
-    "input.receiverVector"
+    "input.receiverView"
     "normalize(input.waterNormal)"
     "maximumSteps = 32u"
     "refinementSteps = 5u"
@@ -46,7 +46,7 @@ foreach(required_text IN ITEMS
     "kExpectedOriginalTemporaryCount = 11"
     "kCorrectedReflectionTemporary = 11"
     "kScratchTemporary = 12"
-    "RegisterSource{ kOperandInput, 1U }"
+    "RegisterSource{ kOperandInput, 5U }"
     "RegisterSource{ kOperandInput, 6U }"
     "sample.temporaryCount"
     "blend.temporaryCount")
