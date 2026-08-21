@@ -283,7 +283,6 @@ namespace gpfix::fixes
                 rejectedUpdates_ = 0;
                 firstPublicationLogged_ = false;
                 firstRejectedUpdateLogged_ = false;
-                rawFreezeActive_ = false;
                 initialized_ = true;
                 return true;
             }
@@ -349,7 +348,6 @@ namespace gpfix::fixes
                 frontIndex_ = 0;
                 historyAvailable_ = false;
                 firstPublicationLogged_ = false;
-                rawFreezeActive_ = false;
                 constexpr std::array<float, 4> clear{};
                 for (auto& pair : resources_.cubes) {
                     context->ClearUnorderedAccessViewFloat(
@@ -411,22 +409,6 @@ namespace gpfix::fixes
                     &constants,
                     0,
                     0);
-
-                const bool freezeHistory =
-                    rawDiagnostic && historyAvailable_;
-                if (freezeHistory != rawFreezeActive_) {
-                    rawFreezeActive_ = freezeHistory;
-                    if (freezeHistory) {
-                        logging::info(
-                            "SSLR raw reflection-world diagnostic froze the populated persistent cube; current-frame capture and replacement are suspended.");
-                    } else {
-                        logging::info(
-                            "SSLR raw reflection-world diagnostic released the persistent cube; current-frame capture and replacement resumed.");
-                    }
-                }
-                if (freezeHistory) {
-                    return;
-                }
 
                 render::ScopedComputeState restore(
                     context,
@@ -603,7 +585,6 @@ namespace gpfix::fixes
             bool suiteEnabled_{};
             bool firstPublicationLogged_{};
             bool firstRejectedUpdateLogged_{};
-            bool rawFreezeActive_{};
         };
 
         [[nodiscard]] WorldRadianceService& service() noexcept

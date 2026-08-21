@@ -246,6 +246,19 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         1.0f;
     const float3 worldDirection = cubeDirection(dispatchId.z, coordinate);
 
+    if (SourceBlendReserved > 0.5f) {
+        // Strict cube-coordinate round trip. Store the exact direction
+        // represented by each UAV face texel; raw mode samples this through
+        // TextureCube addressing and compares it with the query direction.
+        OutputRadiance[dispatchId] =
+            float4(worldDirection * 0.5f + 0.5f, 1.0f);
+        OutputValidity[dispatchId] = 1.0f;
+        const float3 currentOrigin =
+            (Scene[59u].xyz + Scene[60u].xyz) * 0.5f;
+        OutputGeometry[dispatchId] = float4(currentOrigin, -1.0f);
+        return;
+    }
+
     float3 accumulated = 0.0f;
     float totalWeight = 0.0f;
     float3 accumulatedLocalPosition = 0.0f;
