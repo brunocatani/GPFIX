@@ -123,35 +123,110 @@ float geometryHistoryConfidence(
     return angularConfidence * translationConfidence;
 }
 
+float3 parallaxCorrectWorldDirection(
+    float3 reflectedWorldDirection,
+    float3 receiverWorld,
+    out float4 geometry,
+    out float receiverConfidence)
+{
+    const float3 reflectionDirection = normalize(reflectedWorldDirection);
+    float3 sampleDirection = reflectionDirection;
+    geometry = 0.0f;
+    receiverConfidence = 1.0f;
+
+    // The environment cube was captured from the HMD origin, while a local
+    // reflection ray starts at its visible receiver. Iteratively use the
+    // stored scene position to find the probe direction whose local surface
+    // lies on the receiver's reflected ray. Distant samples retain ordinary
+    // directional cube behavior.
+    [unroll]
+    for (uint iteration = 0u; iteration < 3u; ++iteration) {
+        geometry = WorldGeometryTexture.SampleLevel(
+            WorldGeometrySampler,
+            sampleDirection,
+            0.0f);
+        if (!all(isfinite(geometry)) || geometry.w <= 0.0f) {
+            break;
+        }
+        const float3 captureOrigin =
+            geometry.xyz - sampleDirection * geometry.w;
+        const float rayTravel = dot(
+            geometry.xyz - receiverWorld,
+            reflectionDirection);
+        if (!all(isfinite(captureOrigin)) || !isfinite(rayTravel) ||
+            rayTravel <= 1.0e-4f) {
+            receiverConfidence = 0.0f;
+            break;
+        }
+        const float3 target =
+            receiverWorld + reflectionDirection * rayTravel;
+        const float3 fromCapture = target - captureOrigin;
+        const float candidateLength = length(fromCapture);
+        if (!isfinite(candidateLength) || candidateLength <= 1.0e-4f) {
+            receiverConfidence = 0.0f;
+            break;
+        }
+        sampleDirection = normalize(lerp(
+            sampleDirection,
+            fromCapture / candidateLength,
+            0.75f));
+    }
+
+    geometry = WorldGeometryTexture.SampleLevel(
+        WorldGeometrySampler,
+        sampleDirection,
+        0.0f);
+    if (all(isfinite(geometry)) && geometry.w > 0.0f) {
+        const float3 receiverToSource = geometry.xyz - receiverWorld;
+        const float receiverDistance = length(receiverToSource);
+        if (!isfinite(receiverDistance) || receiverDistance <= 1.0e-4f) {
+            receiverConfidence = 0.0f;
+        } else {
+            const float directionError = length(cross(
+                receiverToSource / receiverDistance,
+                reflectionDirection));
+            const float texelAngle =
+                2.0f / max((float)WorldTargetExtent, 1.0f);
+            receiverConfidence *= 1.0f - saturate(
+                (directionError - texelAngle * 0.5f) /
+                max(texelAngle * WorldAngularFadeTexels, 1.0e-5f));
+        }
+    }
+    return sampleDirection;
+}
+
 float3 loadWorldRadiance(
     float3 reflectedWorldDirection,
-    out float validity,
-    out float storedValidity)
+    float3 receiverWorld,
+    out float validity)
 {
-    const float3 worldDirection = normalize(reflectedWorldDirection);
-    if (!all(isfinite(worldDirection))) {
+    const float3 reflectionDirection = normalize(reflectedWorldDirection);
+    if (!all(isfinite(reflectionDirection)) ||
+        !all(isfinite(receiverWorld))) {
         validity = 0.0f;
-        storedValidity = 0.0f;
         return 0.0f;
     }
-    storedValidity = saturate(WorldValidityTexture.SampleLevel(
+    float4 geometry;
+    float receiverConfidence;
+    const float3 sampleDirection = parallaxCorrectWorldDirection(
+        reflectionDirection,
+        receiverWorld,
+        geometry,
+        receiverConfidence);
+    const float storedValidity = saturate(WorldValidityTexture.SampleLevel(
         WorldRadianceSampler,
-        worldDirection,
+        sampleDirection,
         0.0f));
-    const float4 geometry = WorldGeometryTexture.SampleLevel(
-        WorldGeometrySampler,
-        worldDirection,
-        0.0f);
     const float3 currentOrigin =
         (CameraData[59u].xyz + CameraData[60u].xyz) * 0.5f;
     validity = storedValidity * geometryHistoryConfidence(
         geometry,
-        worldDirection,
-        currentOrigin);
+        sampleDirection,
+        currentOrigin) * receiverConfidence;
     const float3 premultiplied = max(
         WorldRadianceTexture.SampleLevel(
             WorldRadianceSampler,
-            worldDirection,
+            sampleDirection,
             0.0f).rgb,
         0.0f);
     return storedValidity > 1.0e-4f ?
@@ -306,23 +381,6 @@ float4 main(PixelInput input) : SV_TARGET
     const float3 reflected = normalize(transformRows(
         0u,
         reflectedWorld));
-    float worldValidity;
-    float storedWorldValidity;
-    const float3 worldRadiance = loadWorldRadiance(
-        reflectedWorld,
-        worldValidity,
-        storedWorldValidity);
-    if (WorldSourceBlendReserved > 0.5f) {
-        // Strict ownership-mask view for the frozen cube. Red is stored
-        // directional coverage. Green is the same coverage after geometry
-        // and movement acceptance. A red circle belongs to capture coverage;
-        // a green-only circle belongs to geometric ownership.
-        return float4(
-            storedWorldValidity,
-            worldValidity,
-            0.0f,
-            1.0f);
-    }
     float3 receiver;
     if (!all(isfinite(reflectedWorld)) ||
         !all(isfinite(reflected)) ||
@@ -332,6 +390,17 @@ float4 main(PixelInput input) : SV_TARGET
             rightEye,
             receiver)) {
         return 0.0f;
+    }
+    const uint eye = rightEye ? 1u : 0u;
+    const float3 receiverWorld =
+        CameraData[59u + eye].xyz + transformRows(20u, receiver);
+    float worldValidity;
+    const float3 worldRadiance = loadWorldRadiance(
+        reflectedWorld,
+        receiverWorld,
+        worldValidity);
+    if (WorldSourceBlendReserved > 0.5f) {
+        return float4(worldRadiance, worldValidity);
     }
 
     static const uint maximumSteps = 32u;

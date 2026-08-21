@@ -27,6 +27,10 @@ foreach(required_text IN ITEMS
     "WorldRadianceSampler : register(s4)"
     "WorldGeometrySampler : register(s5)"
     "geometryHistoryConfidence"
+    "parallaxCorrectWorldDirection"
+    "receiverWorld"
+    "receiverConfidence"
+    "sampleDirection"
     "CameraData[59u].xyz + CameraData[60u].xyz"
     "WorldCurrentHitFullDistance"
     "WorldCurrentHitZeroDistance"
@@ -44,10 +48,8 @@ foreach(required_text IN ITEMS
     "ViewDepthTexture.Load"
     "loadWorldRadiance"
     "worldValidity"
-    "storedWorldValidity"
     "WorldSourceBlendReserved > 0.5f"
-    "storedWorldValidity,"
-    "worldValidity,"
+    "return float4(worldRadiance, worldValidity)"
     "worldValidity > 0.05f"
     "loadViewDepth"
     "reconstructLinearPosition"
@@ -68,9 +70,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 15896 OR
+if(NOT shader_size EQUAL 20868 OR
     NOT shader_sha256 STREQUAL
-      "d00ae7f815ab07bf3952ea6d7c954e9e847654e652a17dd250abaaf73e7184c9")
+      "7c88c0b65ba8ca63dd71c9b42cd6769194c9c86b1b38447bc11920ac452325c2")
   message(FATAL_ERROR
     "Generated SSLR view-space shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
