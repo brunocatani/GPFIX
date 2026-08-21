@@ -97,6 +97,10 @@ PixelOutput main(PixelInput input)
         (1.0f - input.uv.y) * 2.0f - 1.0f,
         lowDepth ? depth * 100.0f : depth * 1.01f - 0.01f,
         1.0f);
+    const float4 rayClipPosition = float4(
+        clipPosition.xy,
+        0.5f,
+        1.0f);
     if (lowDepth) {
         viewPositionH = multiplyRows(eyeMatrixOffset + 40u, clipPosition);
     } else {
@@ -105,7 +109,16 @@ PixelOutput main(PixelInput input)
     const float3 viewPosition = viewPositionH.xyz / viewPositionH.w;
     viewZ = viewPosition.z;
 
-    const float3 viewDirection = normalize(-viewPosition);
+    // Direction and distance are separate contracts. Reconstruct the
+    // receiver distance from native depth, but derive the camera ray from a
+    // fixed clip plane. This prevents depth precision and the compressed
+    // near/far path from rotating the world reflection key as a receiver
+    // moves through the wide VR projection.
+    const float4 eyeRayH = multiplyRows(
+        eyeMatrixOffset + 32u,
+        rayClipPosition);
+    const float3 incidentView = normalize(eyeRayH.xyz / eyeRayH.w);
+    const float3 viewDirection = -incidentView;
     float3 normal = decodeNormal(
         NormalTexture.Sample(NormalSampler, input.uv).xy);
 
@@ -115,7 +128,7 @@ PixelOutput main(PixelInput input)
         worldNormal = normalize(worldNormal);
         const float3 incidentWorld = normalize(transformRows(
             20u,
-            -viewDirection));
+            incidentView));
         const float3 reflectedWorld = normalize(reflect(
             incidentWorld,
             worldNormal));
