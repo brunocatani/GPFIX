@@ -29,7 +29,7 @@ cbuffer WorldRadianceConstants : register(b11)
     float CurrentHitFullDistance;
     float CurrentHitZeroDistance;
     float CurrentHitMinimumConfidence;
-    float WorldDirectionDiagnostic;
+    float SourceBlendReserved;
 };
 
 cbuffer Fo4VrSceneConstants : register(b12)
@@ -72,17 +72,23 @@ bool projectEye(
     out float2 localUv,
     out float edgeWeight)
 {
-    const uint matrixBase = 63u + eye * 4u;
-    const float4 direction = float4(worldDirection, 0.0f);
-    const float clipW = dot(Scene[matrixBase + 3u], direction);
-    if (!(clipW > 1.0e-5f)) {
+    const float3 viewDirection = float3(
+        dot(Scene[0u].xyz, worldDirection),
+        dot(Scene[1u].xyz, worldDirection),
+        dot(Scene[2u].xyz, worldDirection));
+    const float4 viewVector = float4(viewDirection, 0.0f);
+    const uint projectionBase = 4u + eye * 4u;
+    const float4 clipDirection = float4(
+        dot(Scene[projectionBase + 0u], viewVector),
+        dot(Scene[projectionBase + 1u], viewVector),
+        dot(Scene[projectionBase + 2u], viewVector),
+        dot(Scene[projectionBase + 3u], viewVector));
+    if (!all(isfinite(clipDirection)) || clipDirection.w <= 1.0e-5f) {
         localUv = 0.0f;
         edgeWeight = 0.0f;
         return false;
     }
-    const float2 ndc = float2(
-        dot(Scene[matrixBase], direction),
-        dot(Scene[matrixBase + 1u], direction)) / clipW;
+    const float2 ndc = clipDirection.xy / clipDirection.w;
     const float2 edge = 1.0f - abs(ndc);
     if (min(edge.x, edge.y) <= 0.0f) {
         localUv = 0.0f;

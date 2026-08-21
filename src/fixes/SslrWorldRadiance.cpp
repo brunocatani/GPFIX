@@ -29,7 +29,6 @@ namespace gpfix::fixes
         constexpr float kCurrentHitFullDistance = 64.0f;
         constexpr float kCurrentHitZeroDistance = 256.0f;
         constexpr float kCurrentHitMinimumConfidence = 0.65f;
-        constexpr float kWorldDirectionDiagnostic = 1.0f;
 
         struct Cube final
         {
@@ -61,7 +60,7 @@ namespace gpfix::fixes
             float currentHitFullDistance{};
             float currentHitZeroDistance{};
             float currentHitMinimumConfidence{};
-            float worldDirectionDiagnostic{};
+            float sourceBlendReserved{};
         };
 
         static_assert(sizeof(UpdateConstants) == 64);
@@ -201,7 +200,7 @@ namespace gpfix::fixes
                 kCurrentHitFullDistance,
                 kCurrentHitZeroDistance,
                 kCurrentHitMinimumConfidence,
-                kWorldDirectionDiagnostic,
+                0.0f,
             };
             context->UpdateSubresource(
                 candidate.constants.Get(),
@@ -432,7 +431,7 @@ namespace gpfix::fixes
                     kCurrentHitFullDistance,
                     kCurrentHitZeroDistance,
                     kCurrentHitMinimumConfidence,
-                    kWorldDirectionDiagnostic,
+                    0.0f,
                 };
                 context->UpdateSubresource(
                     resources_.constants.Get(),
@@ -607,8 +606,6 @@ namespace gpfix::fixes
                 kCurrentHitFullDistance,
                 kCurrentHitZeroDistance,
                 kCurrentHitMinimumConfidence);
-            logging::info(
-                "SSLR reflected-world-direction visualization is active for one diagnostic run; RGB encodes the stable world ray and normal radiance is intentionally replaced.");
         } else {
             logging::critical(
                 "Standalone SSLR world-direction history initialization failed closed; current-eye SSLR remains available without private history.");

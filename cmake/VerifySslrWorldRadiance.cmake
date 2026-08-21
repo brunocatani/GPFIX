@@ -30,7 +30,9 @@ foreach(required_text IN ITEMS
     "PointClampSampler : register(s1)"
     "WorldRadianceConstants : register(b11)"
     "Fo4VrSceneConstants : register(b12)"
-    "matrixBase = 63u + eye * 4u"
+    "viewDirection = float3("
+    "projectionBase = 4u + eye * 4u"
+    "clipDirection.xy / clipDirection.w"
     "float3(1.0f, -coordinate.y, -coordinate.x)"
     "float3(-1.0f, -coordinate.y, coordinate.x)"
     "float3(coordinate.x, 1.0f, coordinate.y)"
@@ -47,8 +49,6 @@ foreach(required_text IN ITEMS
     "CurrentHitFullDistance"
     "CurrentHitZeroDistance"
     "CurrentHitMinimumConfidence"
-    "kWorldDirectionDiagnostic = 1.0f"
-    "WorldDirectionDiagnostic"
     "static_assert(sizeof(UpdateConstants) == 64)"
     "geometryHistoryConfidence"
     "inverseProjectionBase = 32u + eye * 4u"
@@ -98,9 +98,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 14980 OR
+if(NOT shader_size EQUAL 15668 OR
     NOT shader_sha256 STREQUAL
-      "58a6b0956974069e125ae2685bab5a9b36945ea8b5ec792460c7eb5fcda26cea")
+      "9f6f6b73f1023d427e65eda65c91c610c75409aba9d91753726d4bec5baa3afc")
   message(FATAL_ERROR
     "Generated SSLR world-radiance shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -117,7 +117,7 @@ endif()
 foreach(required_pattern IN ITEMS
     "cs_5_0"
     "dcl_constantbuffer CB11\\[3\\]"
-    "dcl_constantbuffer CB12\\[71\\]"
+    "dcl_constantbuffer CB12\\[61\\]"
     "dcl_sampler s0"
     "dcl_sampler s1"
     "dcl_resource_texture2d.* t0"
