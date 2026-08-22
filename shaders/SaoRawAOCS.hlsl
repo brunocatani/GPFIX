@@ -11,11 +11,6 @@ cbuffer SaoRawAoParameters : register(b0)
     float4 VrScaleInfo;
 };
 
-cbuffer SaoSceneCamera : register(b1)
-{
-    float4 SceneCameraRotation[6];
-};
-
 SamplerState DepthSampler : register(s0);
 SamplerState AccumAoSampler : register(s2);
 SamplerState MotionVectorSampler : register(s3);
@@ -46,15 +41,14 @@ int clampInternalEyeSampleX(int centerX, int sampleX, uint width)
     return sampleX;
 }
 
-float projectionPixelX(float pixelX, uint width)
+float projectionPixelX(int pixelX, uint width)
 {
     if ((width & 1u) != 0u) {
-        return pixelX + 0.5f;
+        return float(pixelX) + 0.5f;
     }
     const int eyeWidth = int(width >> 1u);
-    const float eyeLocalX =
-        pixelX - (pixelX >= float(eyeWidth) ? float(eyeWidth) : 0.0f);
-    return eyeLocalX * 2.0f + 1.0f;
+    const int eyeLocalX = pixelX - (pixelX >= eyeWidth ? eyeWidth : 0);
+    return float(eyeLocalX * 2 + 1);
 }
 
 float eyeLocalUvX(float packedUvX, bool rightEye)
@@ -69,58 +63,12 @@ float clampInternalEyeUv(float packedUvX, bool rightEye, float border)
         min(packedUvX, 0.5f - border);
 }
 
-float2 viewRayForPixel(float2 pixel, uint width)
+float2 viewRayForPixel(int2 pixel, uint width)
 {
     const float2 projectionPixel = float2(
         projectionPixelX(pixel.x, width),
-        pixel.y + 0.5f);
+        float(pixel.y) + 0.5f);
     return projectionPixel * ProjectionInfo.xy + ProjectionInfo.zw;
-}
-
-float3 transformCameraRows(uint firstRow, float3 value)
-{
-    return float3(
-        dot(SceneCameraRotation[firstRow + 0u].xyz, value),
-        dot(SceneCameraRotation[firstRow + 1u].xyz, value),
-        dot(SceneCameraRotation[firstRow + 2u].xyz, value));
-}
-
-bool projectViewSampleToAoPixel(
-    float3 viewPosition,
-    bool rightEye,
-    uint width,
-    uint height,
-    out float2 samplePixel)
-{
-    samplePixel = 0.0f;
-    if (!all(isfinite(viewPosition)) || viewPosition.z <= 1.0e-5f ||
-        any(abs(ProjectionInfo.xy) <= 1.0e-8f)) {
-        return false;
-    }
-    const float2 projectionPixel =
-        (viewPosition.xy / viewPosition.z - ProjectionInfo.zw) /
-        ProjectionInfo.xy;
-    if (!all(isfinite(projectionPixel))) {
-        return false;
-    }
-
-    if ((width & 1u) == 0u) {
-        const float eyeWidth = float(width >> 1u);
-        samplePixel.x = (projectionPixel.x - 1.0f) * 0.5f +
-            (rightEye ? eyeWidth : 0.0f);
-        const float eyeMinimum = rightEye ? eyeWidth : 0.0f;
-        const float eyeMaximum = eyeMinimum + eyeWidth;
-        if (samplePixel.x < eyeMinimum || samplePixel.x >= eyeMaximum) {
-            return false;
-        }
-    } else {
-        samplePixel.x = projectionPixel.x - 0.5f;
-        if (samplePixel.x < 0.0f || samplePixel.x >= float(width)) {
-            return false;
-        }
-    }
-    samplePixel.y = projectionPixel.y - 0.5f;
-    return samplePixel.y >= 0.0f && samplePixel.y < float(height);
 }
 
 [numthreads(16, 16, 1)]
@@ -128,7 +76,6 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const int2 pixel = int2(dispatchThreadId.xy);
     const uint width = uint(ScreenInfo.x);
-    const uint height = uint(ScreenInfo.y);
     const bool rightEye = isRightEye(pixel.x, width);
     const float2 rawUv = (float2(pixel) + 0.5f) * ScreenInfo.zw;
     const float2 atlasUv = rawUv * VrScaleInfo.xy;
@@ -137,7 +84,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         DepthSampler,
         atlasUv,
         0.0f).x;
-    const float2 centerRay = viewRayForPixel(float2(pixel), width);
+    const float2 centerRay = viewRayForPixel(pixel, width);
     const float3 centerPosition = float3(
         centerRay * centerDepth,
         centerDepth);
@@ -166,34 +113,6 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         encodedNormal.y * normalScale,
         -(1.0f - encodedNormalLength * 0.5f));
 
-    const float3 worldNormalUnnormalized = transformCameraRows(3u, normal);
-    const float worldNormalLengthSquared = dot(
-        worldNormalUnnormalized,
-        worldNormalUnnormalized);
-    const float3 worldXAxisRoundTrip = transformCameraRows(
-        3u,
-        transformCameraRows(0u, float3(1.0f, 0.0f, 0.0f)));
-    const float3 cameraRoundTripError =
-        worldXAxisRoundTrip - float3(1.0f, 0.0f, 0.0f);
-    const bool worldCameraReady =
-        all(isfinite(worldNormalUnnormalized)) &&
-        all(isfinite(worldXAxisRoundTrip)) &&
-        worldNormalLengthSquared > 0.25f &&
-        worldNormalLengthSquared < 4.0f &&
-        dot(cameraRoundTripError, cameraRoundTripError) < 1.0e-3f;
-    const float3 worldNormal = worldCameraReady ?
-        worldNormalUnnormalized * rsqrt(worldNormalLengthSquared) :
-        float3(0.0f, 0.0f, 1.0f);
-    const float3 worldReference = abs(worldNormal.z) < 0.95f ?
-        float3(0.0f, 0.0f, 1.0f) :
-        float3(1.0f, 0.0f, 0.0f);
-    const float3 worldTangent = normalize(cross(
-        worldReference,
-        worldNormal));
-    const float3 worldBitangent = normalize(cross(
-        worldNormal,
-        worldTangent));
-
     const float radius = SsaoInfo.y;
     const float radiusPixels = radius * 100.0f / centerDepth;
     const float2 eyeLocalUv = float2(
@@ -211,47 +130,21 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     for (int sampleIndex = 0; sampleIndex < 5; ++sampleIndex) {
         const float sampleOrdinal = float(sampleIndex) + 0.5f;
         const float sampleDistance = radiusPixels * sampleOrdinal * 0.2f;
-        // The native frame seed is valid for a screen-space dither, but it
-        // rotates a world-space footprint between two visible positions.
-        // The golden-angle sequence already distributes all five probes.
-        const float angle = sampleOrdinal * 2.512f +
-            (worldCameraReady ? 0.0f : rotationSeed);
+        const float angle = sampleOrdinal * 2.512f + rotationSeed;
         float angleSin;
         float angleCos;
         sincos(angle, angleSin, angleCos);
-        float2 samplePixel;
-        float sampleDistancePixels;
-        if (worldCameraReady) {
-            const float worldDistance =
-                radius * sampleOrdinal * 0.2f;
-            const float3 worldOffset = worldDistance *
-                (worldTangent * angleCos + worldBitangent * angleSin);
-            const float3 sampleTarget = centerPosition +
-                transformCameraRows(0u, worldOffset);
-            if (!projectViewSampleToAoPixel(
-                    sampleTarget,
-                    rightEye,
-                    width,
-                    height,
-                    samplePixel)) {
-                continue;
-            }
-            sampleDistancePixels = length(samplePixel - float2(pixel));
-        } else {
-            const float2 sampleOffset = sampleDistance * float2(
-                angleCos,
-                angleSin);
-            int2 fallbackPixel = pixel + int2(sampleOffset);
-            fallbackPixel.x = clampInternalEyeSampleX(
-                pixel.x,
-                fallbackPixel.x,
-                width);
-            samplePixel = float2(fallbackPixel);
-            sampleDistancePixels = sampleDistance;
-        }
+        const float2 sampleOffset = sampleDistance * float2(
+            angleCos,
+            angleSin);
+        int2 samplePixel = pixel + int2(sampleOffset);
+        samplePixel.x = clampInternalEyeSampleX(
+            pixel.x,
+            samplePixel.x,
+            width);
 
         const int mipLevel = clamp(
-            int(floor(log2(max(sampleDistancePixels, 1.0f)))) - 3,
+            int(floor(log2(sampleDistance))) - 3,
             0,
             4);
         const float2 sampleUv =
