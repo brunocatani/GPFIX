@@ -22,7 +22,7 @@ foreach(required_text IN ITEMS
     "eyeLocalX * 2.0f + 1.0f"
     "clampInternalEyeSampleX"
     "eyeLocalUvX"
-    "SceneCameraData[61]"
+    "SceneCameraRotation[6]"
     "transformCameraRows"
     "projectViewSampleToAoPixel"
     "worldXAxisRoundTrip"
@@ -45,12 +45,24 @@ foreach(required_text IN ITEMS
 endforeach()
 
 foreach(required_text IN ITEMS
-    "kSceneCameraPixelSlot = 12"
+    "kSaoSetupRva = 0x028863D0"
+    "kCameraFromContextOffset = 0x60"
+    "kCameraWorldRotationOffset = 0x70"
+    "kCameraStereoFrustaOffset = 0x1A0"
+    "kCameraEyeCountOffset = 0x208"
     "kSaoSceneCameraComputeSlot = 1"
-    "kMinimumSceneCameraRows = 61"
-    "PSGetConstantBuffers"
+    "kSaoSetupEntry"
+    "captureCameraRotation"
+    "validRotation"
+    "constants.worldToView"
+    "constants.viewToWorld"
+    "UpdateSubresource"
     "CSGetConstantBuffers"
     "CSSetConstantBuffers"
+    "installSaoCameraCapture()"
+    "MH_CreateHook"
+    "MH_QueueEnableHook"
+    "MH_ApplyQueued"
     "&original_")
   string(FIND "${camera_source}" "${required_text}" found_at)
   if(found_at EQUAL -1)
@@ -61,6 +73,7 @@ endforeach()
 foreach(required_text IN ITEMS
     "ShaderSemantic::saoRawAo"
     "activeSaoRawAoCompute"
+    "installSaoCameraCapture()"
     "ScopedSaoCameraConstants")
   string(FIND "${probe_source}" "${required_text}" found_at)
   if(found_at EQUAL -1)
@@ -71,9 +84,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 8916 OR
+if(NOT shader_size EQUAL 8920 OR
     NOT shader_sha256 STREQUAL
-      "a71b47f862cfcf345d91a822c8b329471586e9655c9789b0353e54e5d792a973")
+      "3e7eba38cd8d5ef765369aafab05f5791800335a2bc3ff98cc8b4cfbd0a7db51")
   message(FATAL_ERROR
     "Generated raw SAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -91,7 +104,7 @@ endif()
 foreach(required_pattern IN ITEMS
     "cs_5_0"
     "dcl_constantbuffer CB0\\[4\\]"
-    "dcl_constantbuffer CB1\\[23\\]"
+    "dcl_constantbuffer CB1\\[6\\]"
     "dcl_sampler s0"
     "dcl_sampler s2"
     "dcl_sampler s3"

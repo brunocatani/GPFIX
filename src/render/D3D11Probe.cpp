@@ -1993,6 +1993,10 @@ namespace gpfix::render
                 logging::critical(
                     "Focus-shadow native identity/hook gate failed; GPU capture remains available but producer/task correlation is disabled.");
             }
+            if (!fixes::installSaoCameraCapture()) {
+                logging::critical(
+                    "Raw-SAO producer-camera identity/hook gate failed; world anchoring will fail closed to corrected screen-space SAO.");
+            }
             if (!fixes::installWorldFrustumFix()) {
                 logging::critical(
                     "Main-world far-plane identity/hook gate failed; the camera projection remains stock.");

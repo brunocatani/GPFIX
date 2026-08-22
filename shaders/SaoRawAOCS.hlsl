@@ -13,7 +13,7 @@ cbuffer SaoRawAoParameters : register(b0)
 
 cbuffer SaoSceneCamera : register(b1)
 {
-    float4 SceneCameraData[61];
+    float4 SceneCameraRotation[6];
 };
 
 SamplerState DepthSampler : register(s0);
@@ -80,9 +80,9 @@ float2 viewRayForPixel(float2 pixel, uint width)
 float3 transformCameraRows(uint firstRow, float3 value)
 {
     return float3(
-        dot(SceneCameraData[firstRow + 0u].xyz, value),
-        dot(SceneCameraData[firstRow + 1u].xyz, value),
-        dot(SceneCameraData[firstRow + 2u].xyz, value));
+        dot(SceneCameraRotation[firstRow + 0u].xyz, value),
+        dot(SceneCameraRotation[firstRow + 1u].xyz, value),
+        dot(SceneCameraRotation[firstRow + 2u].xyz, value));
 }
 
 bool projectViewSampleToAoPixel(
@@ -166,12 +166,12 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         encodedNormal.y * normalScale,
         -(1.0f - encodedNormalLength * 0.5f));
 
-    const float3 worldNormalUnnormalized = transformCameraRows(20u, normal);
+    const float3 worldNormalUnnormalized = transformCameraRows(3u, normal);
     const float worldNormalLengthSquared = dot(
         worldNormalUnnormalized,
         worldNormalUnnormalized);
     const float3 worldXAxisRoundTrip = transformCameraRows(
-        20u,
+        3u,
         transformCameraRows(0u, float3(1.0f, 0.0f, 0.0f)));
     const float3 cameraRoundTripError =
         worldXAxisRoundTrip - float3(1.0f, 0.0f, 0.0f);
