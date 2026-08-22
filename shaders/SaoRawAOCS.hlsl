@@ -211,10 +211,11 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     for (int sampleIndex = 0; sampleIndex < 5; ++sampleIndex) {
         const float sampleOrdinal = float(sampleIndex) + 0.5f;
         const float sampleDistance = radiusPixels * sampleOrdinal * 0.2f;
+        // The native frame seed is valid for a screen-space dither, but it
+        // rotates a world-space footprint between two visible positions.
+        // The golden-angle sequence already distributes all five probes.
         const float angle = sampleOrdinal * 2.512f +
-            (worldCameraReady ?
-                (encodedDepth <= 0.5f ? SsaoInfo.x : 0.0f) :
-                rotationSeed);
+            (worldCameraReady ? 0.0f : rotationSeed);
         float angleSin;
         float angleCos;
         sincos(angle, angleSin, angleCos);

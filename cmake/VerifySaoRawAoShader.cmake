@@ -30,6 +30,7 @@ foreach(required_text IN ITEMS
     "worldCameraReady"
     "worldTangent"
     "worldBitangent"
+    "worldCameraReady ? 0.0f : rotationSeed"
     "sampleIndex < 5"
     "const float radius = SsaoInfo.y"
     "motionDirection.x * 0.5f"
@@ -72,7 +73,7 @@ file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
 if(NOT shader_size EQUAL 8916 OR
     NOT shader_sha256 STREQUAL
-      "e535f4f97b7a1f7fe31cd8252fe52e7aedf42dba1bb2675c022a93c307995b34")
+      "a71b47f862cfcf345d91a822c8b329471586e9655c9789b0353e54e5d792a973")
   message(FATAL_ERROR
     "Generated raw SAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
