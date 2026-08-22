@@ -1,11 +1,14 @@
 if(NOT DEFINED FXC_EXECUTABLE OR
     NOT DEFINED SHADER_BINARY OR
-    NOT DEFINED SHADER_SOURCE)
+    NOT DEFINED SHADER_SOURCE OR
+    NOT DEFINED CAMERA_SOURCE OR
+    NOT DEFINED PROBE_SOURCE)
   message(FATAL_ERROR
     "VerifySaoRawAoShader requires FXC_EXECUTABLE, SHADER_BINARY, and SHADER_SOURCE")
 endif()
 foreach(required_file IN ITEMS
-    "${FXC_EXECUTABLE}" "${SHADER_BINARY}" "${SHADER_SOURCE}")
+    "${FXC_EXECUTABLE}" "${SHADER_BINARY}" "${SHADER_SOURCE}"
+    "${CAMERA_SOURCE}" "${PROBE_SOURCE}")
   if(NOT EXISTS "${required_file}")
     message(FATAL_ERROR
       "Raw SAO shader verification input is missing: ${required_file}")
@@ -13,10 +16,20 @@ foreach(required_file IN ITEMS
 endforeach()
 
 file(READ "${SHADER_SOURCE}" shader_source)
+file(READ "${CAMERA_SOURCE}" camera_source)
+file(READ "${PROBE_SOURCE}" probe_source)
 foreach(required_text IN ITEMS
-    "eyeLocalX * 2 + 1"
+    "eyeLocalX * 2.0f + 1.0f"
     "clampInternalEyeSampleX"
     "eyeLocalUvX"
+    "SceneCameraData[61]"
+    "transformCameraRows"
+    "projectViewSampleToAoPixel"
+    "worldXAxisRoundTrip"
+    "cameraRoundTripError"
+    "worldCameraReady"
+    "worldTangent"
+    "worldBitangent"
     "sampleIndex < 5"
     "const float radius = SsaoInfo.y"
     "motionDirection.x * 0.5f"
@@ -30,11 +43,36 @@ foreach(required_text IN ITEMS
   endif()
 endforeach()
 
+foreach(required_text IN ITEMS
+    "kSceneCameraPixelSlot = 12"
+    "kSaoSceneCameraComputeSlot = 1"
+    "kMinimumSceneCameraRows = 61"
+    "PSGetConstantBuffers"
+    "CSGetConstantBuffers"
+    "CSSetConstantBuffers"
+    "&original_")
+  string(FIND "${camera_source}" "${required_text}" found_at)
+  if(found_at EQUAL -1)
+    message(FATAL_ERROR
+      "SAO camera binding regression: '${required_text}' is absent")
+  endif()
+endforeach()
+foreach(required_text IN ITEMS
+    "ShaderSemantic::saoRawAo"
+    "activeSaoRawAoCompute"
+    "ScopedSaoCameraConstants")
+  string(FIND "${probe_source}" "${required_text}" found_at)
+  if(found_at EQUAL -1)
+    message(FATAL_ERROR
+      "SAO dispatch binding regression: '${required_text}' is absent")
+  endif()
+endforeach()
+
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 5936 OR
+if(NOT shader_size EQUAL 8916 OR
     NOT shader_sha256 STREQUAL
-      "5a0373b4ac810c4abc392d3887d4bb916a798de6aa63bff140a9d0f49e6a53ee")
+      "e535f4f97b7a1f7fe31cd8252fe52e7aedf42dba1bb2675c022a93c307995b34")
   message(FATAL_ERROR
     "Generated raw SAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
@@ -52,6 +90,7 @@ endif()
 foreach(required_pattern IN ITEMS
     "cs_5_0"
     "dcl_constantbuffer CB0\\[4\\]"
+    "dcl_constantbuffer CB1\\[23\\]"
     "dcl_sampler s0"
     "dcl_sampler s2"
     "dcl_sampler s3"
@@ -72,7 +111,7 @@ foreach(forbidden_pattern IN ITEMS
     "dcl_sampler s[4-9]"
     "dcl_resource_[^\n]* t[4-9]"
     "dcl_uav_[^\n]* u[1-9]"
-    "dcl_constantbuffer CB[1-9]")
+    "dcl_constantbuffer CB[2-9]")
   if(shader_assembly MATCHES "${forbidden_pattern}")
     message(FATAL_ERROR
       "Generated raw SAO shader contract contains forbidden '${forbidden_pattern}'")
@@ -80,4 +119,4 @@ foreach(forbidden_pattern IN ITEMS
 endforeach()
 
 message(STATUS
-  "Verified stereo raw SAO identity and contract: b0, s0/s2/s3, t0-t3, u0, 16x16")
+  "Verified world-anchored stereo SAO contract: b0/b1, s0/s2/s3, t0-t3, u0, 16x16")

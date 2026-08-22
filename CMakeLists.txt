@@ -49,6 +49,10 @@ set(VISUAL_CONTROLLER_SOURCE
 set(PROBE_SOURCE "${SOURCE_DIR}/render/D3D11Probe.cpp")
 set(CATALOG_SOURCE "${SOURCE_DIR}/diagnostics/ShaderCatalog.cpp")
 set(SAO_FIX_SOURCE "${SOURCE_DIR}/fixes/SaoFix.cpp")
+set(SAO_CAMERA_CONSTANTS_HEADER
+  "${SOURCE_DIR}/fixes/SaoCameraConstants.h")
+set(SAO_CAMERA_CONSTANTS_SOURCE
+  "${SOURCE_DIR}/fixes/SaoCameraConstants.cpp")
 set(SSLR_RAYTRACE_PATCH_SOURCE
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.cpp")
 set(SSLR_FIX_HEADER "${SOURCE_DIR}/fixes/SslrFix.h")
@@ -185,11 +189,15 @@ add_custom_command(
     "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
     "-DSHADER_BINARY=${SAO_RAW_SHADER_BINARY}"
     "-DSHADER_SOURCE=${SAO_RAW_SHADER_SOURCE}"
+    "-DCAMERA_SOURCE=${SAO_CAMERA_CONSTANTS_SOURCE}"
+    "-DPROBE_SOURCE=${PROBE_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
   DEPENDS
     "${SAO_RAW_SHADER_SOURCE}"
+    "${SAO_CAMERA_CONSTANTS_SOURCE}"
+    "${PROBE_SOURCE}"
     "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
-  COMMENT "Compiling and verifying stereo-correct FO4VR raw SAO"
+  COMMENT "Compiling and verifying world-anchored FO4VR raw SAO"
   VERBATIM)
 
 add_custom_command(
@@ -568,6 +576,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
   "${SAO_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
+  "${SAO_CAMERA_CONSTANTS_SOURCE}"
+  "${SAO_CAMERA_CONSTANTS_HEADER}"
   "${REFLECTION_COMPOSITE_FIX_SOURCE}"
   "${REFLECTION_COMPOSITE_FIX_HEADER}"
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
