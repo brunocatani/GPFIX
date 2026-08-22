@@ -11,6 +11,12 @@ cbuffer SaoRawAoParameters : register(b0)
     float4 VrScaleInfo;
 };
 
+cbuffer SaoTemporalReprojectionParameters : register(b1)
+{
+    float4 CurrentToPreviousView[3];
+    float4 PreviousViewTranslationAndAvailability;
+};
+
 SamplerState DepthSampler : register(s0);
 SamplerState AccumAoSampler : register(s2);
 SamplerState MotionVectorSampler : register(s3);
@@ -71,11 +77,81 @@ float2 viewRayForPixel(int2 pixel, uint width)
     return projectionPixel * ProjectionInfo.xy + ProjectionInfo.zw;
 }
 
+bool reprojectStaticReceiver(
+    float3 currentViewPosition,
+    float2 currentAtlasUv,
+    bool rightEye,
+    uint width,
+    uint height,
+    out float2 historyUv,
+    out float predictedHistoryDepth,
+    out float2 expectedPackedMotion)
+{
+    historyUv = 0.0f;
+    predictedHistoryDepth = 0.0f;
+    expectedPackedMotion = 0.0f;
+    if (PreviousViewTranslationAndAvailability.w < 0.5f) {
+        return false;
+    }
+    const float3 previousViewPosition = float3(
+        dot(CurrentToPreviousView[0].xyz, currentViewPosition),
+        dot(CurrentToPreviousView[1].xyz, currentViewPosition),
+        dot(CurrentToPreviousView[2].xyz, currentViewPosition)) +
+        PreviousViewTranslationAndAvailability.xyz;
+    if (!all(isfinite(previousViewPosition)) ||
+        previousViewPosition.z <= 1.0e-5f ||
+        any(abs(ProjectionInfo.xy) <= 1.0e-8f)) {
+        return false;
+    }
+
+    const float2 projectionPixel =
+        (previousViewPosition.xy / previousViewPosition.z -
+         ProjectionInfo.zw) / ProjectionInfo.xy;
+    if (!all(isfinite(projectionPixel))) {
+        return false;
+    }
+
+    float2 previousPixel;
+    if ((width & 1u) == 0u) {
+        const float eyeWidth = float(width >> 1u);
+        previousPixel.x = (projectionPixel.x - 1.0f) * 0.5f +
+            (rightEye ? eyeWidth : 0.0f);
+        const float eyeMinimum = rightEye ? eyeWidth : 0.0f;
+        const float eyeMaximum = eyeMinimum + eyeWidth;
+        if (previousPixel.x < eyeMinimum ||
+            previousPixel.x >= eyeMaximum) {
+            return false;
+        }
+    } else {
+        previousPixel.x = projectionPixel.x - 0.5f;
+        if (previousPixel.x < 0.0f ||
+            previousPixel.x >= float(width)) {
+            return false;
+        }
+    }
+    previousPixel.y = projectionPixel.y - 0.5f;
+    if (previousPixel.y < 0.0f || previousPixel.y >= float(height)) {
+        return false;
+    }
+
+    const float2 previousRawUv =
+        (previousPixel + 0.5f) * ScreenInfo.zw;
+    const float2 previousAtlasUv = previousRawUv * VrScaleInfo.xy;
+    historyUv = previousAtlasUv * VrScaleInfo.zw;
+    expectedPackedMotion = previousAtlasUv - currentAtlasUv;
+    predictedHistoryDepth = saturate(
+        previousViewPosition.z * 0.000143f);
+    return all(isfinite(historyUv)) &&
+        (rightEye ? historyUv.x > 0.5f : historyUv.x < 0.5f) &&
+        historyUv.y > 0.0f && historyUv.y < 1.0f;
+}
+
 [numthreads(16, 16, 1)]
 void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     const int2 pixel = int2(dispatchThreadId.xy);
     const uint width = uint(ScreenInfo.x);
+    const uint height = uint(ScreenInfo.y);
     const bool rightEye = isRightEye(pixel.x, width);
     const float2 rawUv = (float2(pixel) + 0.5f) * ScreenInfo.zw;
     const float2 atlasUv = rawUv * VrScaleInfo.xy;
@@ -195,8 +271,21 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         0.0f).xy;
 
     const float2 packedMotion = float2(motion.x * 0.5f, motion.y);
-    float2 historyUv = (rawUv * VrScaleInfo.xy + packedMotion) *
-        VrScaleInfo.zw;
+    float2 cameraHistoryUv;
+    float predictedHistoryDepth;
+    float2 expectedPackedMotion;
+    const bool cameraHistoryValid = reprojectStaticReceiver(
+        centerPosition,
+        atlasUv,
+        rightEye,
+        width,
+        height,
+        cameraHistoryUv,
+        predictedHistoryDepth,
+        expectedPackedMotion);
+    float2 historyUv = cameraHistoryValid ?
+        cameraHistoryUv :
+        (rawUv * VrScaleInfo.xy + packedMotion) * VrScaleInfo.zw;
     historyUv.x = clampInternalEyeUv(
         historyUv.x,
         rightEye,
@@ -208,12 +297,23 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float historyDepth = dot(
         history.yz,
         float2(0.996109f, 0.003891f));
-    const float depthAgreement = max(
-        1.0f - abs(history.w - historyDepth) * 200.0f,
-        0.0f);
-    const float motionAgreement = max(
-        1.0f - length(motion - adjacentMotion) * 200.0f,
-        0.2f);
+    const float depthAgreement = cameraHistoryValid ?
+        max(
+            1.0f - abs(
+                predictedHistoryDepth - historyDepth) * 200.0f,
+            0.0f) :
+        max(
+            1.0f - abs(history.w - historyDepth) * 200.0f,
+            0.0f);
+    const float motionAgreement = cameraHistoryValid ?
+        max(
+            1.0f - min(
+                length(packedMotion - expectedPackedMotion),
+                length(packedMotion + expectedPackedMotion)) * 200.0f,
+            0.2f) :
+        max(
+            1.0f - length(motion - adjacentMotion) * 200.0f,
+            0.2f);
     const float historyWeight =
         depthAgreement * motionAgreement * 0.99f;
     const float accumulatedAo = lerp(rawAo, history.x, historyWeight);

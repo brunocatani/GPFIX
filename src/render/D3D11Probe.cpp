@@ -7,6 +7,7 @@
 #include "fixes/FocusShadowResourceFix.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
+#include "fixes/SaoTemporalReprojection.h"
 #include "fixes/SslrFix.h"
 #include "fixes/SslrWorldRadiance.h"
 #include "fixes/WaterReflectionFix.h"
@@ -442,6 +443,8 @@ namespace gpfix::render
             diagnostics::ShaderSemantic semantic) noexcept
         {
             switch (semantic) {
+            case diagnostics::ShaderSemantic::saoRawAo:
+                return "SAORawAO";
             case diagnostics::ShaderSemantic::sslrBlurH:
                 return "SSLRBlurH";
             case diagnostics::ShaderSemantic::sslrBlurV:
@@ -987,6 +990,14 @@ namespace gpfix::render
                 diagnostics::ShaderSemantic::sslrRaytracing;
         }
 
+        [[nodiscard]] bool activeSaoRawAoCompute() noexcept
+        {
+            return activeComputeShader &&
+                activeComputeShader->semantic.load(
+                    std::memory_order_acquire) ==
+                    diagnostics::ShaderSemantic::saoRawAo;
+        }
+
         void recordComputeExecution(
             ID3D11DeviceContext* context,
             UINT x,
@@ -1464,11 +1475,20 @@ namespace gpfix::render
                 }
             }
             if (SUCCEEDED(result) && shader && *shader) {
-                (void)shaderCatalog.registerShader(
+                auto* const record = shaderCatalog.registerShader(
                     *shader,
                     diagnostics::ShaderStage::compute,
                     selectedBytecode,
                     selectedBytecodeLength);
+                if (record &&
+                    selection.replacement ==
+                        fixes::SaoShaderReplacement::rawAo &&
+                    selectedBytecode == selection.data &&
+                    selectedBytecodeLength == selection.size) {
+                    record->semantic.store(
+                        diagnostics::ShaderSemantic::saoRawAo,
+                        std::memory_order_release);
+                }
             }
             return result;
         }
@@ -1698,6 +1718,9 @@ namespace gpfix::render
             UINT y,
             UINT z) noexcept
         {
+            fixes::ScopedSaoTemporalReprojection saoHistory(
+                context,
+                activeSaoRawAoCompute());
             recordComputeExecution(context, x, y, z);
             if (originalDispatch) {
                 originalDispatch(context, x, y, z);
@@ -1969,6 +1992,10 @@ namespace gpfix::render
             } else {
                 logging::critical(
                     "Focus-shadow native identity/hook gate failed; GPU capture remains available but producer/task correlation is disabled.");
+            }
+            if (!fixes::installSaoTemporalReprojectionCapture()) {
+                logging::critical(
+                    "SAO frame-transform identity/hook gate failed; raw AO remains on the stereo-correct motion-vector baseline.");
             }
             if (!fixes::installWorldFrustumFix()) {
                 logging::critical(

@@ -18,6 +18,7 @@ namespace gpfix::diagnostics
     enum class ShaderSemantic : std::uint8_t
     {
         unknown,
+        saoRawAo,
         sslrBlurH,
         sslrBlurV,
         sslrPrepass,
