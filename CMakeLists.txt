@@ -93,6 +93,7 @@ set(WATER_REFLECTION_RESOURCES_SOURCE
   "${SOURCE_DIR}/fixes/WaterReflectionResources.cpp")
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
+set(HBAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/HbaoRawAOCS.hlsl")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
 set(SSLR_PREPASS_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrPrepassPS.hlsl")
 set(SSLR_RAYTRACE_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrRaytracePS.hlsl")
@@ -109,6 +110,10 @@ set(SAO_RAW_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sao_raw_ao_cs.dxbc")
 set(SAO_RAW_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_sao_raw_ao_cs.h")
+set(HBAO_RAW_SHADER_BINARY
+  "${GENERATED_SHADER_DIR}/gpfix_hbao_raw_ao_cs.dxbc")
+set(HBAO_RAW_SHADER_HEADER
+  "${GENERATED_SHADER_DIR}/gpfix_hbao_raw_ao_cs.h")
 set(SSLR_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sslr_blur_h_vs.dxbc")
 set(SSLR_BLUR_SHADER_HEADER
@@ -190,6 +195,26 @@ add_custom_command(
     "${SAO_RAW_SHADER_SOURCE}"
     "${ROOT_DIR}/cmake/VerifySaoRawAoShader.cmake"
   COMMENT "Compiling and verifying stereo-correct FO4VR raw SAO"
+  VERBATIM)
+
+add_custom_command(
+  OUTPUT "${HBAO_RAW_SHADER_BINARY}" "${HBAO_RAW_SHADER_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T cs_5_0 /E main /O3 /Ges
+    "/Fo${HBAO_RAW_SHADER_BINARY}"
+    "/Fh${HBAO_RAW_SHADER_HEADER}"
+    /Vngpfix_hbao_raw_ao_cs
+    "${HBAO_RAW_SHADER_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
+    "-DSHADER_BINARY=${HBAO_RAW_SHADER_BINARY}"
+    "-DSHADER_SOURCE=${HBAO_RAW_SHADER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyHbaoRawAoShader.cmake"
+  DEPENDS
+    "${HBAO_RAW_SHADER_SOURCE}"
+    "${ROOT_DIR}/cmake/VerifyHbaoRawAoShader.cmake"
+  COMMENT "Compiling and verifying stereo horizon-based AO"
   VERBATIM)
 
 add_custom_command(
@@ -428,6 +453,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SSLR_RAYTRACE_PATCH_SOURCE}"
   "${SAO_BLUR_SHADER_SOURCE}"
   "${SAO_RAW_SHADER_SOURCE}"
+  "${HBAO_RAW_SHADER_SOURCE}"
+  "${ROOT_DIR}/cmake/VerifyHbaoRawAoShader.cmake"
   "${SSLR_BLUR_SHADER_SOURCE}"
   "${SSLR_PREPASS_SHADER_SOURCE}"
   "${SSLR_RAYTRACE_SHADER_SOURCE}"
@@ -593,6 +620,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
   "${SAO_BLUR_SHADER_HEADER}"
   "${SAO_RAW_SHADER_HEADER}"
+  "${HBAO_RAW_SHADER_HEADER}"
   "${SSLR_BLUR_SHADER_HEADER}"
   "${SSLR_PREPASS_SHADER_HEADER}"
   "${SSLR_RAYTRACE_SHADER_HEADER}"

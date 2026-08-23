@@ -25,6 +25,7 @@ namespace
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
         require(parsed.policy->saoStereoFix);
+        require(!parsed.policy->saoHbao);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->sslrWorldRadiance);
@@ -45,6 +46,7 @@ namespace
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
         require(parsed.policy->saoStereoFix);
+        require(!parsed.policy->saoHbao);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->sslrWorldRadiance);
@@ -71,6 +73,7 @@ bVrAllowFocusShadows=true
 bUseSunbeams=0
 [SAO]
 bEnableStereoFix=off
+bUseHBAO=on
 [WorldCamera]
 bExtendedFarPlane=off
 [SSLR]
@@ -97,6 +100,7 @@ bShowRayDirection=true
         require(parsed.policy->focusShadows);
         require(!parsed.policy->sunbeams);
         require(!parsed.policy->saoStereoFix);
+        require(parsed.policy->saoHbao);
         require(!parsed.policy->extendedWorldFarPlane);
         require(!parsed.policy->sslrFullFix);
         require(!parsed.policy->sslrWorldRadiance);

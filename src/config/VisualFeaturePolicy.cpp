@@ -162,8 +162,12 @@ namespace gpfix::config
                     }
                 } else if (section == "display" && key == "busesunbeams") {
                     destination = &policy.sunbeams;
-                } else if (section == "sao" && key == "benablestereofix") {
-                    destination = &policy.saoStereoFix;
+                } else if (section == "sao") {
+                    if (key == "benablestereofix") {
+                        destination = &policy.saoStereoFix;
+                    } else if (key == "busehbao") {
+                        destination = &policy.saoHbao;
+                    }
                 } else if (section == "worldcamera" &&
                            key == "bextendedfarplane") {
                     destination = &policy.extendedWorldFarPlane;
@@ -239,6 +243,9 @@ bUseSunbeams=1
 # GPFIX correction only. bVrAllowSAO above controls whether AO exists.
 # 1 uses stereo-safe raw AO and horizontal blur; 0 uses both stock shaders.
 bEnableStereoFix=1
+# With the stereo fix enabled: 1 uses 8x4 horizon-based AO; 0 uses corrected
+# Bethesda SAO. HBAO creation failure falls back to corrected SAO.
+bUseHBAO=0
 
 [WorldCamera]
 # Extends only the verified main-world camera from the stock ~50000-unit

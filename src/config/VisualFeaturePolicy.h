@@ -17,6 +17,7 @@ namespace gpfix::config
         bool focusShadows{};
         bool sunbeams{ true };
         bool saoStereoFix{ true };
+        bool saoHbao{};
         bool extendedWorldFarPlane{ true };
         bool sslrFullFix{ true };
         bool sslrWorldRadiance{ true };

@@ -165,6 +165,7 @@ namespace gpfix::render
         std::atomic_uint64_t saoBlurReplacementAttempts{};
         std::atomic_uint64_t saoBlurReplacementAccepted{};
         std::atomic_uint64_t saoBlurStockFallbacks{};
+        std::atomic_bool hbaoShaderFallbackReported{};
         std::atomic_uint64_t sslrBlurVertexReplacementAttempts{};
         std::atomic_uint64_t sslrBlurVertexReplacementAccepted{};
         std::atomic_uint64_t sslrBlurVertexStockFallbacks{};
@@ -275,7 +276,8 @@ namespace gpfix::render
 
         enum class SaoVariant : std::size_t
         {
-            fixed,
+            correctedSao,
+            hbao,
             stock,
         };
 
@@ -305,7 +307,7 @@ namespace gpfix::render
             closeWaterReflectionVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
             farWaterReflectionVariants;
-        ShaderVariantRegistry<ID3D11ComputeShader, 2, 16>
+        ShaderVariantRegistry<ID3D11ComputeShader, 3, 16>
             saoComputeVariants;
 
         struct FunctionRange
@@ -1496,6 +1498,9 @@ namespace gpfix::render
             const auto selection = fixes::selectSaoComputeShader(
                 bytecode,
                 bytecodeLength);
+            const auto hbaoSelection = fixes::selectHbaoComputeShader(
+                bytecode,
+                bytecodeLength);
             const auto replacementCounters =
                 saoReplacementCounters(selection.replacement);
             if (replacementCounters.attempts) {
@@ -1512,7 +1517,27 @@ namespace gpfix::render
                 shader);
             if (selection.replaced()) {
                 if (SUCCEEDED(result) && shader && *shader) {
+                    ID3D11ComputeShader* hbaoShader{};
                     ID3D11ComputeShader* stockShader{};
+                    const auto hbaoResult = hbaoSelection.replaced() ?
+                        originalCreateComputeShader(
+                            device,
+                            hbaoSelection.data,
+                            hbaoSelection.size,
+                            linkage,
+                            &hbaoShader) : E_FAIL;
+                    const auto hbaoReady =
+                        SUCCEEDED(hbaoResult) && hbaoShader;
+                    if (!hbaoReady) {
+                        hbaoShader = *shader;
+                        hbaoShader->AddRef();
+                        if (!hbaoShaderFallbackReported.exchange(
+                                true,
+                                std::memory_order_acq_rel)) {
+                            logging::critical(
+                                "HBAO compute shader creation failed; the HBAO hot mode will use corrected SAO for this runtime.");
+                        }
+                    }
                     const auto stockResult = originalCreateComputeShader(
                         device,
                         bytecode,
@@ -1523,7 +1548,7 @@ namespace gpfix::render
                         SUCCEEDED(stockResult) && stockShader &&
                         saoComputeVariants.publish(
                             *shader,
-                            { *shader, stockShader });
+                            { *shader, hbaoShader, stockShader });
                     if (variantsPublished) {
                         replacementCounters.accepted->fetch_add(
                             1, std::memory_order_relaxed);
@@ -1532,6 +1557,13 @@ namespace gpfix::render
                             diagnostics::ShaderStage::compute,
                             bytecode,
                             bytecodeLength);
+                        if (hbaoReady) {
+                            (void)shaderCatalog.registerShader(
+                                hbaoShader,
+                                diagnostics::ShaderStage::compute,
+                                hbaoSelection.data,
+                                hbaoSelection.size);
+                        }
                     } else {
                         replacementCounters.fallbacks->fetch_add(
                             1, std::memory_order_relaxed);
@@ -1548,6 +1580,9 @@ namespace gpfix::render
                     }
                     if (stockShader) {
                         stockShader->Release();
+                    }
+                    if (hbaoShader) {
+                        hbaoShader->Release();
                     }
                 } else {
                     replacementCounters.fallbacks->fetch_add(
@@ -1657,8 +1692,10 @@ namespace gpfix::render
             ID3D11ClassInstance* const* instances,
             UINT count) noexcept
         {
-            const auto variant = runtime::saoStereoFixEnabled() ?
-                SaoVariant::fixed : SaoVariant::stock;
+            const auto variant = !runtime::saoStereoFixEnabled() ?
+                SaoVariant::stock :
+                (runtime::saoHbaoEnabled() ?
+                    SaoVariant::hbao : SaoVariant::correctedSao);
             auto* const selected = saoComputeVariants.select(
                 shader,
                 static_cast<std::size_t>(variant));
