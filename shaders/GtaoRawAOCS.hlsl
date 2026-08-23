@@ -288,6 +288,14 @@ float evaluateGtao(
                     sampleDistanceSquared >= radius * radius) {
                     continue;
                 }
+                // Preserve FO4VR's native receiver-plane bias. Coplanar depth
+                // samples are the same wall, not occluders; only geometry
+                // meaningfully above the normal-defined tangent plane may
+                // contribute an angular visibility interval.
+                const float normalSeparation = dot(sampleDelta, normal);
+                if (normalSeparation <= depthBias) {
+                    continue;
+                }
 
                 const float3 frontHorizon = normalize(sampleDelta);
                 const float3 backHorizon = normalize(

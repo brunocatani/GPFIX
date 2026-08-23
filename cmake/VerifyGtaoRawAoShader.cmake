@@ -30,6 +30,8 @@ foreach(required_text IN ITEMS
     "projectedNormalAngle"
     "sampleFraction *= sampleFraction"
     "sampleDelta - viewVector * thickness"
+    "const float normalSeparation = dot(sampleDelta, normal)"
+    "if (normalSeparation <= depthBias)"
     "visibilityIntervalMask"
     "visibilityMask |= visibilityIntervalMask"
     "countbits(visibilityMask)"
@@ -56,9 +58,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 13216 OR
+if(NOT shader_size EQUAL 13520 OR
     NOT shader_sha256 STREQUAL
-      "a2330e51a94e6630285225c3d2599088e802b7c17ef04aa7f99ad5999d155598")
+      "f9bccefde479de5beb4a3820abd977ea4ac7b4755ef00abeceb4f970effb56c4")
   message(FATAL_ERROR
     "Generated GTAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
