@@ -16,6 +16,7 @@ file(READ "${SHADER_SOURCE}" shader_source)
 foreach(required_text IN ITEMS
     "static const int DirectionCount = 8"
     "static const int StepCount = 4"
+    "static const float HbaoIntensityScale = 0.25f"
     "maximumHorizonSin"
     "attenuatedHorizonSin"
     "const float tangentAngle = asin"
@@ -38,7 +39,7 @@ file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
 if(NOT shader_size EQUAL 42284 OR
     NOT shader_sha256 STREQUAL
-      "2726a83168a8702311f38dfb395fe5c8b0e65d4e4cfa4b6fb01e3508c7cb9e1e")
+      "8b317ce0c3b442646002827e26c25b8e82a84973c6a788c5d3d59dd7e81e673a")
   message(FATAL_ERROR
     "Generated HBAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

@@ -25,6 +25,10 @@ RWTexture2D<float4> Output : register(u0);
 static const int DirectionCount = 8;
 static const int StepCount = 4;
 static const float Pi = 3.14159265358979323846f;
+// Bethesda's SAO intensity multiplies a much smaller sixth-power weighted
+// contribution. Map it into the normalized horizon-integral domain without
+// changing the user's native AO intensity control.
+static const float HbaoIntensityScale = 0.25f;
 
 bool isRightEye(int pixelX, uint width)
 {
@@ -217,7 +221,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
     projectedOcclusion /= float(DirectionCount);
     const float rawAo = saturate(
-        1.0f - projectedOcclusion * SsaoInfo.w);
+        1.0f - projectedOcclusion * SsaoInfo.w * HbaoIntensityScale);
 
     const float2 motion = MotionVectors.SampleLevel(
         MotionVectorSampler,
