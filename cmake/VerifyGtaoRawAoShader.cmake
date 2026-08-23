@@ -22,6 +22,8 @@ foreach(required_text IN ITEMS
     "static const uint StepCount = 6u"
     "static const uint VisibilitySectorCount = 32u"
     "static const float GtaoThicknessFraction = 0.125f"
+    "static const float GtaoCenterDepthScale = 0.99920f"
+    "const float gtaoCenterDepth = centerDepth * GtaoCenterDepthScale"
     "eyeLocalPixelX"
     "isInsideSourceEye"
     "spatiotemporalNoise"
@@ -54,9 +56,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 13188 OR
+if(NOT shader_size EQUAL 13216 OR
     NOT shader_sha256 STREQUAL
-      "fc8972fe006f8fbe0cd0fb2992e5128a23d5ae47e034cc8c230345ef1ae1b4be")
+      "a2330e51a94e6630285225c3d2599088e802b7c17ef04aa7f99ad5999d155598")
   message(FATAL_ERROR
     "Generated GTAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()

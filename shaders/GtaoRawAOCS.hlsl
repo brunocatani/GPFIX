@@ -30,6 +30,10 @@ static const float GtaoThicknessFraction = 0.125f;
 static const float GtaoMinimumThicknessFraction = 0.02f;
 static const float GtaoPower = 1.0f;
 static const float GtaoIntensityScale = 0.25f;
+// Pull only the AO receiver toward the camera to prevent a quantized oblique
+// plane from treating its neighboring depth samples as foreground thickness.
+// The native packed/history depth remains the unmodified center depth.
+static const float GtaoCenterDepthScale = 0.99920f;
 
 bool isRightEye(int pixelX, uint width)
 {
@@ -337,10 +341,11 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         DepthSampler,
         atlasUv,
         0.0f).x;
+    const float gtaoCenterDepth = centerDepth * GtaoCenterDepthScale;
     const float3 centerPosition = reconstructViewPosition(
         pixel,
         extent.x,
-        centerDepth);
+        gtaoCenterDepth);
 
     const float encodedDepth = saturate(centerDepth * 0.000143f);
     const float scaledDepth = encodedDepth * 256.0f;
@@ -354,7 +359,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float rawAo = evaluateGtao(
         pixel,
         extent,
-        centerDepth,
+        gtaoCenterDepth,
         centerPosition,
         normal,
         radius,
