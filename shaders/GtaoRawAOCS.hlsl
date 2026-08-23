@@ -30,6 +30,11 @@ static const float GtaoThicknessFraction = 0.125f;
 static const float GtaoMinimumThicknessFraction = 0.02f;
 static const float GtaoPower = 1.0f;
 static const float GtaoIntensityScale = 0.25f;
+// Screen-space depth becomes unreliable as the receiver normal approaches
+// perpendicular to the view. Fade continuously instead of making discrete
+// per-sample accept/reject decisions that can diverge between the eyes.
+static const float GtaoGrazingFadeStart = 0.10f;
+static const float GtaoGrazingFadeEnd = 0.50f;
 // Pull only the AO receiver toward the camera to prevent a quantized oblique
 // plane from treating its neighboring depth samples as foreground thickness.
 // The native packed/history depth remains the unmodified center depth.
@@ -288,15 +293,6 @@ float evaluateGtao(
                     sampleDistanceSquared >= radius * radius) {
                     continue;
                 }
-                // Preserve FO4VR's native receiver-plane bias. Coplanar depth
-                // samples are the same wall, not occluders; only geometry
-                // meaningfully above the normal-defined tangent plane may
-                // contribute an angular visibility interval.
-                const float normalSeparation = dot(sampleDelta, normal);
-                if (normalSeparation <= depthBias) {
-                    continue;
-                }
-
                 const float3 frontHorizon = normalize(sampleDelta);
                 const float3 backHorizon = normalize(
                     sampleDelta - viewVector * thickness);
@@ -328,8 +324,14 @@ float evaluateGtao(
         coveredVisibility / float(SliceCount));
     const float shapedOcclusion =
         1.0f - pow(saturate(1.0f - averageCoverage), GtaoPower);
-    return saturate(
+    const float gtaoAccessibility = saturate(
         1.0f - shapedOcclusion * SsaoInfo.w * GtaoIntensityScale);
+    const float viewFacing = saturate(dot(normal, viewVector));
+    const float grazingReliability = smoothstep(
+        GtaoGrazingFadeStart,
+        GtaoGrazingFadeEnd,
+        viewFacing);
+    return lerp(1.0f, gtaoAccessibility, grazingReliability);
 }
 
 [numthreads(16, 16, 1)]

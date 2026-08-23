@@ -24,14 +24,16 @@ foreach(required_text IN ITEMS
     "static const float GtaoThicknessFraction = 0.125f"
     "static const float GtaoCenterDepthScale = 0.99920f"
     "const float gtaoCenterDepth = centerDepth * GtaoCenterDepthScale"
+    "static const float GtaoGrazingFadeStart = 0.10f"
+    "static const float GtaoGrazingFadeEnd = 0.50f"
     "eyeLocalPixelX"
     "isInsideSourceEye"
     "spatiotemporalNoise"
     "projectedNormalAngle"
     "sampleFraction *= sampleFraction"
     "sampleDelta - viewVector * thickness"
-    "const float normalSeparation = dot(sampleDelta, normal)"
-    "if (normalSeparation <= depthBias)"
+    "const float viewFacing = saturate(dot(normal, viewVector))"
+    "return lerp(1.0f, gtaoAccessibility, grazingReliability)"
     "visibilityIntervalMask"
     "visibilityMask |= visibilityIntervalMask"
     "countbits(visibilityMask)"
@@ -58,9 +60,9 @@ endforeach()
 
 file(SIZE "${SHADER_BINARY}" shader_size)
 file(SHA256 "${SHADER_BINARY}" shader_sha256)
-if(NOT shader_size EQUAL 13520 OR
+if(NOT shader_size EQUAL 13440 OR
     NOT shader_sha256 STREQUAL
-      "f9bccefde479de5beb4a3820abd977ea4ac7b4755ef00abeceb4f970effb56c4")
+      "4341289c6647b3552104d498128f710a2da3854725aa195102eb969f3e53e630")
   message(FATAL_ERROR
     "Generated GTAO shader identity changed: size=${shader_size}, sha256=${shader_sha256}")
 endif()
