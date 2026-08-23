@@ -43,10 +43,13 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "kRawSslrColor"
       "kStockFinalCompositeOutput"
       "kRawSslrFinalOutput"
+      "kRawCubemapFinalOutput"
       "kConditionalCubemapSample"
       "kConditionalSslrSample"
       "kStockConditionalFinalOutput"
       "kConditionalRawSslrFinalOutput"
+      "kConditionalCubemapStage"
+      "kConditionalRawCubemapFinalOutput"
       "0x8D000048u"
       "0x0500001Au"
       "0x00208E46u"
@@ -59,8 +62,12 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "0x00102072u"
       "patchStockReflectionCompositeSurfaceAnchoredCubemap"
       "patchStockReflectionCompositeRawSslr"
+      "patchStockReflectionCompositeRawCubemap"
+      "patchStockReflectionCompositeRawStockCubemap"
       "ReflectionCompositeRuntimeMode mode"
       "rawSslrIsolation"
+      "rawCubemapIsolation"
+      "rawStockCubemapIsolation"
       "recomputeDxbcChecksum(candidate)"
       "patchedBytecode.clear()")
     string(FIND
@@ -76,10 +83,7 @@ function(gpfix_verify_reflection_composite_isolation header_path source_path)
       "kRegularCyclopeanRaySetup"
       "kConditionalCyclopeanRaySetup"
       "patchStockReflectionCompositeCyclopeanRayCubemap"
-      "surfaceAnchoredCubemapDiagnostic"
-      "kRawCubemapFinalOutput"
-      "kConditionalCubemapStage"
-      "kConditionalRawCubemapFinalOutput")
+      "surfaceAnchoredCubemapDiagnostic")
     string(FIND
       "${header_source}\n${patch_source}"
       "${forbidden_text}"

@@ -13,6 +13,8 @@ namespace gpfix::fixes
     {
         correctedComposite,
         rawSslrIsolation,
+        rawCubemapIsolation,
+        rawStockCubemapIsolation,
     };
 
     enum class ReflectionCompositeReplacement : std::uint8_t
@@ -20,6 +22,8 @@ namespace gpfix::fixes
         none,
         surfaceAnchoredCubemap,
         rawSslrIsolation,
+        rawCubemapIsolation,
+        rawStockCubemapIsolation,
     };
 
     struct ReflectionCompositeBytecodeSelection

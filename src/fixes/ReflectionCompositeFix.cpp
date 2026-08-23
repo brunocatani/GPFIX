@@ -28,16 +28,37 @@ namespace gpfix::fixes
             static_cast<const std::byte*>(bytecode),
             bytecodeLength,
         };
-        const auto rawSslrIsolation =
-            mode == ReflectionCompositeRuntimeMode::rawSslrIsolation;
-        const auto replacement = rawSslrIsolation ?
-            ReflectionCompositeReplacement::rawSslrIsolation :
-            ReflectionCompositeReplacement::surfaceAnchoredCubemap;
-        const auto patched = rawSslrIsolation ?
-            patchStockReflectionCompositeRawSslr(stockBytes, patchStorage) :
-            patchStockReflectionCompositeSurfaceAnchoredCubemap(
+        ReflectionCompositeReplacement replacement{};
+        bool patched{};
+        switch (mode) {
+        case ReflectionCompositeRuntimeMode::correctedComposite:
+            replacement =
+                ReflectionCompositeReplacement::surfaceAnchoredCubemap;
+            patched = patchStockReflectionCompositeSurfaceAnchoredCubemap(
                 stockBytes,
                 patchStorage);
+            break;
+        case ReflectionCompositeRuntimeMode::rawSslrIsolation:
+            replacement = ReflectionCompositeReplacement::rawSslrIsolation;
+            patched = patchStockReflectionCompositeRawSslr(
+                stockBytes,
+                patchStorage);
+            break;
+        case ReflectionCompositeRuntimeMode::rawCubemapIsolation:
+            replacement =
+                ReflectionCompositeReplacement::rawCubemapIsolation;
+            patched = patchStockReflectionCompositeRawCubemap(
+                stockBytes,
+                patchStorage);
+            break;
+        case ReflectionCompositeRuntimeMode::rawStockCubemapIsolation:
+            replacement =
+                ReflectionCompositeReplacement::rawStockCubemapIsolation;
+            patched = patchStockReflectionCompositeRawStockCubemap(
+                stockBytes,
+                patchStorage);
+            break;
+        }
         if (patched) {
             return {
                 patchStorage.data(),

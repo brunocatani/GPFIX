@@ -120,7 +120,9 @@ namespace gpfix::config
 
                 const auto managedSection = section == "vrdisplay" ||
                     section == "display" || section == "worldcamera" ||
-                    section == "sslr" || section == "water";
+                    section == "sao" || section == "sslr" ||
+                    section == "cubemaps" ||
+                    section == "focusshadows" || section == "water";
                 if (!managedSection) {
                     continue;
                 }
@@ -160,15 +162,27 @@ namespace gpfix::config
                     }
                 } else if (section == "display" && key == "busesunbeams") {
                     destination = &policy.sunbeams;
+                } else if (section == "sao" && key == "benablestereofix") {
+                    destination = &policy.saoStereoFix;
                 } else if (section == "worldcamera" &&
                            key == "bextendedfarplane") {
                     destination = &policy.extendedWorldFarPlane;
                 } else if (section == "sslr") {
                     if (key == "benablefullfix") {
                         destination = &policy.sslrFullFix;
+                    } else if (key == "benableworldradiance") {
+                        destination = &policy.sslrWorldRadiance;
                     } else if (key == "brawreflectionworld") {
                         destination = &policy.rawReflectionWorld;
+                    } else if (key == "brawcubemapworld") {
+                        destination = &policy.rawCubemapWorld;
                     }
+                } else if (section == "cubemaps" &&
+                           key == "benablestereofix") {
+                    destination = &policy.cubemapStereoFix;
+                } else if (section == "focusshadows" &&
+                           key == "benableresourcefix") {
+                    destination = &policy.focusShadowResourceFix;
                 } else if (section == "water") {
                     if (key == "benablestereofix") {
                         destination = &policy.waterReflectionStereoFix;
@@ -186,6 +200,13 @@ namespace gpfix::config
                         "unknown managed key '" + qualifiedKey + "'");
                 }
                 *destination = *parsed;
+            }
+
+            if (policy.rawReflectionWorld && policy.rawCubemapWorld) {
+                return {
+                    .diagnostic =
+                        "SSLR.bRawReflectionWorld and SSLR.bRawCubemapWorld cannot both be enabled",
+                };
             }
 
             return { .policy = policy };
@@ -214,6 +235,11 @@ bVrAllowFocusShadows=0
 [Display]
 bUseSunbeams=1
 
+[SAO]
+# GPFIX correction only. bVrAllowSAO above controls whether AO exists.
+# 1 uses stereo-safe raw AO and horizontal blur; 0 uses both stock shaders.
+bEnableStereoFix=1
+
 [WorldCamera]
 # Extends only the verified main-world camera from the stock ~50000-unit
 # planar far plane to 100000. Shadow, UI, scope, and reflection cameras are
@@ -221,12 +247,28 @@ bUseSunbeams=1
 bExtendedFarPlane=1
 
 [SSLR]
-# 1 binds the complete GPFIX SSLR suite. 0 binds the original stock prepass,
-# raytrace, stereo blur, reflection composite, and disables world history.
+# 1 binds the coordinated GPFIX SSLR blur, prepass, and raytrace shaders.
+# 0 binds their stock versions. Cubemap correction is controlled separately.
 bEnableFullFix=1
-# With the full fix enabled: 1 shows the raw black diagnostic world; 0 shows
-# the corrected normal game composite with cubemaps and material modulation.
+# 1 adds the persistent world-direction radiance cache to the fixed SSLR
+# raytrace. 0 keeps current-screen SSLR only. Requires bEnableFullFix=1.
+bEnableWorldRadiance=1
+# With the full fix enabled: 1 shows raw SSLR without cubemaps or material
+# modulation. Leave both raw-world keys at 0 for the corrected normal game.
 bRawReflectionWorld=1
+# With the full fix enabled: 1 shows only the corrected surface-anchored
+# cubemap. The two raw-world keys are mutually exclusive.
+bRawCubemapWorld=0
+
+[Cubemaps]
+# 1 uses the surface-anchored stereo correction; 0 uses the stock direction.
+# This also changes the raw cubemap world, so it is a direct live A/B.
+bEnableStereoFix=1
+
+[FocusShadows]
+# GPFIX correction only. bVrAllowFocusShadows above controls the feature.
+# 1 binds the complete focus-frustum map; 0 keeps the stock map binding.
+bEnableResourceFix=1
 
 [Water]
 # Controls the close, full-quality water pass only.

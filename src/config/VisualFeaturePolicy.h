@@ -16,9 +16,14 @@ namespace gpfix::config
         bool lensFlare{ true };
         bool focusShadows{};
         bool sunbeams{ true };
+        bool saoStereoFix{ true };
         bool extendedWorldFarPlane{ true };
         bool sslrFullFix{ true };
+        bool sslrWorldRadiance{ true };
+        bool cubemapStereoFix{ true };
         bool rawReflectionWorld{ true };
+        bool rawCubemapWorld{};
+        bool focusShadowResourceFix{ true };
         bool waterReflectionStereoFix{ true };
         bool farWaterReflectionStereoFix{ true };
         bool waterReflectionRayDiagnostic{};

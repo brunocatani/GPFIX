@@ -25,9 +25,15 @@ namespace gpfix::runtime
         constexpr std::uintptr_t kImageSpaceManagerPointerRva = 0x068789E8;
         constexpr std::uintptr_t kSunbeamsAvailabilityRva = 0x0689AC94;
         constexpr std::uintptr_t kSaoEffectVtableRva = 0x030B8FD8;
+        std::atomic_bool saoStereoFix{ true };
         std::atomic_bool extendedWorldFarPlane{ true };
         std::atomic_bool sslrFullFix{ true };
-        std::atomic_bool rawReflectionWorld{ true };
+        std::atomic_bool sslrWorldRadiance{ true };
+        std::atomic_bool cubemapStereoFix{ true };
+        std::atomic<ReflectionWorldMode> reflectionWorldModeValue{
+            ReflectionWorldMode::rawSslr
+        };
+        std::atomic_bool focusShadowResourceFix{ true };
         std::atomic_bool waterReflectionStereoFix{ true };
         std::atomic_bool farWaterReflectionStereoFix{ true };
         std::atomic_bool waterReflectionRayDiagnostic{};
@@ -404,7 +410,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, extendedWorldFarPlane={}, sslrFullFix={}, rawReflectionWorld={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoStereoFix={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -413,9 +419,14 @@ namespace gpfix::runtime
                             activePolicy_.lensFlare,
                             activePolicy_.focusShadows,
                             activePolicy_.sunbeams,
+                            activePolicy_.saoStereoFix,
                             activePolicy_.extendedWorldFarPlane,
                             activePolicy_.sslrFullFix,
+                            activePolicy_.sslrWorldRadiance,
+                            activePolicy_.cubemapStereoFix,
                             activePolicy_.rawReflectionWorld,
+                            activePolicy_.rawCubemapWorld,
+                            activePolicy_.focusShadowResourceFix,
                             activePolicy_.waterReflectionStereoFix,
                             activePolicy_.farWaterReflectionStereoFix,
                             activePolicy_.waterReflectionRayDiagnostic);
@@ -621,14 +632,31 @@ namespace gpfix::runtime
                     reinterpret_cast<std::uint8_t*>(
                         moduleBase_ + kSunbeamsAvailabilityRva),
                     policy.sunbeams);
+                saoStereoFix.store(
+                    policy.saoStereoFix,
+                    std::memory_order_release);
                 extendedWorldFarPlane.store(
                     policy.extendedWorldFarPlane,
                     std::memory_order_release);
                 sslrFullFix.store(
                     policy.sslrFullFix,
                     std::memory_order_release);
-                rawReflectionWorld.store(
-                    policy.rawReflectionWorld,
+                sslrWorldRadiance.store(
+                    policy.sslrWorldRadiance,
+                    std::memory_order_release);
+                cubemapStereoFix.store(
+                    policy.cubemapStereoFix,
+                    std::memory_order_release);
+                const auto reflectionMode = policy.rawReflectionWorld ?
+                    ReflectionWorldMode::rawSslr :
+                    (policy.rawCubemapWorld ?
+                        ReflectionWorldMode::rawCubemap :
+                        ReflectionWorldMode::corrected);
+                reflectionWorldModeValue.store(
+                    reflectionMode,
+                    std::memory_order_release);
+                focusShadowResourceFix.store(
+                    policy.focusShadowResourceFix,
                     std::memory_order_release);
                 waterReflectionStereoFix.store(
                     policy.waterReflectionStereoFix,
@@ -723,6 +751,11 @@ namespace gpfix::runtime
         return VisualFeatureController::get().start();
     }
 
+    bool saoStereoFixEnabled() noexcept
+    {
+        return saoStereoFix.load(std::memory_order_acquire);
+    }
+
     bool extendedWorldFarPlaneEnabled() noexcept
     {
         return extendedWorldFarPlane.load(std::memory_order_acquire);
@@ -733,9 +766,24 @@ namespace gpfix::runtime
         return sslrFullFix.load(std::memory_order_acquire);
     }
 
-    bool rawReflectionWorldEnabled() noexcept
+    bool sslrWorldRadianceEnabled() noexcept
     {
-        return rawReflectionWorld.load(std::memory_order_acquire);
+        return sslrWorldRadiance.load(std::memory_order_acquire);
+    }
+
+    bool cubemapStereoFixEnabled() noexcept
+    {
+        return cubemapStereoFix.load(std::memory_order_acquire);
+    }
+
+    ReflectionWorldMode reflectionWorldMode() noexcept
+    {
+        return reflectionWorldModeValue.load(std::memory_order_acquire);
+    }
+
+    bool focusShadowResourceFixEnabled() noexcept
+    {
+        return focusShadowResourceFix.load(std::memory_order_acquire);
     }
 
     bool waterReflectionStereoFixEnabled() noexcept

@@ -62,6 +62,7 @@ foreach(required_text IN ITEMS
     "ScopedComputeState restore"
     "applySuiteState"
     "runtime::sslrFullFixEnabled()"
+    "runtime::sslrWorldRadianceEnabled()"
     "ClearUnorderedAccessViewFloat"
     "PSGetShaderResources(0, 1, &sourceDepth)"
     "PSGetShaderResources(3, 1, &sourceRadiance)"

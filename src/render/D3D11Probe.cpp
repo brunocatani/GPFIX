@@ -273,11 +273,19 @@ namespace gpfix::render
             stock,
         };
 
+        enum class SaoVariant : std::size_t
+        {
+            fixed,
+            stock,
+        };
+
         enum class CompositeVariant : std::size_t
         {
             stock,
             corrected,
-            raw,
+            rawSslr,
+            rawCubemap,
+            rawStockCubemap,
         };
 
         enum class WaterReflectionVariant : std::size_t
@@ -291,12 +299,14 @@ namespace gpfix::render
             sslrVertexVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 2, 32>
             sslrPixelVariants;
-        ShaderVariantRegistry<ID3D11PixelShader, 3, 32>
+        ShaderVariantRegistry<ID3D11PixelShader, 5, 32>
             reflectionCompositeVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
             closeWaterReflectionVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
             farWaterReflectionVariants;
+        ShaderVariantRegistry<ID3D11ComputeShader, 2, 16>
+            saoComputeVariants;
 
         struct FunctionRange
         {
@@ -1191,17 +1201,33 @@ namespace gpfix::render
                 return result;
             }
 
-            std::vector<std::byte> rawCompositeStorage;
+            std::vector<std::byte> rawSslrCompositeStorage;
+            std::vector<std::byte> rawCubemapCompositeStorage;
+            std::vector<std::byte> rawStockCubemapCompositeStorage;
             std::vector<std::byte> correctedCompositeStorage;
-            const auto rawComposite =
+            const auto rawSslrComposite =
                 fixes::selectReflectionCompositePixelShader(
                     bytecode,
                     bytecodeLength,
                     fixes::ReflectionCompositeRuntimeMode::rawSslrIsolation,
-                    rawCompositeStorage);
-            if (rawComposite.targeted()) {
+                    rawSslrCompositeStorage);
+            if (rawSslrComposite.targeted()) {
                 reflectionCompositeReplacementAttempts.fetch_add(
                     1, std::memory_order_relaxed);
+                const auto rawCubemapComposite =
+                    fixes::selectReflectionCompositePixelShader(
+                        bytecode,
+                        bytecodeLength,
+                        fixes::ReflectionCompositeRuntimeMode::
+                            rawCubemapIsolation,
+                        rawCubemapCompositeStorage);
+                const auto rawStockCubemapComposite =
+                    fixes::selectReflectionCompositePixelShader(
+                        bytecode,
+                        bytecodeLength,
+                        fixes::ReflectionCompositeRuntimeMode::
+                            rawStockCubemapIsolation,
+                        rawStockCubemapCompositeStorage);
                 const auto correctedComposite =
                     fixes::selectReflectionCompositePixelShader(
                         bytecode,
@@ -1209,21 +1235,39 @@ namespace gpfix::render
                         fixes::ReflectionCompositeRuntimeMode::
                             correctedComposite,
                         correctedCompositeStorage);
-                auto selectedBytecode = rawComposite.data;
-                auto selectedBytecodeLength = rawComposite.size;
-                auto result = rawComposite.replaced() &&
+                auto selectedBytecode = rawSslrComposite.data;
+                auto selectedBytecodeLength = rawSslrComposite.size;
+                auto result = rawSslrComposite.replaced() &&
+                        rawCubemapComposite.replaced() &&
+                        rawStockCubemapComposite.replaced() &&
                         correctedComposite.replaced() ?
                     originalCreatePixelShader(
                         device,
-                        rawComposite.data,
-                        rawComposite.size,
+                        rawSslrComposite.data,
+                        rawSslrComposite.size,
                         linkage,
                         shader) : E_FAIL;
+                ID3D11PixelShader* rawCubemapShader{};
+                ID3D11PixelShader* rawStockCubemapShader{};
                 ID3D11PixelShader* correctedShader{};
                 ID3D11PixelShader* stockShader{};
+                HRESULT rawCubemapResult{ E_FAIL };
+                HRESULT rawStockCubemapResult{ E_FAIL };
                 HRESULT correctedResult{ E_FAIL };
                 HRESULT stockResult{ E_FAIL };
                 if (SUCCEEDED(result) && shader && *shader) {
+                    rawCubemapResult = originalCreatePixelShader(
+                        device,
+                        rawCubemapComposite.data,
+                        rawCubemapComposite.size,
+                        linkage,
+                        &rawCubemapShader);
+                    rawStockCubemapResult = originalCreatePixelShader(
+                        device,
+                        rawStockCubemapComposite.data,
+                        rawStockCubemapComposite.size,
+                        linkage,
+                        &rawStockCubemapShader);
                     correctedResult = originalCreatePixelShader(
                         device,
                         correctedComposite.data,
@@ -1239,11 +1283,15 @@ namespace gpfix::render
                 }
                 const auto variantsPublished =
                     SUCCEEDED(result) && shader && *shader &&
+                    SUCCEEDED(rawCubemapResult) && rawCubemapShader &&
+                    SUCCEEDED(rawStockCubemapResult) &&
+                    rawStockCubemapShader &&
                     SUCCEEDED(correctedResult) && correctedShader &&
                     SUCCEEDED(stockResult) && stockShader &&
                     reflectionCompositeVariants.publish(
                         *shader,
-                        { stockShader, correctedShader, *shader });
+                        { stockShader, correctedShader, *shader,
+                            rawCubemapShader, rawStockCubemapShader });
                 if (variantsPublished) {
                     reflectionCompositeReplacementAccepted.fetch_add(
                         1, std::memory_order_relaxed);
@@ -1252,6 +1300,16 @@ namespace gpfix::render
                         diagnostics::ShaderStage::pixel,
                         correctedComposite.data,
                         correctedComposite.size);
+                    (void)shaderCatalog.registerShader(
+                        rawCubemapShader,
+                        diagnostics::ShaderStage::pixel,
+                        rawCubemapComposite.data,
+                        rawCubemapComposite.size);
+                    (void)shaderCatalog.registerShader(
+                        rawStockCubemapShader,
+                        diagnostics::ShaderStage::pixel,
+                        rawStockCubemapComposite.data,
+                        rawStockCubemapComposite.size);
                     (void)shaderCatalog.registerShader(
                         stockShader,
                         diagnostics::ShaderStage::pixel,
@@ -1275,6 +1333,12 @@ namespace gpfix::render
                 }
                 if (correctedShader) {
                     correctedShader->Release();
+                }
+                if (rawCubemapShader) {
+                    rawCubemapShader->Release();
+                }
+                if (rawStockCubemapShader) {
+                    rawStockCubemapShader->Release();
                 }
                 if (stockShader) {
                     stockShader->Release();
@@ -1447,9 +1511,44 @@ namespace gpfix::render
                 linkage,
                 shader);
             if (selection.replaced()) {
-                if (SUCCEEDED(result)) {
-                    replacementCounters.accepted->fetch_add(
-                        1, std::memory_order_relaxed);
+                if (SUCCEEDED(result) && shader && *shader) {
+                    ID3D11ComputeShader* stockShader{};
+                    const auto stockResult = originalCreateComputeShader(
+                        device,
+                        bytecode,
+                        bytecodeLength,
+                        linkage,
+                        &stockShader);
+                    const auto variantsPublished =
+                        SUCCEEDED(stockResult) && stockShader &&
+                        saoComputeVariants.publish(
+                            *shader,
+                            { *shader, stockShader });
+                    if (variantsPublished) {
+                        replacementCounters.accepted->fetch_add(
+                            1, std::memory_order_relaxed);
+                        (void)shaderCatalog.registerShader(
+                            stockShader,
+                            diagnostics::ShaderStage::compute,
+                            bytecode,
+                            bytecodeLength);
+                    } else {
+                        replacementCounters.fallbacks->fetch_add(
+                            1, std::memory_order_relaxed);
+                        (*shader)->Release();
+                        *shader = nullptr;
+                        selectedBytecode = bytecode;
+                        selectedBytecodeLength = bytecodeLength;
+                        result = originalCreateComputeShader(
+                            device,
+                            bytecode,
+                            bytecodeLength,
+                            linkage,
+                            shader);
+                    }
+                    if (stockShader) {
+                        stockShader->Release();
+                    }
                 } else {
                     replacementCounters.fallbacks->fetch_add(
                         1, std::memory_order_relaxed);
@@ -1503,10 +1602,23 @@ namespace gpfix::render
                 shader,
                 static_cast<std::size_t>(fullFix ?
                     SslrVariant::fixed : SslrVariant::stock));
-            const auto compositeVariant = !fullFix ?
-                CompositeVariant::stock :
-                (runtime::rawReflectionWorldEnabled() ?
-                    CompositeVariant::raw : CompositeVariant::corrected);
+            const auto cubemapFix = runtime::cubemapStereoFixEnabled();
+            auto compositeVariant = CompositeVariant::stock;
+            switch (runtime::reflectionWorldMode()) {
+            case runtime::ReflectionWorldMode::corrected:
+                if (cubemapFix) {
+                    compositeVariant = CompositeVariant::corrected;
+                }
+                break;
+            case runtime::ReflectionWorldMode::rawSslr:
+                compositeVariant = CompositeVariant::rawSslr;
+                break;
+            case runtime::ReflectionWorldMode::rawCubemap:
+                compositeVariant = cubemapFix ?
+                    CompositeVariant::rawCubemap :
+                    CompositeVariant::rawStockCubemap;
+                break;
+            }
             selected = reflectionCompositeVariants.select(
                 selected,
                 static_cast<std::size_t>(compositeVariant));
@@ -1545,12 +1657,17 @@ namespace gpfix::render
             ID3D11ClassInstance* const* instances,
             UINT count) noexcept
         {
-            activeComputeShader = shaderCatalog.find(shader);
+            const auto variant = runtime::saoStereoFixEnabled() ?
+                SaoVariant::fixed : SaoVariant::stock;
+            auto* const selected = saoComputeVariants.select(
+                shader,
+                static_cast<std::size_t>(variant));
+            activeComputeShader = shaderCatalog.find(selected);
             if (activeComputeShader) {
                 activeComputeShader->binds.fetch_add(1, std::memory_order_relaxed);
             }
             if (originalCSSetShader) {
-                originalCSSetShader(context, shader, instances, count);
+                originalCSSetShader(context, selected, instances, count);
             }
         }
 
@@ -1563,7 +1680,8 @@ namespace gpfix::render
             diagnostics::observeFocusShadowDepthDraw();
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
-                activeStockFocusShadowPixel());
+                activeStockFocusShadowPixel() &&
+                    runtime::focusShadowResourceFixEnabled());
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
@@ -1593,7 +1711,8 @@ namespace gpfix::render
             diagnostics::observeFocusShadowDepthDraw();
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
-                activeStockFocusShadowPixel());
+                activeStockFocusShadowPixel() &&
+                    runtime::focusShadowResourceFixEnabled());
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
@@ -1625,7 +1744,8 @@ namespace gpfix::render
             diagnostics::observeFocusShadowDepthDraw();
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
-                activeStockFocusShadowPixel());
+                activeStockFocusShadowPixel() &&
+                    runtime::focusShadowResourceFixEnabled());
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
@@ -1665,7 +1785,8 @@ namespace gpfix::render
             diagnostics::observeFocusShadowDepthDraw();
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
-                activeStockFocusShadowPixel());
+                activeStockFocusShadowPixel() &&
+                    runtime::focusShadowResourceFixEnabled());
             fixes::ScopedSslrWorldRadianceDraw worldRadiance(
                 context,
                 activeSslrRaytracePixel());
@@ -1977,9 +2098,9 @@ namespace gpfix::render
             (void)fixes::initializeSslrWorldRadiance(device, context);
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified thirteen-method D3D11 boundary; stock and fixed SSLR shader suites plus both reflection worlds are armed for hot A/B.");
+                "Installed and ownership-verified thirteen-method D3D11 boundary; stock/fixed SAO and SSLR suites plus normal, raw SSLR, and raw cubemap presentations are armed for hot A/B.");
             logging::info(
-                "Complete SSLR hot A/B follows GPFIX.ini: bEnableFullFix selects all stock/fixed SSLR stages, and bRawReflectionWorld selects the raw diagnostic or corrected normal composite while enabled.");
+                "Reflection hot A/B follows GPFIX.ini: bEnableFullFix selects stock/fixed SSLR stages, Cubemaps.bEnableStereoFix selects stock/fixed cubemap direction, and the mutually exclusive raw-world flags select the diagnostic presentation.");
             return true;
         }
 

@@ -650,7 +650,8 @@ namespace gpfix::fixes
         if (!context_ || !exactSslrRaytrace || !history.initialized() ||
             !history.applySuiteState(
                 context_,
-                runtime::sslrFullFixEnabled())) {
+                runtime::sslrFullFixEnabled() &&
+                    runtime::sslrWorldRadianceEnabled())) {
             return;
         }
 

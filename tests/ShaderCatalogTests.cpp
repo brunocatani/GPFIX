@@ -1086,6 +1086,147 @@ namespace
         require(rejected.empty());
     }
 
+    void testReflectionCompositePatchOutputsRegularRawCubemap()
+    {
+        const auto fixture = makeReflectionCompositePatchFixture();
+        const auto oldShaderSize = readU32(fixture, 44);
+        const auto oldStatOffset = readU32(fixture, 36);
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeRawCubemap(
+            fixture,
+            patched));
+        require(patched.size() == fixture.size() + 484);
+        require(readU32(patched, 24) == patched.size());
+        require(readU32(patched, 44) == oldShaderSize + 484);
+        require(readU32(patched, 36) == oldStatOffset + 484);
+
+        constexpr std::size_t cameraDeclarationOffset = 48 + 8;
+        require(readU32(patched, cameraDeclarationOffset + 12) == 61);
+        constexpr std::size_t eyeMatrixOffset =
+            cameraDeclarationOffset + 4 * sizeof(std::uint32_t);
+        constexpr std::size_t compressedMatrixOffset =
+            eyeMatrixOffset + 7 * sizeof(std::uint32_t);
+        require(readU32(patched, compressedMatrixOffset + 20) == 32);
+        require(readU32(patched, compressedMatrixOffset + 116) == 35);
+        constexpr std::size_t surfaceSetupOffset =
+            eyeMatrixOffset + (39 + 5) * sizeof(std::uint32_t);
+        constexpr std::size_t reflectionDotOffset =
+            surfaceSetupOffset + (95 + 7 + 63) * sizeof(std::uint32_t);
+        constexpr std::size_t cubemapSampleOffset =
+            reflectionDotOffset + 7 * sizeof(std::uint32_t);
+        require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
+        constexpr std::size_t outputOffset =
+            cubemapSampleOffset + 13 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x05000036u);
+        require(readU32(patched, outputOffset + 4) == 0x00102072u);
+        require(readU32(patched, outputOffset + 12) == 0x00100246u);
+        require(readU32(patched, outputOffset + 16) == 4);
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
+            patched,
+            rejected));
+        require(rejected.empty());
+    }
+
+    void testReflectionCompositePatchOutputsConditionalRawCubemap()
+    {
+        const auto fixture = makeConditionalReflectionCompositePatchFixture();
+        const auto oldShaderSize = readU32(fixture, 44);
+        const auto oldStatOffset = readU32(fixture, 36);
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeRawCubemap(
+            fixture,
+            patched));
+        require(patched.size() == fixture.size() + 592);
+        require(readU32(patched, 24) == patched.size());
+        require(readU32(patched, 44) == oldShaderSize + 592);
+        require(readU32(patched, 36) == oldStatOffset + 592);
+
+        constexpr std::size_t cameraDeclarationOffset = 48 + 8;
+        constexpr std::size_t eyeMatrixOffset =
+            cameraDeclarationOffset + 4 * sizeof(std::uint32_t);
+        constexpr std::size_t surfaceSetupOffset =
+            eyeMatrixOffset + (39 + 5) * sizeof(std::uint32_t);
+        constexpr std::size_t reflectionDotOffset =
+            surfaceSetupOffset + (95 + 7 + 63) * sizeof(std::uint32_t);
+        constexpr std::size_t cubemapSampleOffset =
+            reflectionDotOffset + 7 * sizeof(std::uint32_t);
+        require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
+        constexpr std::size_t stageOffset =
+            cubemapSampleOffset + 13 * sizeof(std::uint32_t);
+        require(readU32(patched, stageOffset) == 0x05000036u);
+        require(readU32(patched, stageOffset + 4) == 0x001000F2u);
+        require(readU32(patched, stageOffset + 8) == 6);
+        require(readU32(patched, stageOffset + 12) == 0x00100386u);
+        require(readU32(patched, stageOffset + 16) == 5);
+        constexpr std::size_t outputOffset =
+            stageOffset + 5 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x05000036u);
+        require(readU32(patched, outputOffset + 4) == 0x00102072u);
+        require(readU32(patched, outputOffset + 16) == 6);
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeRawCubemap(
+            patched,
+            rejected));
+        require(rejected.empty());
+    }
+
+    void testReflectionCompositePatchOutputsRegularRawStockCubemap()
+    {
+        const auto fixture = makeReflectionCompositePatchFixture();
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeRawStockCubemap(
+            fixture,
+            patched));
+        require(patched.size() + 148 == fixture.size());
+        constexpr std::size_t cameraDeclarationOffset = 48 + 8;
+        require(readU32(patched, cameraDeclarationOffset + 12) == 45);
+        constexpr std::size_t cubemapSampleOffset = cameraDeclarationOffset +
+            (4 + 7 + 32 + 5 + 7 + 7) * sizeof(std::uint32_t);
+        require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
+        constexpr std::size_t outputOffset =
+            cubemapSampleOffset + 13 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x05000036u);
+        require(readU32(patched, outputOffset + 16) == 4);
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeRawStockCubemap(
+            patched,
+            rejected));
+        require(rejected.empty());
+    }
+
+    void testReflectionCompositePatchOutputsConditionalRawStockCubemap()
+    {
+        const auto fixture = makeConditionalReflectionCompositePatchFixture();
+        std::vector<std::byte> patched;
+        require(gpfix::fixes::patchStockReflectionCompositeRawStockCubemap(
+            fixture,
+            patched));
+        require(patched.size() + 40 == fixture.size());
+        constexpr std::size_t cameraDeclarationOffset = 48 + 8;
+        require(readU32(patched, cameraDeclarationOffset + 12) == 61);
+        constexpr std::size_t cubemapSampleOffset = cameraDeclarationOffset +
+            (4 + 7 + 32 + 5 + 7 + 7) * sizeof(std::uint32_t);
+        require(readU32(patched, cubemapSampleOffset) == 0x8D000048u);
+        constexpr std::size_t stageOffset =
+            cubemapSampleOffset + 13 * sizeof(std::uint32_t);
+        require(readU32(patched, stageOffset) == 0x05000036u);
+        require(readU32(patched, stageOffset + 16) == 5);
+        constexpr std::size_t outputOffset =
+            stageOffset + 5 * sizeof(std::uint32_t);
+        require(readU32(patched, outputOffset) == 0x05000036u);
+        require(readU32(patched, outputOffset + 16) == 6);
+
+        std::vector<std::byte> rejected;
+        require(!gpfix::fixes::patchStockReflectionCompositeRawStockCubemap(
+            patched,
+            rejected));
+        require(rejected.empty());
+    }
+
 }
 
 int main()
@@ -1105,5 +1246,9 @@ int main()
     testReflectionCompositePatchReloadsConditionalSurfaceMatrices();
     testReflectionCompositePatchOutputsRegularRawSslr();
     testReflectionCompositePatchOutputsConditionalRawSslr();
+    testReflectionCompositePatchOutputsRegularRawCubemap();
+    testReflectionCompositePatchOutputsConditionalRawCubemap();
+    testReflectionCompositePatchOutputsRegularRawStockCubemap();
+    testReflectionCompositePatchOutputsConditionalRawStockCubemap();
     return 0;
 }

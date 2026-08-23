@@ -356,6 +356,16 @@ namespace gpfix::fixes
             0x00000004u,
         };
 
+        // mov o0.xyz, r4.xyzx. The corrected cube-array sample and saturation
+        // processing leave the surface-anchored cubemap in r4.
+        constexpr std::array<std::uint32_t, 5> kRawCubemapFinalOutput{
+            0x05000036u,
+            0x00102072u,
+            0x00000000u,
+            0x00100246u,
+            0x00000004u,
+        };
+
         // Exact stock cube-array sample in the conditional siblings:
         // sample_l r5.xzw, r7.xyzw, t8.xwyz, s8, r0.w
         constexpr std::array<std::uint32_t, 13>
@@ -419,10 +429,33 @@ namespace gpfix::fixes
                 0x00000001u,
             };
 
+        // mov r6.xyzw, r5.xzwx. Stage the corrected cubemap at the stock t14
+        // sample location because later conditional code repurposes r5.
+        constexpr std::array<std::uint32_t, 5>
+            kConditionalCubemapStage{
+                0x05000036u,
+                0x001000F2u,
+                0x00000006u,
+                0x00100386u,
+                0x00000005u,
+            };
+
+        // mov o0.xyz, r6.xyzx
+        constexpr std::array<std::uint32_t, 5>
+            kConditionalRawCubemapFinalOutput{
+                0x05000036u,
+                0x00102072u,
+                0x00000000u,
+                0x00100246u,
+                0x00000006u,
+            };
+
         enum class CompositePatchMode : std::uint8_t
         {
             surfaceAnchoredCubemap,
             rawSslrIsolation,
+            rawCubemapIsolation,
+            rawStockCubemapIsolation,
         };
 
         struct Chunk
@@ -713,23 +746,42 @@ namespace gpfix::fixes
                         kBlackCubemapSample.begin(),
                         kBlackCubemapSample.end());
                 } else {
-                    words.insert(
-                        words.begin() + *regularReconstructionPosition +
-                            kStockRegularPositionReconstruction.size(),
-                        kRegularSurfaceAnchorCorrection.begin(),
-                        kRegularSurfaceAnchorCorrection.end());
-                    words.insert(
-                        words.begin() + *regularReconstructionPosition,
-                        kRegularSurfaceRaySetup.begin(),
-                        kRegularSurfaceRaySetup.end());
-                    std::copy(
-                        kSurfaceAnchoredRegularCameraDeclaration.begin(),
-                        kSurfaceAnchoredRegularCameraDeclaration.end(),
-                        words.begin() + *regularCameraDeclarationPosition);
-                    words[*regularCompressedPosition + 5] = 32;
-                    words[*regularCompressedPosition + 13] = 33;
-                    words[*regularCompressedPosition + 21] = 34;
-                    words[*regularCompressedPosition + 29] = 35;
+                    if (mode == CompositePatchMode::rawCubemapIsolation ||
+                        mode ==
+                            CompositePatchMode::rawStockCubemapIsolation) {
+                        words.erase(
+                            words.begin() + *outputPosition,
+                            words.begin() + *outputPosition +
+                                kStockFinalCompositeOutput.size());
+                        words.insert(
+                            words.begin() + *outputPosition,
+                            kRawCubemapFinalOutput.begin(),
+                            kRawCubemapFinalOutput.end());
+                        words.erase(
+                            words.begin() + *blendPosition,
+                            words.begin() + *blendPosition +
+                                kStockSslrAlphaBlend.size());
+                    }
+                    if (mode !=
+                        CompositePatchMode::rawStockCubemapIsolation) {
+                        words.insert(
+                            words.begin() + *regularReconstructionPosition +
+                                kStockRegularPositionReconstruction.size(),
+                            kRegularSurfaceAnchorCorrection.begin(),
+                            kRegularSurfaceAnchorCorrection.end());
+                        words.insert(
+                            words.begin() + *regularReconstructionPosition,
+                            kRegularSurfaceRaySetup.begin(),
+                            kRegularSurfaceRaySetup.end());
+                        std::copy(
+                            kSurfaceAnchoredRegularCameraDeclaration.begin(),
+                            kSurfaceAnchoredRegularCameraDeclaration.end(),
+                            words.begin() + *regularCameraDeclarationPosition);
+                        words[*regularCompressedPosition + 5] = 32;
+                        words[*regularCompressedPosition + 13] = 33;
+                        words[*regularCompressedPosition + 21] = 34;
+                        words[*regularCompressedPosition + 29] = 35;
+                    }
                 }
             } else {
                 if (mode == CompositePatchMode::rawSslrIsolation) {
@@ -742,19 +794,44 @@ namespace gpfix::fixes
                         kConditionalRawSslrFinalOutput.begin(),
                         kConditionalRawSslrFinalOutput.end());
                 } else {
-                    words.insert(
-                        words.begin() + *conditionalReconstructionPosition +
-                            kStockConditionalPositionReconstruction.size(),
-                        kConditionalSurfaceAnchorCorrection.begin(),
-                        kConditionalSurfaceAnchorCorrection.end());
-                    words.insert(
-                        words.begin() + *conditionalReconstructionPosition,
-                        kConditionalSurfaceRaySetup.begin(),
-                        kConditionalSurfaceRaySetup.end());
-                    words[*conditionalCompressedPosition + 5] = 32;
-                    words[*conditionalCompressedPosition + 13] = 33;
-                    words[*conditionalCompressedPosition + 21] = 34;
-                    words[*conditionalCompressedPosition + 29] = 35;
+                    if (mode == CompositePatchMode::rawCubemapIsolation ||
+                        mode ==
+                            CompositePatchMode::rawStockCubemapIsolation) {
+                        words.erase(
+                            words.begin() + *conditionalOutputPosition,
+                            words.begin() + *conditionalOutputPosition +
+                                kStockConditionalFinalOutput.size());
+                        words.insert(
+                            words.begin() + *conditionalOutputPosition,
+                            kConditionalRawCubemapFinalOutput.begin(),
+                            kConditionalRawCubemapFinalOutput.end());
+                        words.erase(
+                            words.begin() + *conditionalSamplePosition,
+                            words.begin() + *conditionalSamplePosition +
+                                kConditionalSslrSample.size());
+                        words.insert(
+                            words.begin() + *conditionalSamplePosition,
+                            kConditionalCubemapStage.begin(),
+                            kConditionalCubemapStage.end());
+                    }
+                    if (mode !=
+                        CompositePatchMode::rawStockCubemapIsolation) {
+                        words.insert(
+                            words.begin() +
+                                *conditionalReconstructionPosition +
+                                kStockConditionalPositionReconstruction.size(),
+                            kConditionalSurfaceAnchorCorrection.begin(),
+                            kConditionalSurfaceAnchorCorrection.end());
+                        words.insert(
+                            words.begin() +
+                                *conditionalReconstructionPosition,
+                            kConditionalSurfaceRaySetup.begin(),
+                            kConditionalSurfaceRaySetup.end());
+                        words[*conditionalCompressedPosition + 5] = 32;
+                        words[*conditionalCompressedPosition + 13] = 33;
+                        words[*conditionalCompressedPosition + 21] = 34;
+                        words[*conditionalCompressedPosition + 29] = 35;
+                    }
                 }
             }
             if (words.size() >
@@ -863,5 +940,25 @@ namespace gpfix::fixes
             stockBytecode,
             patchedBytecode,
             CompositePatchMode::rawSslrIsolation);
+    }
+
+    bool patchStockReflectionCompositeRawCubemap(
+        std::span<const std::byte> stockBytecode,
+        std::vector<std::byte>& patchedBytecode) noexcept
+    {
+        return patchStockReflectionComposite(
+            stockBytecode,
+            patchedBytecode,
+            CompositePatchMode::rawCubemapIsolation);
+    }
+
+    bool patchStockReflectionCompositeRawStockCubemap(
+        std::span<const std::byte> stockBytecode,
+        std::vector<std::byte>& patchedBytecode) noexcept
+    {
+        return patchStockReflectionComposite(
+            stockBytecode,
+            patchedBytecode,
+            CompositePatchMode::rawStockCubemapIsolation);
     }
 }

@@ -17,4 +17,16 @@ namespace gpfix::fixes
     [[nodiscard]] bool patchStockReflectionCompositeRawSslr(
         std::span<const std::byte> stockBytecode,
         std::vector<std::byte>& patchedBytecode) noexcept;
+
+    // Write the corrected surface-anchored cubemap directly. SSLR blending
+    // and final material modulation do not affect this diagnostic output.
+    [[nodiscard]] bool patchStockReflectionCompositeRawCubemap(
+        std::span<const std::byte> stockBytecode,
+        std::vector<std::byte>& patchedBytecode) noexcept;
+
+    // Write the uncorrected stock cubemap directly. This is the vanilla side
+    // of the live cubemap stereo-correction A/B.
+    [[nodiscard]] bool patchStockReflectionCompositeRawStockCubemap(
+        std::span<const std::byte> stockBytecode,
+        std::vector<std::byte>& patchedBytecode) noexcept;
 }

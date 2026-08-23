@@ -24,9 +24,14 @@ namespace
         require(parsed.policy->lensFlare);
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
+        require(parsed.policy->saoStereoFix);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
+        require(parsed.policy->sslrWorldRadiance);
+        require(parsed.policy->cubemapStereoFix);
         require(parsed.policy->rawReflectionWorld);
+        require(!parsed.policy->rawCubemapWorld);
+        require(parsed.policy->focusShadowResourceFix);
         require(parsed.policy->waterReflectionStereoFix);
         require(!parsed.policy->waterReflectionRayDiagnostic);
     }
@@ -39,9 +44,14 @@ namespace
         require(parsed.policy->sao);
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
+        require(parsed.policy->saoStereoFix);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
+        require(parsed.policy->sslrWorldRadiance);
+        require(parsed.policy->cubemapStereoFix);
         require(parsed.policy->rawReflectionWorld);
+        require(!parsed.policy->rawCubemapWorld);
+        require(parsed.policy->focusShadowResourceFix);
         require(parsed.policy->waterReflectionStereoFix);
         require(!parsed.policy->waterReflectionRayDiagnostic);
     }
@@ -59,11 +69,19 @@ bLensFlareVr=YES
 bVrAllowFocusShadows=true
 [DISPLAY]
 bUseSunbeams=0
+[SAO]
+bEnableStereoFix=off
 [WorldCamera]
 bExtendedFarPlane=off
 [SSLR]
 bEnableFullFix=off
+bEnableWorldRadiance=no
 bRawReflectionWorld=no
+bRawCubemapWorld=yes
+[Cubemaps]
+bEnableStereoFix=false
+[FocusShadows]
+bEnableResourceFix=0
 [Water]
 bEnableStereoFix=false
 bShowRayDirection=true
@@ -78,9 +96,14 @@ bShowRayDirection=true
         require(parsed.policy->lensFlare);
         require(parsed.policy->focusShadows);
         require(!parsed.policy->sunbeams);
+        require(!parsed.policy->saoStereoFix);
         require(!parsed.policy->extendedWorldFarPlane);
         require(!parsed.policy->sslrFullFix);
+        require(!parsed.policy->sslrWorldRadiance);
+        require(!parsed.policy->cubemapStereoFix);
         require(!parsed.policy->rawReflectionWorld);
+        require(parsed.policy->rawCubemapWorld);
+        require(!parsed.policy->focusShadowResourceFix);
         require(!parsed.policy->waterReflectionStereoFix);
         require(parsed.policy->waterReflectionRayDiagnostic);
     }
@@ -108,6 +131,23 @@ bShowRayDirection=true
         const auto unknownSslr = gpfix::config::parseVisualFeaturePolicy(
             "[SSLR]\nbUnknownReflectionMode=1\n");
         require(!unknownSslr.policy.has_value());
+
+        const auto unknownSao = gpfix::config::parseVisualFeaturePolicy(
+            "[SAO]\nbEnableHbao=1\n");
+        require(!unknownSao.policy.has_value());
+
+        const auto unknownCubemap = gpfix::config::parseVisualFeaturePolicy(
+            "[Cubemaps]\nbUnknownFix=1\n");
+        require(!unknownCubemap.policy.has_value());
+
+        const auto unknownFocus = gpfix::config::parseVisualFeaturePolicy(
+            "[FocusShadows]\nbUnknownFix=1\n");
+        require(!unknownFocus.policy.has_value());
+
+        const auto ambiguousSslr = gpfix::config::parseVisualFeaturePolicy(
+            "[SSLR]\nbRawReflectionWorld=1\nbRawCubemapWorld=1\n");
+        require(!ambiguousSslr.policy.has_value());
+        require(!ambiguousSslr.diagnostic.empty());
 
         const auto unknownWater = gpfix::config::parseVisualFeaturePolicy(
             "[Water]\nbReplaceNativeReflection=1\n");
