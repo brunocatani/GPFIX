@@ -167,6 +167,8 @@ namespace gpfix::config
                         destination = &policy.saoStereoFix;
                     } else if (key == "busehbao") {
                         destination = &policy.saoHbao;
+                    } else if (key == "busegtao") {
+                        destination = &policy.saoGtao;
                     }
                 } else if (section == "worldcamera" &&
                            key == "bextendedfarplane") {
@@ -212,6 +214,12 @@ namespace gpfix::config
                         "SSLR.bRawReflectionWorld and SSLR.bRawCubemapWorld cannot both be enabled",
                 };
             }
+            if (policy.saoHbao && policy.saoGtao) {
+                return {
+                    .diagnostic =
+                        "SAO.bUseHBAO and SAO.bUseGTAO cannot both be enabled",
+                };
+            }
 
             return { .policy = policy };
         } catch (const std::exception& error) {
@@ -246,6 +254,9 @@ bEnableStereoFix=1
 # With the stereo fix enabled: 1 uses 8x4 horizon-based AO; 0 uses corrected
 # Bethesda SAO. HBAO creation failure falls back to corrected SAO.
 bUseHBAO=0
+# With the stereo fix enabled: 1 uses AO-only 3x6 visibility-bitmask GTAO.
+# bUseHBAO and bUseGTAO are mutually exclusive.
+bUseGTAO=0
 
 [WorldCamera]
 # Extends only the verified main-world camera from the stock ~50000-unit

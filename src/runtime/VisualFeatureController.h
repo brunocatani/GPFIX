@@ -14,6 +14,7 @@ namespace gpfix::runtime
     [[nodiscard]] bool startVisualFeatureController() noexcept;
     [[nodiscard]] bool saoStereoFixEnabled() noexcept;
     [[nodiscard]] bool saoHbaoEnabled() noexcept;
+    [[nodiscard]] bool saoGtaoEnabled() noexcept;
     [[nodiscard]] bool extendedWorldFarPlaneEnabled() noexcept;
     [[nodiscard]] bool sslrFullFixEnabled() noexcept;
     [[nodiscard]] bool sslrWorldRadianceEnabled() noexcept;

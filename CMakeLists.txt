@@ -94,6 +94,9 @@ set(WATER_REFLECTION_RESOURCES_SOURCE
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(HBAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/HbaoRawAOCS.hlsl")
+set(GTAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/GtaoRawAOCS.hlsl")
+set(GTAO_NOTICE_FILE
+  "${ROOT_DIR}/licenses/GTAO_THIRD_PARTY_NOTICES.txt")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
 set(SSLR_PREPASS_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrPrepassPS.hlsl")
 set(SSLR_RAYTRACE_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrRaytracePS.hlsl")
@@ -114,6 +117,10 @@ set(HBAO_RAW_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_hbao_raw_ao_cs.dxbc")
 set(HBAO_RAW_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_hbao_raw_ao_cs.h")
+set(GTAO_RAW_SHADER_BINARY
+  "${GENERATED_SHADER_DIR}/gpfix_gtao_raw_ao_cs.dxbc")
+set(GTAO_RAW_SHADER_HEADER
+  "${GENERATED_SHADER_DIR}/gpfix_gtao_raw_ao_cs.h")
 set(SSLR_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sslr_blur_h_vs.dxbc")
 set(SSLR_BLUR_SHADER_HEADER
@@ -215,6 +222,28 @@ add_custom_command(
     "${HBAO_RAW_SHADER_SOURCE}"
     "${ROOT_DIR}/cmake/VerifyHbaoRawAoShader.cmake"
   COMMENT "Compiling and verifying stereo horizon-based AO"
+  VERBATIM)
+
+add_custom_command(
+  OUTPUT "${GTAO_RAW_SHADER_BINARY}" "${GTAO_RAW_SHADER_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+  COMMAND "${FXC_EXECUTABLE}"
+    /nologo /T cs_5_0 /E main /O3 /Ges
+    "/Fo${GTAO_RAW_SHADER_BINARY}"
+    "/Fh${GTAO_RAW_SHADER_HEADER}"
+    /Vngpfix_gtao_raw_ao_cs
+    "${GTAO_RAW_SHADER_SOURCE}"
+  COMMAND "${CMAKE_COMMAND}"
+    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
+    "-DSHADER_BINARY=${GTAO_RAW_SHADER_BINARY}"
+    "-DSHADER_SOURCE=${GTAO_RAW_SHADER_SOURCE}"
+    "-DNOTICE_FILE=${GTAO_NOTICE_FILE}"
+    -P "${ROOT_DIR}/cmake/VerifyGtaoRawAoShader.cmake"
+  DEPENDS
+    "${GTAO_RAW_SHADER_SOURCE}"
+    "${GTAO_NOTICE_FILE}"
+    "${ROOT_DIR}/cmake/VerifyGtaoRawAoShader.cmake"
+  COMMENT "Compiling and verifying AO-only stereo GTAO"
   VERBATIM)
 
 add_custom_command(
@@ -455,6 +484,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SAO_RAW_SHADER_SOURCE}"
   "${HBAO_RAW_SHADER_SOURCE}"
   "${ROOT_DIR}/cmake/VerifyHbaoRawAoShader.cmake"
+  "${GTAO_RAW_SHADER_SOURCE}"
+  "${GTAO_NOTICE_FILE}"
+  "${ROOT_DIR}/cmake/VerifyGtaoRawAoShader.cmake"
   "${SSLR_BLUR_SHADER_SOURCE}"
   "${SSLR_PREPASS_SHADER_SOURCE}"
   "${SSLR_RAYTRACE_SHADER_SOURCE}"
@@ -621,6 +653,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SAO_BLUR_SHADER_HEADER}"
   "${SAO_RAW_SHADER_HEADER}"
   "${HBAO_RAW_SHADER_HEADER}"
+  "${GTAO_RAW_SHADER_HEADER}"
+  "${GTAO_NOTICE_FILE}"
   "${SSLR_BLUR_SHADER_HEADER}"
   "${SSLR_PREPASS_SHADER_HEADER}"
   "${SSLR_RAYTRACE_SHADER_HEADER}"
@@ -677,6 +711,9 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy
     "$<TARGET_PDB_FILE:${PROJECT_NAME}>"
     "${ROOT_DIR}/package/F4SE/Plugins/"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${GTAO_NOTICE_FILE}"
+    "${ROOT_DIR}/package/F4SE/Plugins/GPFIX_GTAO_THIRD_PARTY_NOTICES.txt"
   COMMENT "Staging GPFIX in the local package")
 
 option(POST_BUILD_COPY_PLUGIN "Copy GPFIX to a mod root." OFF)
@@ -697,6 +734,9 @@ if(POST_BUILD_COPY_PLUGIN)
       COMMAND "${CMAKE_COMMAND}" -E copy
         "$<TARGET_PDB_FILE:${PROJECT_NAME}>"
         "${copy_path}/F4SE/Plugins/"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${GTAO_NOTICE_FILE}"
+        "${copy_path}/F4SE/Plugins/GPFIX_GTAO_THIRD_PARTY_NOTICES.txt"
       COMMENT "Deploying GPFIX to '${copy_path}'")
   endforeach()
 endif()

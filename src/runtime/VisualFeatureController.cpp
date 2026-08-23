@@ -27,6 +27,7 @@ namespace gpfix::runtime
         constexpr std::uintptr_t kSaoEffectVtableRva = 0x030B8FD8;
         std::atomic_bool saoStereoFix{ true };
         std::atomic_bool saoHbao{};
+        std::atomic_bool saoGtao{};
         std::atomic_bool extendedWorldFarPlane{ true };
         std::atomic_bool sslrFullFix{ true };
         std::atomic_bool sslrWorldRadiance{ true };
@@ -411,7 +412,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoStereoFix={}, saoHbao={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoStereoFix={}, saoHbao={}, saoGtao={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -422,6 +423,7 @@ namespace gpfix::runtime
                             activePolicy_.sunbeams,
                             activePolicy_.saoStereoFix,
                             activePolicy_.saoHbao,
+                            activePolicy_.saoGtao,
                             activePolicy_.extendedWorldFarPlane,
                             activePolicy_.sslrFullFix,
                             activePolicy_.sslrWorldRadiance,
@@ -640,6 +642,9 @@ namespace gpfix::runtime
                 saoHbao.store(
                     policy.saoHbao,
                     std::memory_order_release);
+                saoGtao.store(
+                    policy.saoGtao,
+                    std::memory_order_release);
                 extendedWorldFarPlane.store(
                     policy.extendedWorldFarPlane,
                     std::memory_order_release);
@@ -764,6 +769,11 @@ namespace gpfix::runtime
     bool saoHbaoEnabled() noexcept
     {
         return saoHbao.load(std::memory_order_acquire);
+    }
+
+    bool saoGtaoEnabled() noexcept
+    {
+        return saoGtao.load(std::memory_order_acquire);
     }
 
     bool extendedWorldFarPlaneEnabled() noexcept

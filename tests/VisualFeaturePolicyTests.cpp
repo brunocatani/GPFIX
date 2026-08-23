@@ -26,6 +26,7 @@ namespace
         require(parsed.policy->sunbeams);
         require(parsed.policy->saoStereoFix);
         require(!parsed.policy->saoHbao);
+        require(!parsed.policy->saoGtao);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->sslrWorldRadiance);
@@ -47,6 +48,7 @@ namespace
         require(parsed.policy->sunbeams);
         require(parsed.policy->saoStereoFix);
         require(!parsed.policy->saoHbao);
+        require(!parsed.policy->saoGtao);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->sslrWorldRadiance);
@@ -74,6 +76,7 @@ bUseSunbeams=0
 [SAO]
 bEnableStereoFix=off
 bUseHBAO=on
+bUseGTAO=off
 [WorldCamera]
 bExtendedFarPlane=off
 [SSLR]
@@ -101,6 +104,7 @@ bShowRayDirection=true
         require(!parsed.policy->sunbeams);
         require(!parsed.policy->saoStereoFix);
         require(parsed.policy->saoHbao);
+        require(!parsed.policy->saoGtao);
         require(!parsed.policy->extendedWorldFarPlane);
         require(!parsed.policy->sslrFullFix);
         require(!parsed.policy->sslrWorldRadiance);
@@ -140,6 +144,11 @@ bShowRayDirection=true
             "[SAO]\nbEnableHbao=1\n");
         require(!unknownSao.policy.has_value());
 
+        const auto ambiguousAo = gpfix::config::parseVisualFeaturePolicy(
+            "[SAO]\nbUseHBAO=1\nbUseGTAO=1\n");
+        require(!ambiguousAo.policy.has_value());
+        require(!ambiguousAo.diagnostic.empty());
+
         const auto unknownCubemap = gpfix::config::parseVisualFeaturePolicy(
             "[Cubemaps]\nbUnknownFix=1\n");
         require(!unknownCubemap.policy.has_value());
@@ -158,6 +167,16 @@ bShowRayDirection=true
         require(!unknownWater.policy.has_value());
     }
 
+    void testGtaoModeParsesIndependently()
+    {
+        const auto parsed = gpfix::config::parseVisualFeaturePolicy(
+            "[SAO]\nbEnableStereoFix=1\nbUseHBAO=0\nbUseGTAO=1\n");
+        require(parsed.policy.has_value());
+        require(parsed.policy->saoStereoFix);
+        require(!parsed.policy->saoHbao);
+        require(parsed.policy->saoGtao);
+    }
+
     void testUnrelatedSectionsRemainForwardCompatible()
     {
         const auto parsed = gpfix::config::parseVisualFeaturePolicy(
@@ -173,6 +192,7 @@ int main()
     testTemplateRoundTrips();
     testManagedValuesAreCaseInsensitiveAndLiveSwitchable();
     testInvalidOrAmbiguousSaveIsRejectedTransactionally();
+    testGtaoModeParsesIndependently();
     testUnrelatedSectionsRemainForwardCompatible();
     return 0;
 }

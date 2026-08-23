@@ -66,4 +66,8 @@ namespace gpfix::fixes
     [[nodiscard]] ShaderBytecodeSelection selectHbaoComputeShader(
         const void* bytecode,
         std::size_t bytecodeLength) noexcept;
+
+    [[nodiscard]] ShaderBytecodeSelection selectGtaoComputeShader(
+        const void* bytecode,
+        std::size_t bytecodeLength) noexcept;
 }

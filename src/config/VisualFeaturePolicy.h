@@ -18,6 +18,7 @@ namespace gpfix::config
         bool sunbeams{ true };
         bool saoStereoFix{ true };
         bool saoHbao{};
+        bool saoGtao{};
         bool extendedWorldFarPlane{ true };
         bool sslrFullFix{ true };
         bool sslrWorldRadiance{ true };

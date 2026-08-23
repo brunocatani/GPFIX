@@ -166,6 +166,7 @@ namespace gpfix::render
         std::atomic_uint64_t saoBlurReplacementAccepted{};
         std::atomic_uint64_t saoBlurStockFallbacks{};
         std::atomic_bool hbaoShaderFallbackReported{};
+        std::atomic_bool gtaoShaderFallbackReported{};
         std::atomic_uint64_t sslrBlurVertexReplacementAttempts{};
         std::atomic_uint64_t sslrBlurVertexReplacementAccepted{};
         std::atomic_uint64_t sslrBlurVertexStockFallbacks{};
@@ -278,6 +279,7 @@ namespace gpfix::render
         {
             correctedSao,
             hbao,
+            gtao,
             stock,
         };
 
@@ -307,7 +309,7 @@ namespace gpfix::render
             closeWaterReflectionVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
             farWaterReflectionVariants;
-        ShaderVariantRegistry<ID3D11ComputeShader, 3, 16>
+        ShaderVariantRegistry<ID3D11ComputeShader, 4, 16>
             saoComputeVariants;
 
         struct FunctionRange
@@ -1501,6 +1503,9 @@ namespace gpfix::render
             const auto hbaoSelection = fixes::selectHbaoComputeShader(
                 bytecode,
                 bytecodeLength);
+            const auto gtaoSelection = fixes::selectGtaoComputeShader(
+                bytecode,
+                bytecodeLength);
             const auto replacementCounters =
                 saoReplacementCounters(selection.replacement);
             if (replacementCounters.attempts) {
@@ -1518,6 +1523,7 @@ namespace gpfix::render
             if (selection.replaced()) {
                 if (SUCCEEDED(result) && shader && *shader) {
                     ID3D11ComputeShader* hbaoShader{};
+                    ID3D11ComputeShader* gtaoShader{};
                     ID3D11ComputeShader* stockShader{};
                     const auto hbaoResult = hbaoSelection.replaced() ?
                         originalCreateComputeShader(
@@ -1538,6 +1544,25 @@ namespace gpfix::render
                                 "HBAO compute shader creation failed; the HBAO hot mode will use corrected SAO for this runtime.");
                         }
                     }
+                    const auto gtaoResult = gtaoSelection.replaced() ?
+                        originalCreateComputeShader(
+                            device,
+                            gtaoSelection.data,
+                            gtaoSelection.size,
+                            linkage,
+                            &gtaoShader) : E_FAIL;
+                    const auto gtaoReady =
+                        SUCCEEDED(gtaoResult) && gtaoShader;
+                    if (!gtaoReady) {
+                        gtaoShader = *shader;
+                        gtaoShader->AddRef();
+                        if (!gtaoShaderFallbackReported.exchange(
+                                true,
+                                std::memory_order_acq_rel)) {
+                            logging::critical(
+                                "GTAO compute shader creation failed; the GTAO hot mode will use corrected SAO for this runtime.");
+                        }
+                    }
                     const auto stockResult = originalCreateComputeShader(
                         device,
                         bytecode,
@@ -1548,7 +1573,8 @@ namespace gpfix::render
                         SUCCEEDED(stockResult) && stockShader &&
                         saoComputeVariants.publish(
                             *shader,
-                            { *shader, hbaoShader, stockShader });
+                            { *shader, hbaoShader, gtaoShader,
+                                stockShader });
                     if (variantsPublished) {
                         replacementCounters.accepted->fetch_add(
                             1, std::memory_order_relaxed);
@@ -1563,6 +1589,13 @@ namespace gpfix::render
                                 diagnostics::ShaderStage::compute,
                                 hbaoSelection.data,
                                 hbaoSelection.size);
+                        }
+                        if (gtaoReady) {
+                            (void)shaderCatalog.registerShader(
+                                gtaoShader,
+                                diagnostics::ShaderStage::compute,
+                                gtaoSelection.data,
+                                gtaoSelection.size);
                         }
                     } else {
                         replacementCounters.fallbacks->fetch_add(
@@ -1583,6 +1616,9 @@ namespace gpfix::render
                     }
                     if (hbaoShader) {
                         hbaoShader->Release();
+                    }
+                    if (gtaoShader) {
+                        gtaoShader->Release();
                     }
                 } else {
                     replacementCounters.fallbacks->fetch_add(
@@ -1694,8 +1730,10 @@ namespace gpfix::render
         {
             const auto variant = !runtime::saoStereoFixEnabled() ?
                 SaoVariant::stock :
-                (runtime::saoHbaoEnabled() ?
-                    SaoVariant::hbao : SaoVariant::correctedSao);
+                (runtime::saoGtaoEnabled() ?
+                    SaoVariant::gtao :
+                    (runtime::saoHbaoEnabled() ?
+                        SaoVariant::hbao : SaoVariant::correctedSao));
             auto* const selected = saoComputeVariants.select(
                 shader,
                 static_cast<std::size_t>(variant));
