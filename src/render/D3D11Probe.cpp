@@ -5,6 +5,7 @@
 #include "diagnostics/FocusShadowCapture.h"
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/FocusShadowResourceFix.h"
+#include "fixes/GtaoPipeline.h"
 #include "fixes/ReflectionCompositeFix.h"
 #include "fixes/SaoFix.h"
 #include "fixes/SslrFix.h"
@@ -88,6 +89,15 @@ namespace gpfix::render
             ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
         using DispatchFunction = void(STDMETHODCALLTYPE*)(
             ID3D11DeviceContext*, UINT, UINT, UINT);
+        using MapFunction = HRESULT(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*,
+            ID3D11Resource*,
+            UINT,
+            D3D11_MAP,
+            UINT,
+            D3D11_MAPPED_SUBRESOURCE*);
+        using UnmapFunction = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*, ID3D11Resource*, UINT);
         using OMSetRenderTargetsFunction = void(STDMETHODCALLTYPE*)(
             ID3D11DeviceContext*,
             UINT,
@@ -113,6 +123,8 @@ namespace gpfix::render
         constexpr std::size_t kVSSetShaderVtableIndex = 11;
         constexpr std::size_t kDrawIndexedVtableIndex = 12;
         constexpr std::size_t kDrawVtableIndex = 13;
+        constexpr std::size_t kMapVtableIndex = 14;
+        constexpr std::size_t kUnmapVtableIndex = 15;
         constexpr std::size_t kDrawIndexedInstancedVtableIndex = 20;
         constexpr std::size_t kDrawInstancedVtableIndex = 21;
         constexpr std::size_t kOMSetRenderTargetsVtableIndex = 33;
@@ -151,6 +163,8 @@ namespace gpfix::render
         DrawIndexedInstancedFunction originalDrawIndexedInstanced{};
         DrawInstancedFunction originalDrawInstanced{};
         DispatchFunction originalDispatch{};
+        MapFunction originalMap{};
+        UnmapFunction originalUnmap{};
         OMSetRenderTargetsFunction originalOMSetRenderTargets{};
         OMSetRenderTargetsAndUnorderedAccessViewsFunction
             originalOMSetRenderTargetsAndUnorderedAccessViews{};
@@ -166,7 +180,6 @@ namespace gpfix::render
         std::atomic_uint64_t saoBlurReplacementAccepted{};
         std::atomic_uint64_t saoBlurStockFallbacks{};
         std::atomic_bool hbaoShaderFallbackReported{};
-        std::atomic_bool gtaoShaderFallbackReported{};
         std::atomic_uint64_t sslrBlurVertexReplacementAttempts{};
         std::atomic_uint64_t sslrBlurVertexReplacementAccepted{};
         std::atomic_uint64_t sslrBlurVertexStockFallbacks{};
@@ -185,10 +198,12 @@ namespace gpfix::render
         std::atomic_bool focusShadowCaptureReported{};
         void** deviceCreationImportCell{};
         void* deviceCreationImportReplacement{};
-        std::array<MethodDetour, 13> methodDetours{};
+        std::array<MethodDetour, 15> methodDetours{};
         thread_local diagnostics::ShaderRecord* activePixelShader{};
         thread_local diagnostics::ShaderRecord* activeComputeShader{};
         thread_local bool activeCorrectedFarWater{};
+        thread_local bool activeStandaloneGtao{};
+        thread_local bool executingPrivateGtao{};
 
         template <class Shader, std::size_t VariantCount,
             std::size_t Capacity>
@@ -279,7 +294,6 @@ namespace gpfix::render
         {
             correctedSao,
             hbao,
-            gtao,
             stock,
         };
 
@@ -309,8 +323,10 @@ namespace gpfix::render
             closeWaterReflectionVariants;
         ShaderVariantRegistry<ID3D11PixelShader, 3, 16>
             farWaterReflectionVariants;
-        ShaderVariantRegistry<ID3D11ComputeShader, 4, 16>
+        ShaderVariantRegistry<ID3D11ComputeShader, 3, 16>
             saoComputeVariants;
+        ShaderVariantRegistry<ID3D11ComputeShader, 1, 16>
+            saoRawAoOwners;
 
         struct FunctionRange
         {
@@ -1503,9 +1519,6 @@ namespace gpfix::render
             const auto hbaoSelection = fixes::selectHbaoComputeShader(
                 bytecode,
                 bytecodeLength);
-            const auto gtaoSelection = fixes::selectGtaoComputeShader(
-                bytecode,
-                bytecodeLength);
             const auto replacementCounters =
                 saoReplacementCounters(selection.replacement);
             if (replacementCounters.attempts) {
@@ -1523,7 +1536,6 @@ namespace gpfix::render
             if (selection.replaced()) {
                 if (SUCCEEDED(result) && shader && *shader) {
                     ID3D11ComputeShader* hbaoShader{};
-                    ID3D11ComputeShader* gtaoShader{};
                     ID3D11ComputeShader* stockShader{};
                     const auto hbaoResult = hbaoSelection.replaced() ?
                         originalCreateComputeShader(
@@ -1544,25 +1556,6 @@ namespace gpfix::render
                                 "HBAO compute shader creation failed; the HBAO hot mode will use corrected SAO for this runtime.");
                         }
                     }
-                    const auto gtaoResult = gtaoSelection.replaced() ?
-                        originalCreateComputeShader(
-                            device,
-                            gtaoSelection.data,
-                            gtaoSelection.size,
-                            linkage,
-                            &gtaoShader) : E_FAIL;
-                    const auto gtaoReady =
-                        SUCCEEDED(gtaoResult) && gtaoShader;
-                    if (!gtaoReady) {
-                        gtaoShader = *shader;
-                        gtaoShader->AddRef();
-                        if (!gtaoShaderFallbackReported.exchange(
-                                true,
-                                std::memory_order_acq_rel)) {
-                            logging::critical(
-                                "GTAO compute shader creation failed; the GTAO hot mode will use corrected SAO for this runtime.");
-                        }
-                    }
                     const auto stockResult = originalCreateComputeShader(
                         device,
                         bytecode,
@@ -1573,9 +1566,14 @@ namespace gpfix::render
                         SUCCEEDED(stockResult) && stockShader &&
                         saoComputeVariants.publish(
                             *shader,
-                            { *shader, hbaoShader, gtaoShader,
-                                stockShader });
+                            { *shader, hbaoShader, stockShader });
                     if (variantsPublished) {
+                        if (selection.replacement ==
+                            fixes::SaoShaderReplacement::rawAo) {
+                            (void)saoRawAoOwners.publish(
+                                *shader,
+                                { *shader });
+                        }
                         replacementCounters.accepted->fetch_add(
                             1, std::memory_order_relaxed);
                         (void)shaderCatalog.registerShader(
@@ -1589,13 +1587,6 @@ namespace gpfix::render
                                 diagnostics::ShaderStage::compute,
                                 hbaoSelection.data,
                                 hbaoSelection.size);
-                        }
-                        if (gtaoReady) {
-                            (void)shaderCatalog.registerShader(
-                                gtaoShader,
-                                diagnostics::ShaderStage::compute,
-                                gtaoSelection.data,
-                                gtaoSelection.size);
                         }
                     } else {
                         replacementCounters.fallbacks->fetch_add(
@@ -1616,9 +1607,6 @@ namespace gpfix::render
                     }
                     if (hbaoShader) {
                         hbaoShader->Release();
-                    }
-                    if (gtaoShader) {
-                        gtaoShader->Release();
                     }
                 } else {
                     replacementCounters.fallbacks->fetch_add(
@@ -1720,6 +1708,9 @@ namespace gpfix::render
             if (originalPSSetShader) {
                 originalPSSetShader(context, selected, instances, count);
             }
+            if (activeSslrRaytracePixel()) {
+                fixes::observeGtaoCameraBinding(context);
+            }
         }
 
         void STDMETHODCALLTYPE hookCSSetShader(
@@ -1728,12 +1719,15 @@ namespace gpfix::render
             ID3D11ClassInstance* const* instances,
             UINT count) noexcept
         {
+            const auto rawAoOwner = saoRawAoOwners.contains(shader);
+            activeStandaloneGtao = rawAoOwner &&
+                runtime::saoStereoFixEnabled() &&
+                runtime::saoGtaoEnabled();
             const auto variant = !runtime::saoStereoFixEnabled() ?
                 SaoVariant::stock :
-                (runtime::saoGtaoEnabled() ?
-                    SaoVariant::gtao :
-                    (runtime::saoHbaoEnabled() ?
-                        SaoVariant::hbao : SaoVariant::correctedSao));
+                (runtime::saoHbaoEnabled() &&
+                    !runtime::saoGtaoEnabled() ?
+                    SaoVariant::hbao : SaoVariant::correctedSao);
             auto* const selected = saoComputeVariants.select(
                 shader,
                 static_cast<std::size_t>(variant));
@@ -1894,9 +1888,63 @@ namespace gpfix::render
             UINT y,
             UINT z) noexcept
         {
+            if (executingPrivateGtao) {
+                if (originalDispatch) {
+                    originalDispatch(context, x, y, z);
+                }
+                return;
+            }
             recordComputeExecution(context, x, y, z);
+            if (activeStandaloneGtao) {
+                executingPrivateGtao = true;
+                const auto replaced = fixes::executeStandaloneGtao(
+                    context, x, y, z);
+                executingPrivateGtao = false;
+                if (replaced) {
+                    return;
+                }
+            }
             if (originalDispatch) {
                 originalDispatch(context, x, y, z);
+            }
+        }
+
+        HRESULT STDMETHODCALLTYPE hookMap(
+            ID3D11DeviceContext* context,
+            ID3D11Resource* resource,
+            UINT subresource,
+            D3D11_MAP mapType,
+            UINT mapFlags,
+            D3D11_MAPPED_SUBRESOURCE* mapped) noexcept
+        {
+            if (!originalMap) {
+                return E_UNEXPECTED;
+            }
+            const auto result = originalMap(
+                context,
+                resource,
+                subresource,
+                mapType,
+                mapFlags,
+                mapped);
+            if (SUCCEEDED(result) && mapped) {
+                fixes::observeGtaoMap(
+                    resource,
+                    subresource,
+                    mapType,
+                    *mapped);
+            }
+            return result;
+        }
+
+        void STDMETHODCALLTYPE hookUnmap(
+            ID3D11DeviceContext* context,
+            ID3D11Resource* resource,
+            UINT subresource) noexcept
+        {
+            fixes::observeGtaoUnmap(resource, subresource);
+            if (originalUnmap) {
+                originalUnmap(context, resource, subresource);
             }
         }
 
@@ -1952,7 +2000,7 @@ namespace gpfix::render
             return text ? text : "MH_UNKNOWN_STATUS";
         }
 
-        void rollbackDetours(std::array<MethodDetour, 13>& detours) noexcept
+        void rollbackDetours(std::array<MethodDetour, 15>& detours) noexcept
         {
             methodHooksInstalled.store(false, std::memory_order_release);
             for (auto& detour : detours) {
@@ -1975,6 +2023,10 @@ namespace gpfix::render
             originalDrawIndexedInstanced = nullptr;
             originalDrawInstanced = nullptr;
             originalDispatch = nullptr;
+            originalMap = nullptr;
+            originalUnmap = nullptr;
+            originalOMSetRenderTargets = nullptr;
+            originalOMSetRenderTargetsAndUnorderedAccessViews = nullptr;
         }
 
         [[nodiscard]] bool installMethodDetours(
@@ -2049,6 +2101,14 @@ namespace gpfix::render
                         kOMSetRenderTargetsAndUnorderedAccessViewsVtableIndex],
                     reinterpret_cast<void*>(
                         &hookOMSetRenderTargetsAndUnorderedAccessViews) },
+                MethodDetour{
+                    "Map",
+                    contextVtable[kMapVtableIndex],
+                    reinterpret_cast<void*>(&hookMap) },
+                MethodDetour{
+                    "Unmap",
+                    contextVtable[kUnmapVtableIndex],
+                    reinterpret_cast<void*>(&hookUnmap) },
             };
 
             auto& detours = methodDetours;
@@ -2129,6 +2189,10 @@ namespace gpfix::render
                 reinterpret_cast<
                     OMSetRenderTargetsAndUnorderedAccessViewsFunction>(
                     detours[12].trampoline);
+            originalMap =
+                reinterpret_cast<MapFunction>(detours[13].trampoline);
+            originalUnmap =
+                reinterpret_cast<UnmapFunction>(detours[14].trampoline);
             for (const auto& detour : detours) {
                 const auto status = MH_QueueEnableHook(detour.target);
                 if (status != MH_OK) {
@@ -2173,7 +2237,7 @@ namespace gpfix::render
             (void)fixes::initializeSslrWorldRadiance(device, context);
             methodHooksInstalled.store(true, std::memory_order_release);
             logging::info(
-                "Installed and ownership-verified thirteen-method D3D11 boundary; stock/fixed SAO and SSLR suites plus normal, raw SSLR, and raw cubemap presentations are armed for hot A/B.");
+                "Installed and ownership-verified fifteen-method D3D11 boundary; standalone GTAO camera capture, stock/fixed SAO, SSLR, and reflection hot A/B paths are armed.");
             logging::info(
                 "Reflection hot A/B follows GPFIX.ini: bEnableFullFix selects stock/fixed SSLR stages, Cubemaps.bEnableStereoFix selects stock/fixed cubemap direction, and the mutually exclusive raw-world flags select the diagnostic presentation.");
             return true;

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 4.2)
 
 set(NAME "GPFIX")
-set(VERSION 0.5.25)
+set(VERSION 0.6.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -49,6 +49,8 @@ set(VISUAL_CONTROLLER_SOURCE
 set(PROBE_SOURCE "${SOURCE_DIR}/render/D3D11Probe.cpp")
 set(CATALOG_SOURCE "${SOURCE_DIR}/diagnostics/ShaderCatalog.cpp")
 set(SAO_FIX_SOURCE "${SOURCE_DIR}/fixes/SaoFix.cpp")
+set(GTAO_PIPELINE_HEADER "${SOURCE_DIR}/fixes/GtaoPipeline.h")
+set(GTAO_PIPELINE_SOURCE "${SOURCE_DIR}/fixes/GtaoPipeline.cpp")
 set(SSLR_RAYTRACE_PATCH_SOURCE
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.cpp")
 set(SSLR_FIX_HEADER "${SOURCE_DIR}/fixes/SslrFix.h")
@@ -94,7 +96,8 @@ set(WATER_REFLECTION_RESOURCES_SOURCE
 set(SAO_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoBlurHCS.hlsl")
 set(SAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/SaoRawAOCS.hlsl")
 set(HBAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/HbaoRawAOCS.hlsl")
-set(GTAO_RAW_SHADER_SOURCE "${ROOT_DIR}/shaders/GtaoRawAOCS.hlsl")
+set(GTAO_PIPELINE_COMMON_SOURCE
+  "${ROOT_DIR}/shaders/GtaoPipelineCommon.hlsli")
 set(GTAO_NOTICE_FILE
   "${ROOT_DIR}/licenses/GTAO_THIRD_PARTY_NOTICES.txt")
 set(SSLR_BLUR_SHADER_SOURCE "${ROOT_DIR}/shaders/SslrBlurHVS.hlsl")
@@ -117,10 +120,6 @@ set(HBAO_RAW_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_hbao_raw_ao_cs.dxbc")
 set(HBAO_RAW_SHADER_HEADER
   "${GENERATED_SHADER_DIR}/gpfix_hbao_raw_ao_cs.h")
-set(GTAO_RAW_SHADER_BINARY
-  "${GENERATED_SHADER_DIR}/gpfix_gtao_raw_ao_cs.dxbc")
-set(GTAO_RAW_SHADER_HEADER
-  "${GENERATED_SHADER_DIR}/gpfix_gtao_raw_ao_cs.h")
 set(SSLR_BLUR_SHADER_BINARY
   "${GENERATED_SHADER_DIR}/gpfix_sslr_blur_h_vs.dxbc")
 set(SSLR_BLUR_SHADER_HEADER
@@ -163,6 +162,45 @@ find_program(FXC_EXECUTABLE
   HINTS
     "C:/Program Files (x86)/Windows Kits/10/bin/10.0.22621.0/x64"
   REQUIRED)
+
+function(gpfix_compile_gtao_shader target_name source_name symbol_name)
+  set(shader_source "${ROOT_DIR}/shaders/${source_name}")
+  set(shader_binary "${GENERATED_SHADER_DIR}/${symbol_name}.dxbc")
+  set(shader_header "${GENERATED_SHADER_DIR}/${symbol_name}.h")
+  add_custom_command(
+    OUTPUT "${shader_binary}" "${shader_header}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
+    COMMAND "${FXC_EXECUTABLE}"
+      /nologo /T cs_5_0 /E main /O3 /Ges
+      "/I${ROOT_DIR}/shaders"
+      "/Fo${shader_binary}"
+      "/Fh${shader_header}"
+      "/Vn${symbol_name}"
+      "${shader_source}"
+    DEPENDS
+      "${shader_source}"
+      "${GTAO_PIPELINE_COMMON_SOURCE}"
+      "${GTAO_NOTICE_FILE}"
+    COMMENT "Compiling standalone GTAO pass ${target_name}"
+    VERBATIM)
+  set("${target_name}_SOURCE" "${shader_source}" PARENT_SCOPE)
+  set("${target_name}_HEADER" "${shader_header}" PARENT_SCOPE)
+endfunction()
+
+gpfix_compile_gtao_shader(
+  GTAO_EVALUATE GtaoEvaluateCS.hlsl gpfix_gtao_evaluate_cs)
+gpfix_compile_gtao_shader(
+  GTAO_TEMPORAL GtaoTemporalCS.hlsl gpfix_gtao_temporal_cs)
+gpfix_compile_gtao_shader(
+  GTAO_DENOISE_H GtaoDenoiseHCS.hlsl gpfix_gtao_denoise_h_cs)
+gpfix_compile_gtao_shader(
+  GTAO_DENOISE_V GtaoDenoiseVCS.hlsl gpfix_gtao_denoise_v_cs)
+gpfix_compile_gtao_shader(
+  GTAO_DOWNSAMPLE GtaoDownsampleCS.hlsl gpfix_gtao_downsample_cs)
+gpfix_compile_gtao_shader(
+  GTAO_STEREO_SYNC GtaoStereoSyncCS.hlsl gpfix_gtao_stereo_sync_cs)
+gpfix_compile_gtao_shader(
+  GTAO_PACK GtaoPackCS.hlsl gpfix_gtao_pack_cs)
 
 add_custom_command(
   OUTPUT "${SAO_BLUR_SHADER_BINARY}" "${SAO_BLUR_SHADER_HEADER}"
@@ -222,28 +260,6 @@ add_custom_command(
     "${HBAO_RAW_SHADER_SOURCE}"
     "${ROOT_DIR}/cmake/VerifyHbaoRawAoShader.cmake"
   COMMENT "Compiling and verifying stereo horizon-based AO"
-  VERBATIM)
-
-add_custom_command(
-  OUTPUT "${GTAO_RAW_SHADER_BINARY}" "${GTAO_RAW_SHADER_HEADER}"
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${GENERATED_SHADER_DIR}"
-  COMMAND "${FXC_EXECUTABLE}"
-    /nologo /T cs_5_0 /E main /O3 /Ges
-    "/Fo${GTAO_RAW_SHADER_BINARY}"
-    "/Fh${GTAO_RAW_SHADER_HEADER}"
-    /Vngpfix_gtao_raw_ao_cs
-    "${GTAO_RAW_SHADER_SOURCE}"
-  COMMAND "${CMAKE_COMMAND}"
-    "-DFXC_EXECUTABLE=${FXC_EXECUTABLE}"
-    "-DSHADER_BINARY=${GTAO_RAW_SHADER_BINARY}"
-    "-DSHADER_SOURCE=${GTAO_RAW_SHADER_SOURCE}"
-    "-DNOTICE_FILE=${GTAO_NOTICE_FILE}"
-    -P "${ROOT_DIR}/cmake/VerifyGtaoRawAoShader.cmake"
-  DEPENDS
-    "${GTAO_RAW_SHADER_SOURCE}"
-    "${GTAO_NOTICE_FILE}"
-    "${ROOT_DIR}/cmake/VerifyGtaoRawAoShader.cmake"
-  COMMENT "Compiling and verifying AO-only stereo GTAO"
   VERBATIM)
 
 add_custom_command(
@@ -484,9 +500,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SAO_RAW_SHADER_SOURCE}"
   "${HBAO_RAW_SHADER_SOURCE}"
   "${ROOT_DIR}/cmake/VerifyHbaoRawAoShader.cmake"
-  "${GTAO_RAW_SHADER_SOURCE}"
+  "${GTAO_PIPELINE_HEADER}"
+  "${GTAO_PIPELINE_SOURCE}"
+  "${GTAO_PIPELINE_COMMON_SOURCE}"
+  "${GTAO_EVALUATE_SOURCE}"
+  "${GTAO_TEMPORAL_SOURCE}"
+  "${GTAO_DENOISE_H_SOURCE}"
+  "${GTAO_DENOISE_V_SOURCE}"
+  "${GTAO_DOWNSAMPLE_SOURCE}"
+  "${GTAO_STEREO_SYNC_SOURCE}"
+  "${GTAO_PACK_SOURCE}"
   "${GTAO_NOTICE_FILE}"
-  "${ROOT_DIR}/cmake/VerifyGtaoRawAoShader.cmake"
   "${SSLR_BLUR_SHADER_SOURCE}"
   "${SSLR_PREPASS_SHADER_SOURCE}"
   "${SSLR_RAYTRACE_SHADER_SOURCE}"
@@ -627,6 +651,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/diagnostics/ShaderCatalog.h"
   "${SAO_FIX_SOURCE}"
   "${SOURCE_DIR}/fixes/SaoFix.h"
+  "${GTAO_PIPELINE_SOURCE}"
+  "${GTAO_PIPELINE_HEADER}"
   "${REFLECTION_COMPOSITE_FIX_SOURCE}"
   "${REFLECTION_COMPOSITE_FIX_HEADER}"
   "${REFLECTION_COMPOSITE_PATCH_SOURCE}"
@@ -653,7 +679,13 @@ add_library(${PROJECT_NAME} SHARED
   "${SAO_BLUR_SHADER_HEADER}"
   "${SAO_RAW_SHADER_HEADER}"
   "${HBAO_RAW_SHADER_HEADER}"
-  "${GTAO_RAW_SHADER_HEADER}"
+  "${GTAO_EVALUATE_HEADER}"
+  "${GTAO_TEMPORAL_HEADER}"
+  "${GTAO_DENOISE_H_HEADER}"
+  "${GTAO_DENOISE_V_HEADER}"
+  "${GTAO_DOWNSAMPLE_HEADER}"
+  "${GTAO_STEREO_SYNC_HEADER}"
+  "${GTAO_PACK_HEADER}"
   "${GTAO_NOTICE_FILE}"
   "${SSLR_BLUR_SHADER_HEADER}"
   "${SSLR_PREPASS_SHADER_HEADER}"
