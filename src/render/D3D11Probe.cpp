@@ -1720,14 +1720,22 @@ namespace gpfix::render
             UINT count) noexcept
         {
             const auto rawAoOwner = saoRawAoOwners.contains(shader);
+            const auto mode = runtime::saoMode();
             activeStandaloneGtao = rawAoOwner &&
-                runtime::saoStereoFixEnabled() &&
-                runtime::saoGtaoEnabled();
-            const auto variant = !runtime::saoStereoFixEnabled() ?
-                SaoVariant::stock :
-                (runtime::saoHbaoEnabled() &&
-                    !runtime::saoGtaoEnabled() ?
-                    SaoVariant::hbao : SaoVariant::correctedSao);
+                mode == config::SaoMode::gtao;
+            auto variant = SaoVariant::correctedSao;
+            switch (mode) {
+            case config::SaoMode::vanilla:
+                variant = SaoVariant::stock;
+                break;
+            case config::SaoMode::hbao:
+                variant = SaoVariant::hbao;
+                break;
+            case config::SaoMode::corrected:
+            case config::SaoMode::gtao:
+                variant = SaoVariant::correctedSao;
+                break;
+            }
             auto* const selected = saoComputeVariants.select(
                 shader,
                 static_cast<std::size_t>(variant));

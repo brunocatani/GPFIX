@@ -51,6 +51,25 @@ namespace gpfix::config
             return std::nullopt;
         }
 
+        [[nodiscard]] std::optional<SaoMode> parseSaoMode(
+            const std::string_view value) noexcept
+        {
+            const auto normalized = trim(value);
+            if (normalized == "0") {
+                return SaoMode::vanilla;
+            }
+            if (normalized == "1") {
+                return SaoMode::corrected;
+            }
+            if (normalized == "2") {
+                return SaoMode::hbao;
+            }
+            if (normalized == "3") {
+                return SaoMode::gtao;
+            }
+            return std::nullopt;
+        }
+
         [[nodiscard]] VisualFeaturePolicyParseResult reject(
             const std::size_t line,
             std::string diagnostic)
@@ -126,18 +145,30 @@ namespace gpfix::config
                 if (!managedSection) {
                     continue;
                 }
+                const auto qualifiedKey = section + "." + key;
+                if (!assignedKeys.insert(qualifiedKey).second) {
+                    return reject(
+                        lineNumber,
+                        "duplicate managed key '" + qualifiedKey + "'");
+                }
+
+                if (section == "sao" && key == "imode") {
+                    const auto parsedMode = parseSaoMode(value);
+                    if (!parsedMode) {
+                        return reject(
+                            lineNumber,
+                            "SAO.iMode must be 0 (vanilla), 1 (corrected SAO), 2 (HBAO), or 3 (GTAO)");
+                    }
+                    policy.saoMode = *parsedMode;
+                    continue;
+                }
+
                 const auto parsed = parseBoolean(value);
                 if (!parsed) {
                     return reject(
                         lineNumber,
                         "managed Boolean '" + key +
                             "' must be 0/1, true/false, yes/no, or on/off");
-                }
-                const auto qualifiedKey = section + "." + key;
-                if (!assignedKeys.insert(qualifiedKey).second) {
-                    return reject(
-                        lineNumber,
-                        "duplicate managed key '" + qualifiedKey + "'");
                 }
 
                 bool* destination = nullptr;
@@ -162,14 +193,6 @@ namespace gpfix::config
                     }
                 } else if (section == "display" && key == "busesunbeams") {
                     destination = &policy.sunbeams;
-                } else if (section == "sao") {
-                    if (key == "benablestereofix") {
-                        destination = &policy.saoStereoFix;
-                    } else if (key == "busehbao") {
-                        destination = &policy.saoHbao;
-                    } else if (key == "busegtao") {
-                        destination = &policy.saoGtao;
-                    }
                 } else if (section == "worldcamera" &&
                            key == "bextendedfarplane") {
                     destination = &policy.extendedWorldFarPlane;
@@ -214,13 +237,6 @@ namespace gpfix::config
                         "SSLR.bRawReflectionWorld and SSLR.bRawCubemapWorld cannot both be enabled",
                 };
             }
-            if (policy.saoHbao && policy.saoGtao) {
-                return {
-                    .diagnostic =
-                        "SAO.bUseHBAO and SAO.bUseGTAO cannot both be enabled",
-                };
-            }
-
             return { .policy = policy };
         } catch (const std::exception& error) {
             return { .diagnostic = error.what() };
@@ -248,15 +264,9 @@ bVrAllowFocusShadows=0
 bUseSunbeams=1
 
 [SAO]
-# GPFIX correction only. bVrAllowSAO above controls whether AO exists.
-# 1 uses stereo-safe raw AO and horizontal blur; 0 uses both stock shaders.
-bEnableStereoFix=1
-# With the stereo fix enabled: 1 uses 8x4 horizon-based AO; 0 uses corrected
-# Bethesda SAO. HBAO creation failure falls back to corrected SAO.
-bUseHBAO=0
-# With the stereo fix enabled: 1 uses AO-only 3x6 visibility-bitmask GTAO.
-# bUseHBAO and bUseGTAO are mutually exclusive.
-bUseGTAO=0
+# 0=vanilla SAO, 1=corrected stereo SAO, 2=HBAO, 3=standalone GTAO.
+# bVrAllowSAO above controls whether any AO mode is rendered.
+iMode=1
 
 [WorldCamera]
 # Extends only the verified main-world camera from the stock ~50000-unit

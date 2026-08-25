@@ -17,6 +17,7 @@ namespace gpfix::runtime
     namespace
     {
         using config::VisualFeaturePolicy;
+        using config::SaoMode;
 
         constexpr auto kPollInterval = std::chrono::milliseconds(250);
         constexpr std::uintptr_t kIniSettingVtableRva = 0x02C81230;
@@ -25,9 +26,7 @@ namespace gpfix::runtime
         constexpr std::uintptr_t kImageSpaceManagerPointerRva = 0x068789E8;
         constexpr std::uintptr_t kSunbeamsAvailabilityRva = 0x0689AC94;
         constexpr std::uintptr_t kSaoEffectVtableRva = 0x030B8FD8;
-        std::atomic_bool saoStereoFix{ true };
-        std::atomic_bool saoHbao{};
-        std::atomic_bool saoGtao{};
+        std::atomic<SaoMode> saoModeValue{ SaoMode::corrected };
         std::atomic_bool extendedWorldFarPlane{ true };
         std::atomic_bool sslrFullFix{ true };
         std::atomic_bool sslrWorldRadiance{ true };
@@ -412,7 +411,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoStereoFix={}, saoHbao={}, saoGtao={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoMode={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -421,9 +420,8 @@ namespace gpfix::runtime
                             activePolicy_.lensFlare,
                             activePolicy_.focusShadows,
                             activePolicy_.sunbeams,
-                            activePolicy_.saoStereoFix,
-                            activePolicy_.saoHbao,
-                            activePolicy_.saoGtao,
+                            static_cast<std::uint32_t>(
+                                activePolicy_.saoMode),
                             activePolicy_.extendedWorldFarPlane,
                             activePolicy_.sslrFullFix,
                             activePolicy_.sslrWorldRadiance,
@@ -636,14 +634,8 @@ namespace gpfix::runtime
                     reinterpret_cast<std::uint8_t*>(
                         moduleBase_ + kSunbeamsAvailabilityRva),
                     policy.sunbeams);
-                saoStereoFix.store(
-                    policy.saoStereoFix,
-                    std::memory_order_release);
-                saoHbao.store(
-                    policy.saoHbao,
-                    std::memory_order_release);
-                saoGtao.store(
-                    policy.saoGtao,
+                saoModeValue.store(
+                    policy.saoMode,
                     std::memory_order_release);
                 extendedWorldFarPlane.store(
                     policy.extendedWorldFarPlane,
@@ -761,19 +753,9 @@ namespace gpfix::runtime
         return VisualFeatureController::get().start();
     }
 
-    bool saoStereoFixEnabled() noexcept
+    config::SaoMode saoMode() noexcept
     {
-        return saoStereoFix.load(std::memory_order_acquire);
-    }
-
-    bool saoHbaoEnabled() noexcept
-    {
-        return saoHbao.load(std::memory_order_acquire);
-    }
-
-    bool saoGtaoEnabled() noexcept
-    {
-        return saoGtao.load(std::memory_order_acquire);
+        return saoModeValue.load(std::memory_order_acquire);
     }
 
     bool extendedWorldFarPlaneEnabled() noexcept

@@ -1,6 +1,9 @@
 #include "config/VisualFeaturePolicy.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 
 namespace
@@ -24,9 +27,8 @@ namespace
         require(parsed.policy->lensFlare);
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
-        require(parsed.policy->saoStereoFix);
-        require(!parsed.policy->saoHbao);
-        require(!parsed.policy->saoGtao);
+        require(parsed.policy->saoMode ==
+            gpfix::config::SaoMode::corrected);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->sslrWorldRadiance);
@@ -46,9 +48,8 @@ namespace
         require(parsed.policy->sao);
         require(!parsed.policy->focusShadows);
         require(parsed.policy->sunbeams);
-        require(parsed.policy->saoStereoFix);
-        require(!parsed.policy->saoHbao);
-        require(!parsed.policy->saoGtao);
+        require(parsed.policy->saoMode ==
+            gpfix::config::SaoMode::corrected);
         require(parsed.policy->extendedWorldFarPlane);
         require(parsed.policy->sslrFullFix);
         require(parsed.policy->sslrWorldRadiance);
@@ -74,9 +75,7 @@ bVrAllowFocusShadows=true
 [DISPLAY]
 bUseSunbeams=0
 [SAO]
-bEnableStereoFix=off
-bUseHBAO=on
-bUseGTAO=off
+iMode=2
 [WorldCamera]
 bExtendedFarPlane=off
 [SSLR]
@@ -102,9 +101,7 @@ bShowRayDirection=true
         require(parsed.policy->lensFlare);
         require(parsed.policy->focusShadows);
         require(!parsed.policy->sunbeams);
-        require(!parsed.policy->saoStereoFix);
-        require(parsed.policy->saoHbao);
-        require(!parsed.policy->saoGtao);
+        require(parsed.policy->saoMode == gpfix::config::SaoMode::hbao);
         require(!parsed.policy->extendedWorldFarPlane);
         require(!parsed.policy->sslrFullFix);
         require(!parsed.policy->sslrWorldRadiance);
@@ -141,13 +138,17 @@ bShowRayDirection=true
         require(!unknownSslr.policy.has_value());
 
         const auto unknownSao = gpfix::config::parseVisualFeaturePolicy(
-            "[SAO]\nbEnableHbao=1\n");
+            "[SAO]\nbUseHBAO=1\n");
         require(!unknownSao.policy.has_value());
 
-        const auto ambiguousAo = gpfix::config::parseVisualFeaturePolicy(
-            "[SAO]\nbUseHBAO=1\nbUseGTAO=1\n");
-        require(!ambiguousAo.policy.has_value());
-        require(!ambiguousAo.diagnostic.empty());
+        const auto invalidAoMode = gpfix::config::parseVisualFeaturePolicy(
+            "[SAO]\niMode=4\n");
+        require(!invalidAoMode.policy.has_value());
+        require(!invalidAoMode.diagnostic.empty());
+
+        const auto duplicateAoMode = gpfix::config::parseVisualFeaturePolicy(
+            "[SAO]\niMode=2\niMode=3\n");
+        require(!duplicateAoMode.policy.has_value());
 
         const auto unknownCubemap = gpfix::config::parseVisualFeaturePolicy(
             "[Cubemaps]\nbUnknownFix=1\n");
@@ -167,14 +168,22 @@ bShowRayDirection=true
         require(!unknownWater.policy.has_value());
     }
 
-    void testGtaoModeParsesIndependently()
+    void testAoModesParseIndependently()
     {
-        const auto parsed = gpfix::config::parseVisualFeaturePolicy(
-            "[SAO]\nbEnableStereoFix=1\nbUseHBAO=0\nbUseGTAO=1\n");
-        require(parsed.policy.has_value());
-        require(parsed.policy->saoStereoFix);
-        require(!parsed.policy->saoHbao);
-        require(parsed.policy->saoGtao);
+        constexpr std::array modes{
+            gpfix::config::SaoMode::vanilla,
+            gpfix::config::SaoMode::corrected,
+            gpfix::config::SaoMode::hbao,
+            gpfix::config::SaoMode::gtao,
+        };
+        for (std::size_t index = 0; index < modes.size(); ++index) {
+            const auto source = "[SAO]\niMode=" + std::to_string(index) +
+                "\n";
+            const auto parsed =
+                gpfix::config::parseVisualFeaturePolicy(source);
+            require(parsed.policy.has_value());
+            require(parsed.policy->saoMode == modes[index]);
+        }
     }
 
     void testUnrelatedSectionsRemainForwardCompatible()
@@ -192,7 +201,7 @@ int main()
     testTemplateRoundTrips();
     testManagedValuesAreCaseInsensitiveAndLiveSwitchable();
     testInvalidOrAmbiguousSaveIsRejectedTransactionally();
-    testGtaoModeParsesIndependently();
+    testAoModesParseIndependently();
     testUnrelatedSectionsRemainForwardCompatible();
     return 0;
 }

@@ -1,11 +1,20 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace gpfix::config
 {
+    enum class SaoMode : std::uint8_t
+    {
+        vanilla = 0,
+        corrected = 1,
+        hbao = 2,
+        gtao = 3,
+    };
+
     struct VisualFeaturePolicy final
     {
         bool precipitationOcclusion{ true };
@@ -16,9 +25,7 @@ namespace gpfix::config
         bool lensFlare{ true };
         bool focusShadows{};
         bool sunbeams{ true };
-        bool saoStereoFix{ true };
-        bool saoHbao{};
-        bool saoGtao{};
+        SaoMode saoMode{ SaoMode::corrected };
         bool extendedWorldFarPlane{ true };
         bool sslrFullFix{ true };
         bool sslrWorldRadiance{ true };

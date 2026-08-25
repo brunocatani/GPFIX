@@ -1,5 +1,7 @@
 #pragma once
 
+#include "config/VisualFeaturePolicy.h"
+
 #include <cstdint>
 
 namespace gpfix::runtime
@@ -12,9 +14,7 @@ namespace gpfix::runtime
     };
 
     [[nodiscard]] bool startVisualFeatureController() noexcept;
-    [[nodiscard]] bool saoStereoFixEnabled() noexcept;
-    [[nodiscard]] bool saoHbaoEnabled() noexcept;
-    [[nodiscard]] bool saoGtaoEnabled() noexcept;
+    [[nodiscard]] config::SaoMode saoMode() noexcept;
     [[nodiscard]] bool extendedWorldFarPlaneEnabled() noexcept;
     [[nodiscard]] bool sslrFullFixEnabled() noexcept;
     [[nodiscard]] bool sslrWorldRadianceEnabled() noexcept;
