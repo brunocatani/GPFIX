@@ -26,6 +26,7 @@ namespace gpfix::diagnostics
         constexpr std::uintptr_t kDynamicJoinRva = 0x2875790;
         constexpr std::size_t kShardCount = 64;
         constexpr std::uint8_t kAttributionCapacity = 8;
+        constexpr std::size_t kDirectionalIdentityCapacity = 128;
         constexpr std::array<std::uintptr_t, 4> kDirectionalTraversalReturns{
             0x290D90D,
             0x290D9CD,
@@ -160,6 +161,25 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> maximumTraversalTicks{};
             std::atomic<std::uint64_t> maximumTraversalCollectors{};
             std::atomic<std::uint64_t> maximumTraversalPasses{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsiteCalls{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsiteCollectors{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsitePasses{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsiteTicks{};
+            std::atomic<std::uint64_t> directionalPairFrames{};
+            std::atomic<std::uint64_t> directionalMatchedEntries{};
+            std::atomic<std::uint64_t> directionalMinimumEntries{};
+            std::atomic<std::uint64_t> directionalExactSetFrames{};
+            std::atomic<std::uint64_t> directionalExactOrderFrames{};
+            std::atomic<std::uint64_t> directionalIdentityDrops{};
+            std::atomic<std::uint64_t> directionalExtraSamples{};
         };
 
         enum class ShadowTraversalFamily : std::uint8_t
@@ -176,6 +196,20 @@ namespace gpfix::diagnostics
             std::uint64_t startTicks{};
             std::uint64_t collectorCalls{};
             std::uint64_t passRecords{};
+            std::size_t directionalCallsite{ SIZE_MAX };
+            std::array<std::uintptr_t, kDirectionalIdentityCapacity>
+                identities{};
+            std::size_t identityCount{};
+            std::uint64_t identityDrops{};
+        };
+
+        struct DirectionalTraversalSample final
+        {
+            std::size_t callsite{ SIZE_MAX };
+            std::array<std::uintptr_t, kDirectionalIdentityCapacity>
+                identities{};
+            std::size_t identityCount{};
+            std::uint64_t identityDrops{};
         };
 
         enum class AttributionKind : std::uint8_t
@@ -197,6 +231,10 @@ namespace gpfix::diagnostics
             std::uint64_t dynamicStartTicks{};
             std::array<TraversalScope, kAttributionCapacity> traversals{};
             std::uint8_t traversalDepth{};
+            std::array<DirectionalTraversalSample,
+                kDirectionalTraversalCallsiteCount>
+                directionalSamples{};
+            std::size_t directionalSampleCount{};
         };
 
         using FrameCoordinatorFunction = void(__fastcall*)(std::uintptr_t);
@@ -333,6 +371,19 @@ namespace gpfix::diagnostics
             return profilerLevel.load(std::memory_order_relaxed) != 0;
         }
 
+        [[nodiscard]] std::size_t directionalCallsiteIndex(
+            const std::uintptr_t rva) noexcept
+        {
+            const auto found = std::find(
+                kDirectionalTraversalReturns.begin(),
+                kDirectionalTraversalReturns.end(),
+                rva);
+            return found == kDirectionalTraversalReturns.end() ?
+                SIZE_MAX :
+                static_cast<std::size_t>(
+                    found - kDirectionalTraversalReturns.begin());
+        }
+
         [[nodiscard]] ShadowTraversalFamily classifyTraversal(
             const std::uintptr_t returnAddress) noexcept
         {
@@ -340,10 +391,7 @@ namespace gpfix::diagnostics
                 return ShadowTraversalFamily::unknown;
             }
             const auto rva = returnAddress - profilerModuleBase;
-            if (std::find(
-                    kDirectionalTraversalReturns.begin(),
-                    kDirectionalTraversalReturns.end(),
-                    rva) != kDirectionalTraversalReturns.end()) {
+            if (directionalCallsiteIndex(rva) != SIZE_MAX) {
                 return ShadowTraversalFamily::directional;
             }
             if (std::find(
@@ -400,6 +448,78 @@ namespace gpfix::diagnostics
             }
         }
 
+        void finishDirectionalFrame(CounterShard* counters) noexcept
+        {
+            if (!counters || threadAttribution.directionalSampleCount < 2) {
+                return;
+            }
+            const auto& first = threadAttribution.directionalSamples[0];
+            const auto& second = threadAttribution.directionalSamples[1];
+            std::uint64_t matched{};
+            for (std::size_t firstIndex = 0;
+                 firstIndex < first.identityCount;
+                 ++firstIndex) {
+                for (std::size_t secondIndex = 0;
+                     secondIndex < second.identityCount;
+                     ++secondIndex) {
+                    if (first.identities[firstIndex] ==
+                        second.identities[secondIndex]) {
+                        ++matched;
+                        break;
+                    }
+                }
+            }
+            const auto minimum = (std::min)(
+                first.identityCount,
+                second.identityCount);
+            auto sameOrder = first.identityCount == second.identityCount;
+            if (sameOrder) {
+                for (std::size_t index = 0;
+                     index < first.identityCount;
+                     ++index) {
+                    if (first.identities[index] != second.identities[index]) {
+                        sameOrder = false;
+                        break;
+                    }
+                }
+            }
+            counters->directionalPairFrames.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            counters->directionalMatchedEntries.fetch_add(
+                matched,
+                std::memory_order_relaxed);
+            counters->directionalMinimumEntries.fetch_add(
+                minimum,
+                std::memory_order_relaxed);
+            if (first.identityCount == second.identityCount &&
+                matched == minimum) {
+                counters->directionalExactSetFrames.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            if (sameOrder) {
+                counters->directionalExactOrderFrames.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            auto drops = std::uint64_t{};
+            for (std::size_t index = 0;
+                 index < threadAttribution.directionalSampleCount;
+                 ++index) {
+                drops += threadAttribution.directionalSamples[index]
+                             .identityDrops;
+            }
+            counters->directionalIdentityDrops.fetch_add(
+                drops,
+                std::memory_order_relaxed);
+            if (threadAttribution.directionalSampleCount > 2) {
+                counters->directionalExtraSamples.fetch_add(
+                    threadAttribution.directionalSampleCount - 2,
+                    std::memory_order_relaxed);
+            }
+        }
+
         void push(const AttributionKind kind) noexcept
         {
             if (threadAttribution.depth >= kAttributionCapacity) {
@@ -444,9 +564,11 @@ namespace gpfix::diagnostics
             }
             auto* counters = shard();
             const auto start = __rdtsc();
+            threadAttribution.directionalSampleCount = 0;
             push(AttributionKind::frame);
             originalFrameCoordinator(owner);
             pop(AttributionKind::frame);
+            finishDirectionalFrame(counters);
             if (counters) {
                 counters->frameCalls.fetch_add(1, std::memory_order_relaxed);
                 counters->frameTicks.fetch_add(
@@ -469,8 +591,20 @@ namespace gpfix::diagnostics
                     accumulator, geometry, shaderProperty, lane);
             }
             if (threadAttribution.traversalDepth != 0) {
-                ++threadAttribution.traversals[
-                    threadAttribution.traversalDepth - 1].collectorCalls;
+                auto& traversal = threadAttribution.traversals[
+                    threadAttribution.traversalDepth - 1];
+                ++traversal.collectorCalls;
+                if (traversal.family ==
+                        ShadowTraversalFamily::directional &&
+                    geometry != 0) {
+                    if (traversal.identityCount <
+                        traversal.identities.size()) {
+                        traversal.identities[traversal.identityCount++] =
+                            geometry;
+                    } else {
+                        ++traversal.identityDrops;
+                    }
+                }
             }
             auto* counters = shard();
             const auto start = __rdtsc();
@@ -518,8 +652,9 @@ namespace gpfix::diagnostics
             if (!originalTraversal) {
                 return;
             }
-            const auto family = classifyTraversal(
-                reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
+            const auto returnAddress = reinterpret_cast<std::uintptr_t>(
+                _ReturnAddress());
+            const auto family = classifyTraversal(returnAddress);
             if (!enabled() || family == ShadowTraversalFamily::unknown ||
                 threadAttribution.traversalDepth >= kAttributionCapacity) {
                 originalTraversal(owner, accumulator);
@@ -531,10 +666,29 @@ namespace gpfix::diagnostics
             scope = {
                 .family = family,
                 .startTicks = __rdtsc(),
+                .directionalCallsite =
+                    family == ShadowTraversalFamily::directional ?
+                    directionalCallsiteIndex(
+                        returnAddress - profilerModuleBase) :
+                    SIZE_MAX,
             };
             originalTraversal(owner, accumulator);
             const auto end = __rdtsc();
             --threadAttribution.traversalDepth;
+            if (family == ShadowTraversalFamily::directional &&
+                scope.collectorCalls != 0 &&
+                threadAttribution.directionalSampleCount <
+                    threadAttribution.directionalSamples.size()) {
+                auto& sample = threadAttribution.directionalSamples[
+                    threadAttribution.directionalSampleCount++];
+                sample.callsite = scope.directionalCallsite;
+                sample.identityCount = scope.identityCount;
+                sample.identityDrops = scope.identityDrops;
+                std::copy_n(
+                    scope.identities.begin(),
+                    scope.identityCount,
+                    sample.identities.begin());
+            }
             if (counters) {
                 const auto ticks = end - scope.startTicks;
                 const auto bin = traversalBin(scope.collectorCalls);
@@ -567,6 +721,24 @@ namespace gpfix::diagnostics
                 counters->traversalFamilyPasses[familyIndex].fetch_add(
                     scope.passRecords,
                     std::memory_order_relaxed);
+                if (scope.directionalCallsite != SIZE_MAX) {
+                    counters->directionalCallsiteCalls[
+                        scope.directionalCallsite].fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsiteCollectors[
+                        scope.directionalCallsite].fetch_add(
+                        scope.collectorCalls,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsitePasses[
+                        scope.directionalCallsite].fetch_add(
+                        scope.passRecords,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsiteTicks[
+                        scope.directionalCallsite].fetch_add(
+                        ticks,
+                        std::memory_order_relaxed);
+                }
                 updateMaximum(counters->maximumTraversalTicks, ticks);
                 updateMaximum(
                     counters->maximumTraversalCollectors,
@@ -1146,6 +1318,32 @@ namespace gpfix::diagnostics
                 &CounterShard::maximumTraversalCollectors),
             .maximumTraversalPasses = maximum(
                 &CounterShard::maximumTraversalPasses),
+            .directionalCallsiteCalls = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsiteCalls),
+            .directionalCallsiteCollectors = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsiteCollectors),
+            .directionalCallsitePasses = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsitePasses),
+            .directionalCallsiteTicks = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsiteTicks),
+            .directionalPairFrames = sum(
+                &CounterShard::directionalPairFrames),
+            .directionalMatchedEntries = sum(
+                &CounterShard::directionalMatchedEntries),
+            .directionalMinimumEntries = sum(
+                &CounterShard::directionalMinimumEntries),
+            .directionalExactSetFrames = sum(
+                &CounterShard::directionalExactSetFrames),
+            .directionalExactOrderFrames = sum(
+                &CounterShard::directionalExactOrderFrames),
+            .directionalIdentityDrops = sum(
+                &CounterShard::directionalIdentityDrops),
+            .directionalExtraSamples = sum(
+                &CounterShard::directionalExtraSamples),
         };
     }
 }

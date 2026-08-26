@@ -8,6 +8,7 @@ namespace gpfix::diagnostics
 {
     inline constexpr std::size_t kShadowTraversalHistogramBinCount = 9;
     inline constexpr std::size_t kShadowTraversalFamilyCount = 3;
+    inline constexpr std::size_t kDirectionalTraversalCallsiteCount = 4;
 
     enum class ShadowDrawKind : std::uint8_t
     {
@@ -73,6 +74,21 @@ namespace gpfix::diagnostics
         std::uint64_t maximumTraversalTicks{};
         std::uint64_t maximumTraversalCollectors{};
         std::uint64_t maximumTraversalPasses{};
+        std::array<std::uint64_t, kDirectionalTraversalCallsiteCount>
+            directionalCallsiteCalls{};
+        std::array<std::uint64_t, kDirectionalTraversalCallsiteCount>
+            directionalCallsiteCollectors{};
+        std::array<std::uint64_t, kDirectionalTraversalCallsiteCount>
+            directionalCallsitePasses{};
+        std::array<std::uint64_t, kDirectionalTraversalCallsiteCount>
+            directionalCallsiteTicks{};
+        std::uint64_t directionalPairFrames{};
+        std::uint64_t directionalMatchedEntries{};
+        std::uint64_t directionalMinimumEntries{};
+        std::uint64_t directionalExactSetFrames{};
+        std::uint64_t directionalExactOrderFrames{};
+        std::uint64_t directionalIdentityDrops{};
+        std::uint64_t directionalExtraSamples{};
     };
 
     // Hooks are installed only after the shared MinHook owner is active.
