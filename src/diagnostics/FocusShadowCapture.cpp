@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "diagnostics/FocusShadowCapture.h"
+#include "diagnostics/ShadowPhase0Profiler.h"
 #include "fixes/FocusShadowResourceFix.h"
 #include "support/Logger.h"
 
@@ -605,6 +606,7 @@ namespace gpfix::diagnostics
             if (!originalFocusShadowQueue) {
                 return;
             }
+            observeShadowQueue();
             FocusShadowTaskKind kind{ FocusShadowTaskKind::unknown };
             const auto returnAddress = reinterpret_cast<std::uintptr_t>(
                 _ReturnAddress());
@@ -668,6 +670,7 @@ namespace gpfix::diagnostics
             if (!originalFocusShadowTaskExecute) {
                 return;
             }
+            beginShadowTaskExecution();
             std::uintptr_t task{};
             if (callable) {
                 std::memcpy(
@@ -678,6 +681,7 @@ namespace gpfix::diagnostics
             ActiveFocusTask candidate;
             if (!takePendingFocusTask(task, false, candidate)) {
                 originalFocusShadowTaskExecute(callable);
+                endShadowTaskExecution();
                 return;
             }
 
@@ -686,6 +690,7 @@ namespace gpfix::diagnostics
             focusTasksExecuted.fetch_add(1, std::memory_order_relaxed);
             originalFocusShadowTaskExecute(callable);
             activeFocusTask = previousTask;
+            endShadowTaskExecution();
         }
 
         void __fastcall hookFocusShadowMapTaskExecute(
@@ -710,9 +715,11 @@ namespace gpfix::diagnostics
                 originalFocusShadowMapTaskExecute(callable);
                 return;
             }
+            beginShadowTaskExecution();
             ActiveFocusTask candidate;
             if (!takePendingFocusTask(taskOwner, true, candidate)) {
                 originalFocusShadowMapTaskExecute(callable);
+                endShadowTaskExecution();
                 return;
             }
             const auto previousTask = activeFocusTask;
@@ -720,6 +727,7 @@ namespace gpfix::diagnostics
             shadowMapTasksExecuted.fetch_add(1, std::memory_order_relaxed);
             originalFocusShadowMapTaskExecute(callable);
             activeFocusTask = previousTask;
+            endShadowTaskExecution();
         }
 
         [[nodiscard]] std::uint32_t identifyShadowMap(

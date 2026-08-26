@@ -3,6 +3,7 @@
 #include "render/D3D11Probe.h"
 
 #include "diagnostics/FocusShadowCapture.h"
+#include "diagnostics/ShadowPhase0Profiler.h"
 #include "diagnostics/ShaderCatalog.h"
 #include "fixes/FocusShadowResourceFix.h"
 #include "fixes/GtaoPipeline.h"
@@ -1755,6 +1756,10 @@ namespace gpfix::render
             INT baseVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            diagnostics::observeShadowDraw(
+                diagnostics::ShadowDrawKind::indexed,
+                indexCount,
+                1);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel() &&
@@ -1786,6 +1791,10 @@ namespace gpfix::render
             UINT startVertex) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            diagnostics::observeShadowDraw(
+                diagnostics::ShadowDrawKind::vertices,
+                vertexCount,
+                1);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel() &&
@@ -1819,6 +1828,10 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            diagnostics::observeShadowDraw(
+                diagnostics::ShadowDrawKind::indexedInstanced,
+                indexCount,
+                instanceCount);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel() &&
@@ -1860,6 +1873,10 @@ namespace gpfix::render
             UINT startInstance) noexcept
         {
             diagnostics::observeFocusShadowDepthDraw();
+            diagnostics::observeShadowDraw(
+                diagnostics::ShadowDrawKind::instanced,
+                vertexCount,
+                instanceCount);
             fixes::ScopedFocusShadowMapBinding focusMapBinding(
                 context,
                 activeStockFocusShadowPixel() &&
@@ -2238,6 +2255,10 @@ namespace gpfix::render
                 logging::critical(
                     "Focus-shadow native identity/hook gate failed; GPU capture remains available but producer/task correlation is disabled.");
             }
+            if (!diagnostics::installShadowPhase0ProfilerHooks()) {
+                logging::critical(
+                    "Shadow Phase 0 profiler identity/hook gate failed; profiling remains disabled.");
+            }
             if (!fixes::installWorldFrustumFix()) {
                 logging::critical(
                     "Main-world far-plane identity/hook gate failed; the camera projection remains stock.");
@@ -2416,9 +2437,73 @@ namespace gpfix::render
             // F4SE plugins are process-lifetime modules. This bounded reporter
             // is deliberately retained until ExitProcess and performs all file
             // logging outside D3D callbacks.
+            auto previousShadowProfile =
+                diagnostics::shadowPhase0Snapshot();
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(5));
                 try {
+                    const auto shadowProfile =
+                        diagnostics::shadowPhase0Snapshot();
+                    if (shadowProfile.level != 0) {
+                        const auto delta = [](const std::uint64_t current,
+                                              const std::uint64_t previous) {
+                            return current >= previous ?
+                                current - previous : 0;
+                        };
+                        logging::info(
+                            "Shadow Phase 0 / 5s: hooks={}, level={}, frames={} cpuTicks={}, casters={} cpuTicks={}, passes={}, queues={}, tasks={} cpuTicks={}, draws=[indexed={},vertices={},indexedInstanced={},instanced={}] elements={}, instances={}, attributionOverflows={}, droppedThreads={}.",
+                            shadowProfile.hooksInstalled,
+                            shadowProfile.level,
+                            delta(
+                                shadowProfile.frameCalls,
+                                previousShadowProfile.frameCalls),
+                            delta(
+                                shadowProfile.frameTicks,
+                                previousShadowProfile.frameTicks),
+                            delta(
+                                shadowProfile.collectorCalls,
+                                previousShadowProfile.collectorCalls),
+                            delta(
+                                shadowProfile.collectorTicks,
+                                previousShadowProfile.collectorTicks),
+                            delta(
+                                shadowProfile.passRecords,
+                                previousShadowProfile.passRecords),
+                            delta(
+                                shadowProfile.queueCalls,
+                                previousShadowProfile.queueCalls),
+                            delta(
+                                shadowProfile.taskExecutions,
+                                previousShadowProfile.taskExecutions),
+                            delta(
+                                shadowProfile.taskTicks,
+                                previousShadowProfile.taskTicks),
+                            delta(
+                                shadowProfile.drawIndexedCalls,
+                                previousShadowProfile.drawIndexedCalls),
+                            delta(
+                                shadowProfile.drawCalls,
+                                previousShadowProfile.drawCalls),
+                            delta(
+                                shadowProfile.drawIndexedInstancedCalls,
+                                previousShadowProfile.drawIndexedInstancedCalls),
+                            delta(
+                                shadowProfile.drawInstancedCalls,
+                                previousShadowProfile.drawInstancedCalls),
+                            delta(
+                                shadowProfile.drawElements,
+                                previousShadowProfile.drawElements),
+                            delta(
+                                shadowProfile.drawInstances,
+                                previousShadowProfile.drawInstances),
+                            delta(
+                                shadowProfile.attributionOverflows,
+                                previousShadowProfile.attributionOverflows),
+                            delta(
+                                shadowProfile.droppedThreads,
+                                previousShadowProfile.droppedThreads));
+                    }
+                    previousShadowProfile = shadowProfile;
                     const auto focusCapture =
                         diagnostics::focusShadowCaptureSnapshot();
                     const auto focusResourceFix =

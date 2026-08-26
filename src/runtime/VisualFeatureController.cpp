@@ -3,6 +3,7 @@
 #include "runtime/VisualFeatureController.h"
 
 #include "config/VisualFeaturePolicy.h"
+#include "diagnostics/ShadowPhase0Profiler.h"
 #include "support/Logger.h"
 
 #include <condition_variable>
@@ -669,6 +670,8 @@ namespace gpfix::runtime
                 waterReflectionRayDiagnostic.store(
                     policy.waterReflectionRayDiagnostic,
                     std::memory_order_release);
+                diagnostics::setShadowProfilerLevel(
+                    policy.shadowProfilerLevel);
                 refreshSaoEffect(policy.sao);
             }
 

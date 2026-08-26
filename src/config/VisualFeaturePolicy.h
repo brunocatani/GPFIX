@@ -36,6 +36,7 @@ namespace gpfix::config
         bool waterReflectionStereoFix{ true };
         bool farWaterReflectionStereoFix{ true };
         bool waterReflectionRayDiagnostic{};
+        std::uint8_t shadowProfilerLevel{};
 
         [[nodiscard]] bool operator==(
             const VisualFeaturePolicy&) const noexcept = default;

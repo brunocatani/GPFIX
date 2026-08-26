@@ -141,7 +141,8 @@ namespace gpfix::config
                     section == "display" || section == "worldcamera" ||
                     section == "sao" || section == "sslr" ||
                     section == "cubemaps" ||
-                    section == "focusshadows" || section == "water";
+                    section == "focusshadows" || section == "water" ||
+                    section == "shadowprofiler";
                 if (!managedSection) {
                     continue;
                 }
@@ -160,6 +161,18 @@ namespace gpfix::config
                             "SAO.iMode must be 0 (vanilla), 1 (corrected SAO), 2 (HBAO), or 3 (GTAO)");
                     }
                     policy.saoMode = *parsedMode;
+                    continue;
+                }
+
+                if (section == "shadowprofiler" && key == "ilevel") {
+                    const auto normalized = trim(value);
+                    if (normalized != "0" && normalized != "1") {
+                        return reject(
+                            lineNumber,
+                            "ShadowProfiler.iLevel must be 0 (disabled) or 1 (aggregate)");
+                    }
+                    policy.shadowProfilerLevel =
+                        normalized == "1" ? 1 : 0;
                     continue;
                 }
 
@@ -306,6 +319,10 @@ bEnableFarStereoFix=1
 # Close-water diagnostic only: 1 replaces reflection
 # radiance with the current water-ray stage encoded as RGB.
 bShowRayDirection=0
+
+[ShadowProfiler]
+# 0=zero-work pass-through, 1=five-second aggregate CPU and draw counters.
+iLevel=0
 )ini";
     }
 }
