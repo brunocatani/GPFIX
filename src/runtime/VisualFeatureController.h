@@ -24,5 +24,4 @@ namespace gpfix::runtime
     [[nodiscard]] bool waterReflectionStereoFixEnabled() noexcept;
     [[nodiscard]] bool farWaterReflectionStereoFixEnabled() noexcept;
     [[nodiscard]] bool waterReflectionRayDiagnosticEnabled() noexcept;
-    [[nodiscard]] bool stockShadowAccumulationEnabled() noexcept;
 }
