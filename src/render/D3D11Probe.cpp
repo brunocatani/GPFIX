@@ -2503,8 +2503,9 @@ namespace gpfix::render
                                 shadowProfile.droppedThreads,
                                 previousShadowProfile.droppedThreads));
                         logging::info(
-                            "Shadow Phase 0 stages / 5s: hooks={}, traversal={} cpuTicks={}, serialCapture={} cpuTicks={}, dispatch={} cpuTicks={}, workers={} cpuTicks={}, merge={} cpuTicks={}, dynamic=[kickoffs={},workers={} cpuTicks={},joins={},latencyTicks={},joinTicks={}].",
+                            "Shadow Phase 0 stages / 5s: hooks={}, stockAccumulation={}, traversal={} cpuTicks={}, serialCapture={} cpuTicks={}, dispatch={} cpuTicks={}, workers={} cpuTicks={}, merge={} cpuTicks={}, dynamic=[kickoffs={},workers={} cpuTicks={},joins={},latencyTicks={},joinTicks={}].",
                             shadowProfile.stageHooksInstalled,
+                            runtime::stockShadowAccumulationEnabled(),
                             delta(
                                 shadowProfile.traversalCalls,
                                 previousShadowProfile.traversalCalls),

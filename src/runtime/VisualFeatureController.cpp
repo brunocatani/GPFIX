@@ -26,6 +26,10 @@ namespace gpfix::runtime
         constexpr std::uintptr_t kRendererConfigRva = 0x068787F0;
         constexpr std::uintptr_t kImageSpaceManagerPointerRva = 0x068789E8;
         constexpr std::uintptr_t kSunbeamsAvailabilityRva = 0x0689AC94;
+        constexpr std::uintptr_t kShadowAccumulationSetterRva = 0x028751C0;
+        constexpr std::uintptr_t kShadowAccumulationGetterRva = 0x028751D0;
+        constexpr std::uintptr_t kShadowAccumulationGateRva = 0x06886C58;
+        constexpr std::uintptr_t kShadowAccumulationPoolRva = 0x06886C60;
         constexpr std::uintptr_t kSaoEffectVtableRva = 0x030B8FD8;
         std::atomic<SaoMode> saoModeValue{ SaoMode::corrected };
         std::atomic_bool extendedWorldFarPlane{ true };
@@ -39,6 +43,7 @@ namespace gpfix::runtime
         std::atomic_bool waterReflectionStereoFix{ true };
         std::atomic_bool farWaterReflectionStereoFix{ true };
         std::atomic_bool waterReflectionRayDiagnostic{};
+        std::atomic_bool stockShadowAccumulation{};
 
         enum class PolicyField : std::uint8_t
         {
@@ -412,7 +417,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoMode={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoMode={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}, shadowProfilerLevel={}, stockShadowAccumulation={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -432,7 +437,9 @@ namespace gpfix::runtime
                             activePolicy_.focusShadowResourceFix,
                             activePolicy_.waterReflectionStereoFix,
                             activePolicy_.farWaterReflectionStereoFix,
-                            activePolicy_.waterReflectionRayDiagnostic);
+                            activePolicy_.waterReflectionRayDiagnostic,
+                            activePolicy_.shadowProfilerLevel,
+                            activePolicy_.stockShadowAccumulation);
                     }
                 } catch (const std::exception& error) {
                     publishRejection(error.what());
@@ -528,6 +535,8 @@ namespace gpfix::runtime
                     0x48, 0x8D, 0x05 };
                 constexpr std::array<std::uint8_t, 3> storeRip{
                     0x48, 0x89, 0x05 };
+                constexpr std::array<std::uint8_t, 2> byteStoreRip{
+                    0x88, 0x0D };
                 if (!validateRipTarget(
                         0x0288D68F, compareRip, 2, 7, 0x03924D58) ||
                     !validateRipTarget(
@@ -548,6 +557,18 @@ namespace gpfix::runtime
                         3,
                         7,
                         kImageSpaceManagerPointerRva) ||
+                    !validateRipTarget(
+                        kShadowAccumulationSetterRva,
+                        byteStoreRip,
+                        2,
+                        6,
+                        kShadowAccumulationGateRva) ||
+                    !validateRipTarget(
+                        kShadowAccumulationGetterRva,
+                        loadRip,
+                        3,
+                        7,
+                        kShadowAccumulationGateRva) ||
                     !validateRipTarget(
                         0x0288D156,
                         compareRip,
@@ -589,7 +610,15 @@ namespace gpfix::runtime
                     !writableRange(
                         reinterpret_cast<void*>(
                             moduleBase_ + kSunbeamsAvailabilityRva),
-                        1)) {
+                        1) ||
+                    !writableRange(
+                        reinterpret_cast<void*>(
+                            moduleBase_ + kShadowAccumulationGateRva),
+                        1) ||
+                    !readableRange(
+                        reinterpret_cast<void*>(
+                            moduleBase_ + kShadowAccumulationPoolRva),
+                        sizeof(std::uintptr_t))) {
                     logging::critical(
                         "Visual gate contract rejected: effective runtime targets failed validation.");
                     return false;
@@ -672,6 +701,33 @@ namespace gpfix::runtime
                     std::memory_order_release);
                 diagnostics::setShadowProfilerLevel(
                     policy.shadowProfilerLevel);
+                auto enableStockAccumulation =
+                    policy.stockShadowAccumulation;
+                if (enableStockAccumulation) {
+                    std::uintptr_t pool{};
+                    std::memcpy(
+                        &pool,
+                        reinterpret_cast<const void*>(
+                            moduleBase_ + kShadowAccumulationPoolRva),
+                        sizeof(pool));
+                    if (!pool || !readableRange(
+                            reinterpret_cast<const void*>(pool),
+                            sizeof(std::uintptr_t))) {
+                        enableStockAccumulation = false;
+                        if (!shadowAccumulationPoolFailureLogged_) {
+                            shadowAccumulationPoolFailureLogged_ = true;
+                            logging::critical(
+                                "Stock shadow accumulation remains disabled because its verified worker pool is unavailable.");
+                        }
+                    }
+                }
+                writeBoolean(
+                    reinterpret_cast<std::uint8_t*>(
+                        moduleBase_ + kShadowAccumulationGateRva),
+                    enableStockAccumulation);
+                stockShadowAccumulation.store(
+                    enableStockAccumulation,
+                    std::memory_order_release);
                 refreshSaoEffect(policy.sao);
             }
 
@@ -744,6 +800,7 @@ namespace gpfix::runtime
             VisualFeaturePolicy activePolicy_;
             bool contractValid_{};
             bool saoIdentityFailureLogged_{};
+            bool shadowAccumulationPoolFailureLogged_{};
             std::atomic_bool started_{};
             std::mutex monitorMutex_;
             std::condition_variable_any monitorWake_;
@@ -806,5 +863,10 @@ namespace gpfix::runtime
     {
         return waterReflectionRayDiagnostic.load(
             std::memory_order_acquire);
+    }
+
+    bool stockShadowAccumulationEnabled() noexcept
+    {
+        return stockShadowAccumulation.load(std::memory_order_acquire);
     }
 }

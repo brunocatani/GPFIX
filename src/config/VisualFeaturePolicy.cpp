@@ -142,7 +142,8 @@ namespace gpfix::config
                     section == "sao" || section == "sslr" ||
                     section == "cubemaps" ||
                     section == "focusshadows" || section == "water" ||
-                    section == "shadowprofiler";
+                    section == "shadowprofiler" ||
+                    section == "shadowperformance";
                 if (!managedSection) {
                     continue;
                 }
@@ -234,6 +235,9 @@ namespace gpfix::config
                         destination =
                             &policy.waterReflectionRayDiagnostic;
                     }
+                } else if (section == "shadowperformance" &&
+                           key == "benablestockaccumulation") {
+                    destination = &policy.stockShadowAccumulation;
                 }
 
                 if (!destination) {
@@ -323,6 +327,11 @@ bShowRayDirection=0
 [ShadowProfiler]
 # 0=zero-work pass-through, 1=five-second aggregate CPU and draw counters.
 iLevel=0
+
+[ShadowPerformance]
+# Enables Bethesda's initialized three-workers-plus-caller shadow-pass path.
+# 0=fully serial stock fallback, 1=stock multithreaded accumulation.
+bEnableStockAccumulation=0
 )ini";
     }
 }
