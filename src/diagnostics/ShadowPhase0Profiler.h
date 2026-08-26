@@ -22,6 +22,7 @@ namespace gpfix::diagnostics
     {
         bool hooksInstalled{};
         bool stageHooksInstalled{};
+        bool eventHooksInstalled{};
         std::uint32_t level{};
         std::uint64_t frameCalls{};
         std::uint64_t frameTicks{};
@@ -89,6 +90,13 @@ namespace gpfix::diagnostics
         std::uint64_t directionalExactOrderFrames{};
         std::uint64_t directionalIdentityDrops{};
         std::uint64_t directionalExtraSamples{};
+        std::uint64_t directionalEventPairFrames{};
+        std::uint64_t directionalExactEventFrames{};
+        std::uint64_t directionalFirstEvents{};
+        std::uint64_t directionalSecondEvents{};
+        std::uint64_t directionalPreambleEvents{};
+        std::uint64_t directionalVirtualEvents{};
+        std::uint64_t directionalEventDrops{};
     };
 
     // Hooks are installed only after the shared MinHook owner is active.

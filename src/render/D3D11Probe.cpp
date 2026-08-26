@@ -2737,6 +2737,34 @@ namespace gpfix::render
                                 shadowProfile.directionalCallsiteTicks[3],
                                 previousShadowProfile
                                     .directionalCallsiteTicks[3]));
+                        logging::info(
+                            "Directional accumulator events / 5s: hooks={}, pairFrames={}, exactEventFrames={}, firstEvents={}, secondEvents={}, virtualEvents={}, preambleEvents={}, eventDrops={}.",
+                            shadowProfile.eventHooksInstalled,
+                            delta(
+                                shadowProfile.directionalEventPairFrames,
+                                previousShadowProfile
+                                    .directionalEventPairFrames),
+                            delta(
+                                shadowProfile.directionalExactEventFrames,
+                                previousShadowProfile
+                                    .directionalExactEventFrames),
+                            delta(
+                                shadowProfile.directionalFirstEvents,
+                                previousShadowProfile.directionalFirstEvents),
+                            delta(
+                                shadowProfile.directionalSecondEvents,
+                                previousShadowProfile.directionalSecondEvents),
+                            delta(
+                                shadowProfile.directionalVirtualEvents,
+                                previousShadowProfile
+                                    .directionalVirtualEvents),
+                            delta(
+                                shadowProfile.directionalPreambleEvents,
+                                previousShadowProfile
+                                    .directionalPreambleEvents),
+                            delta(
+                                shadowProfile.directionalEventDrops,
+                                previousShadowProfile.directionalEventDrops));
                     }
                     previousShadowProfile = shadowProfile;
                     const auto focusCapture =

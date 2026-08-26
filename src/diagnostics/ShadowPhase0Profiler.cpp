@@ -24,9 +24,12 @@ namespace gpfix::diagnostics
         constexpr std::uintptr_t kDynamicKickoffRva = 0x2875720;
         constexpr std::uintptr_t kDynamicWorkerRva = 0x28757B0;
         constexpr std::uintptr_t kDynamicJoinRva = 0x2875790;
+        constexpr std::uintptr_t kAccumulatorVirtualRva = 0x281BD40;
+        constexpr std::uintptr_t kAccumulatorPreambleRva = 0x281DA40;
         constexpr std::size_t kShardCount = 64;
         constexpr std::uint8_t kAttributionCapacity = 8;
         constexpr std::size_t kDirectionalIdentityCapacity = 128;
+        constexpr std::size_t kDirectionalEventCapacity = 256;
         constexpr std::array<std::uintptr_t, 4> kDirectionalTraversalReturns{
             0x290D90D,
             0x290D9CD,
@@ -98,6 +101,19 @@ namespace gpfix::diagnostics
         constexpr std::array<std::uint8_t, 12> kDynamicJoinEntry{
             0x48, 0x8B, 0x0D, 0xD1, 0x14, 0x01, 0x04,
             0xE9, 0xE4, 0xA6, 0x35, 0xFF,
+        };
+        constexpr std::array<std::uint8_t, 19> kAccumulatorVirtualEntry{
+            0x48, 0x89, 0x5C, 0x24, 0x18,
+            0x48, 0x89, 0x7C, 0x24, 0x20,
+            0x41, 0x56,
+            0x48, 0x83, 0xEC, 0x20,
+            0x41, 0x8B, 0xF0,
+        };
+        constexpr std::array<std::uint8_t, 15> kAccumulatorPreambleEntry{
+            0x48, 0x89, 0x5C, 0x24, 0x08,
+            0x48, 0x89, 0x74, 0x24, 0x10,
+            0x57,
+            0x48, 0x83, 0xEC, 0x20,
         };
 
         struct alignas(64) CounterShard final
@@ -180,6 +196,13 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> directionalExactOrderFrames{};
             std::atomic<std::uint64_t> directionalIdentityDrops{};
             std::atomic<std::uint64_t> directionalExtraSamples{};
+            std::atomic<std::uint64_t> directionalEventPairFrames{};
+            std::atomic<std::uint64_t> directionalExactEventFrames{};
+            std::atomic<std::uint64_t> directionalFirstEvents{};
+            std::atomic<std::uint64_t> directionalSecondEvents{};
+            std::atomic<std::uint64_t> directionalPreambleEvents{};
+            std::atomic<std::uint64_t> directionalVirtualEvents{};
+            std::atomic<std::uint64_t> directionalEventDrops{};
         };
 
         enum class ShadowTraversalFamily : std::uint8_t
@@ -188,6 +211,22 @@ namespace gpfix::diagnostics
             frustumFocus,
             parabolic,
             unknown,
+        };
+
+        enum class DirectionalEventKind : std::uint8_t
+        {
+            accumulatorVirtual,
+            accumulatorPreamble,
+        };
+
+        struct DirectionalEvent final
+        {
+            std::uintptr_t value{};
+            DirectionalEventKind kind{};
+            std::uint8_t lane{};
+
+            [[nodiscard]] bool operator==(
+                const DirectionalEvent&) const noexcept = default;
         };
 
         struct TraversalScope final
@@ -201,6 +240,9 @@ namespace gpfix::diagnostics
                 identities{};
             std::size_t identityCount{};
             std::uint64_t identityDrops{};
+            std::array<DirectionalEvent, kDirectionalEventCapacity> events{};
+            std::size_t eventCount{};
+            std::uint64_t eventDrops{};
         };
 
         struct DirectionalTraversalSample final
@@ -210,6 +252,9 @@ namespace gpfix::diagnostics
                 identities{};
             std::size_t identityCount{};
             std::uint64_t identityDrops{};
+            std::array<DirectionalEvent, kDirectionalEventCapacity> events{};
+            std::size_t eventCount{};
+            std::uint64_t eventDrops{};
         };
 
         enum class AttributionKind : std::uint8_t
@@ -252,12 +297,20 @@ namespace gpfix::diagnostics
             std::uintptr_t);
         using UnaryFunction = void(__fastcall*)(std::uintptr_t);
         using NullaryFunction = void(__fastcall*)();
+        using AccumulatorVirtualFunction = std::uint8_t(__fastcall*)(
+            std::uintptr_t,
+            std::uintptr_t,
+            std::uint32_t);
+        using AccumulatorPreambleFunction = void(__fastcall*)(
+            std::uintptr_t,
+            std::uintptr_t);
 
         std::array<CounterShard, kShardCount> counterShards{};
         thread_local ThreadAttribution threadAttribution{};
         std::atomic<std::uint32_t> profilerLevel{};
         std::atomic_bool hooksInstalled{};
         std::atomic_bool stageHooksInstalled{};
+        std::atomic_bool eventHooksInstalled{};
         std::atomic<std::uint64_t> droppedThreads{};
         std::uintptr_t profilerModuleBase{};
         FrameCoordinatorFunction originalFrameCoordinator{};
@@ -271,6 +324,8 @@ namespace gpfix::diagnostics
         UnaryFunction originalDynamicKickoff{};
         UnaryFunction originalDynamicWorker{};
         NullaryFunction originalDynamicJoin{};
+        AccumulatorVirtualFunction originalAccumulatorVirtual{};
+        AccumulatorPreambleFunction originalAccumulatorPreamble{};
 
         [[nodiscard]] bool executableRange(
             const void* address,
@@ -518,6 +573,74 @@ namespace gpfix::diagnostics
                     threadAttribution.directionalSampleCount - 2,
                     std::memory_order_relaxed);
             }
+            counters->directionalEventPairFrames.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            counters->directionalFirstEvents.fetch_add(
+                first.eventCount,
+                std::memory_order_relaxed);
+            counters->directionalSecondEvents.fetch_add(
+                second.eventCount,
+                std::memory_order_relaxed);
+            auto eventStreamsMatch = first.eventCount == second.eventCount;
+            if (eventStreamsMatch) {
+                for (std::size_t index = 0;
+                     index < first.eventCount;
+                     ++index) {
+                    if (first.events[index] != second.events[index]) {
+                        eventStreamsMatch = false;
+                        break;
+                    }
+                }
+            }
+            if (eventStreamsMatch) {
+                counters->directionalExactEventFrames.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            for (std::size_t sampleIndex = 0;
+                 sampleIndex < 2;
+                 ++sampleIndex) {
+                const auto& sample =
+                    threadAttribution.directionalSamples[sampleIndex];
+                counters->directionalEventDrops.fetch_add(
+                    sample.eventDrops,
+                    std::memory_order_relaxed);
+                for (std::size_t eventIndex = 0;
+                     eventIndex < sample.eventCount;
+                     ++eventIndex) {
+                    auto& destination =
+                        sample.events[eventIndex].kind ==
+                                DirectionalEventKind::accumulatorPreamble ?
+                            counters->directionalPreambleEvents :
+                            counters->directionalVirtualEvents;
+                    destination.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+        }
+
+        void recordDirectionalEvent(
+            const DirectionalEventKind kind,
+            const std::uintptr_t value,
+            const std::uint32_t lane) noexcept
+        {
+            if (!enabled() || threadAttribution.traversalDepth == 0) {
+                return;
+            }
+            auto& traversal = threadAttribution.traversals[
+                threadAttribution.traversalDepth - 1];
+            if (traversal.family != ShadowTraversalFamily::directional) {
+                return;
+            }
+            if (traversal.eventCount >= traversal.events.size()) {
+                ++traversal.eventDrops;
+                return;
+            }
+            traversal.events[traversal.eventCount++] = {
+                .value = value,
+                .kind = kind,
+                .lane = static_cast<std::uint8_t>(lane),
+            };
         }
 
         void push(const AttributionKind kind) noexcept
@@ -645,6 +768,35 @@ namespace gpfix::diagnostics
             originalPassAppend(destination, pass, flags);
         }
 
+        std::uint8_t __fastcall hookAccumulatorVirtual(
+            const std::uintptr_t accumulator,
+            const std::uintptr_t object,
+            const std::uint32_t lane) noexcept
+        {
+            if (!originalAccumulatorVirtual) {
+                return 0;
+            }
+            recordDirectionalEvent(
+                DirectionalEventKind::accumulatorVirtual,
+                object,
+                lane);
+            return originalAccumulatorVirtual(accumulator, object, lane);
+        }
+
+        void __fastcall hookAccumulatorPreamble(
+            const std::uintptr_t accumulator,
+            const std::uintptr_t node) noexcept
+        {
+            if (!originalAccumulatorPreamble) {
+                return;
+            }
+            recordDirectionalEvent(
+                DirectionalEventKind::accumulatorPreamble,
+                node,
+                0);
+            originalAccumulatorPreamble(accumulator, node);
+        }
+
         void __fastcall hookTraversal(
             const std::uintptr_t owner,
             const std::uintptr_t accumulator) noexcept
@@ -684,10 +836,16 @@ namespace gpfix::diagnostics
                 sample.callsite = scope.directionalCallsite;
                 sample.identityCount = scope.identityCount;
                 sample.identityDrops = scope.identityDrops;
+                sample.eventCount = scope.eventCount;
+                sample.eventDrops = scope.eventDrops;
                 std::copy_n(
                     scope.identities.begin(),
                     scope.identityCount,
                     sample.identities.begin());
+                std::copy_n(
+                    scope.events.begin(),
+                    scope.eventCount,
+                    sample.events.begin());
             }
             if (counters) {
                 const auto ticks = end - scope.startTicks;
@@ -1166,6 +1324,85 @@ namespace gpfix::diagnostics
         stageHooksInstalled.store(true, std::memory_order_release);
         logging::info(
             "Installed exact Fallout4VR serial traversal, accumulation worker, merge, and dynamic-caster stage profiler boundaries.");
+
+        const std::array<void*, 2> eventTargets{
+            reinterpret_cast<void*>(module + kAccumulatorVirtualRva),
+            reinterpret_cast<void*>(module + kAccumulatorPreambleRva),
+        };
+        const std::array eventMatches{
+            verifyEntry(
+                "accumulator-virtual",
+                kAccumulatorVirtualRva,
+                eventTargets[0],
+                kAccumulatorVirtualEntry),
+            verifyEntry(
+                "accumulator-preamble",
+                kAccumulatorPreambleRva,
+                eventTargets[1],
+                kAccumulatorPreambleEntry),
+        };
+        if (std::any_of(
+                eventMatches.begin(),
+                eventMatches.end(),
+                [](const bool matches) noexcept { return !matches; })) {
+            logging::warn(
+                "Directional accumulator-event profiler identity gate failed; traversal and stage profiling remain active.");
+            return true;
+        }
+        const std::array<void*, 2> eventDetours{
+            reinterpret_cast<void*>(&hookAccumulatorVirtual),
+            reinterpret_cast<void*>(&hookAccumulatorPreamble),
+        };
+        std::array<void*, 2> eventTrampolines{};
+        std::size_t eventCreated{};
+        for (; eventCreated < eventTargets.size(); ++eventCreated) {
+            const auto status = MH_CreateHook(
+                eventTargets[eventCreated],
+                eventDetours[eventCreated],
+                &eventTrampolines[eventCreated]);
+            if (status != MH_OK ||
+                !executableRange(eventTrampolines[eventCreated], 1)) {
+                if (status == MH_OK) {
+                    ++eventCreated;
+                }
+                break;
+            }
+        }
+        if (eventCreated != eventTargets.size()) {
+            for (std::size_t index = 0; index < eventCreated; ++index) {
+                (void)MH_RemoveHook(eventTargets[index]);
+            }
+            logging::warn(
+                "Directional accumulator-event hook creation failed; traversal and stage profiling remain active.");
+            return true;
+        }
+        originalAccumulatorVirtual =
+            reinterpret_cast<AccumulatorVirtualFunction>(
+                eventTrampolines[0]);
+        originalAccumulatorPreamble =
+            reinterpret_cast<AccumulatorPreambleFunction>(
+                eventTrampolines[1]);
+        for (auto* target : eventTargets) {
+            if (MH_QueueEnableHook(target) != MH_OK) {
+                for (auto* rollback : eventTargets) {
+                    (void)MH_RemoveHook(rollback);
+                }
+                logging::warn(
+                    "Directional accumulator-event hook activation failed; traversal and stage profiling remain active.");
+                return true;
+            }
+        }
+        if (MH_ApplyQueued() != MH_OK) {
+            for (auto* target : eventTargets) {
+                (void)MH_RemoveHook(target);
+            }
+            logging::warn(
+                "Directional accumulator-event hook activation failed; traversal and stage profiling remain active.");
+            return true;
+        }
+        eventHooksInstalled.store(true, std::memory_order_release);
+        logging::info(
+            "Installed exact directional accumulator virtual and preamble event profiler boundaries.");
         return true;
     }
 
@@ -1257,6 +1494,8 @@ namespace gpfix::diagnostics
             .hooksInstalled = hooksInstalled.load(std::memory_order_acquire),
             .stageHooksInstalled =
                 stageHooksInstalled.load(std::memory_order_acquire),
+            .eventHooksInstalled =
+                eventHooksInstalled.load(std::memory_order_acquire),
             .level = profilerLevel.load(std::memory_order_acquire),
             .frameCalls = sum(&CounterShard::frameCalls),
             .frameTicks = sum(&CounterShard::frameTicks),
@@ -1344,6 +1583,20 @@ namespace gpfix::diagnostics
                 &CounterShard::directionalIdentityDrops),
             .directionalExtraSamples = sum(
                 &CounterShard::directionalExtraSamples),
+            .directionalEventPairFrames = sum(
+                &CounterShard::directionalEventPairFrames),
+            .directionalExactEventFrames = sum(
+                &CounterShard::directionalExactEventFrames),
+            .directionalFirstEvents = sum(
+                &CounterShard::directionalFirstEvents),
+            .directionalSecondEvents = sum(
+                &CounterShard::directionalSecondEvents),
+            .directionalPreambleEvents = sum(
+                &CounterShard::directionalPreambleEvents),
+            .directionalVirtualEvents = sum(
+                &CounterShard::directionalVirtualEvents),
+            .directionalEventDrops = sum(
+                &CounterShard::directionalEventDrops),
         };
     }
 }
