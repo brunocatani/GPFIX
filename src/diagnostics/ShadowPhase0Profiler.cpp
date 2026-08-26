@@ -107,7 +107,7 @@ namespace gpfix::diagnostics
             0x48, 0x89, 0x7C, 0x24, 0x20,
             0x41, 0x56,
             0x48, 0x83, 0xEC, 0x20,
-            0x41, 0x8B, 0xF0,
+            0x45, 0x8B, 0xF0,
         };
         constexpr std::array<std::uint8_t, 15> kAccumulatorPreambleEntry{
             0x48, 0x89, 0x5C, 0x24, 0x08,
@@ -572,6 +572,9 @@ namespace gpfix::diagnostics
                 counters->directionalExtraSamples.fetch_add(
                     threadAttribution.directionalSampleCount - 2,
                     std::memory_order_relaxed);
+            }
+            if (!eventHooksInstalled.load(std::memory_order_relaxed)) {
+                return;
             }
             counters->directionalEventPairFrames.fetch_add(
                 1,
