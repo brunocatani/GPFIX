@@ -124,12 +124,45 @@ namespace gpfix::diagnostics
         }
 
         template <std::size_t Size>
-        [[nodiscard]] bool exactEntry(
+        [[nodiscard]] bool verifyEntry(
+            const char* name,
+            const std::uintptr_t rva,
             const void* address,
             const std::array<std::uint8_t, Size>& expected) noexcept
         {
-            return executableRange(address, expected.size()) &&
+            const auto executable = executableRange(address, expected.size());
+            const auto matches = executable &&
                 std::memcmp(address, expected.data(), expected.size()) == 0;
+            if (matches) {
+                return true;
+            }
+            std::array<std::uint64_t, 4> liveWords{};
+            std::array<std::uint64_t, 4> expectedWords{};
+            std::memcpy(
+                expectedWords.data(),
+                expected.data(),
+                (std::min)(expected.size(), sizeof(expectedWords)));
+            if (executable) {
+                std::memcpy(
+                    liveWords.data(),
+                    address,
+                    (std::min)(expected.size(), sizeof(liveWords)));
+            }
+            logging::critical(
+                "Shadow profiler {} identity failed at RVA 0x{:X}: executable={}, size={}, live=[{:016X} {:016X} {:016X} {:016X}], expected=[{:016X} {:016X} {:016X} {:016X}].",
+                name,
+                rva,
+                executable,
+                expected.size(),
+                liveWords[0],
+                liveWords[1],
+                liveWords[2],
+                liveWords[3],
+                expectedWords[0],
+                expectedWords[1],
+                expectedWords[2],
+                expectedWords[3]);
+            return false;
         }
 
         [[nodiscard]] CounterShard* shard() noexcept
@@ -293,9 +326,27 @@ namespace gpfix::diagnostics
             reinterpret_cast<void*>(module + kCasterCollectorRva),
             reinterpret_cast<void*>(module + kPassAppendRva),
         };
-        if (!exactEntry(targets[0], kFrameCoordinatorEntry) ||
-            !exactEntry(targets[1], kCasterCollectorEntry) ||
-            !exactEntry(targets[2], kPassAppendEntry)) {
+        const std::array entryMatches{
+            verifyEntry(
+                "frame-coordinator",
+                kFrameCoordinatorRva,
+                targets[0],
+                kFrameCoordinatorEntry),
+            verifyEntry(
+                "caster-collector",
+                kCasterCollectorRva,
+                targets[1],
+                kCasterCollectorEntry),
+            verifyEntry(
+                "pass-append",
+                kPassAppendRva,
+                targets[2],
+                kPassAppendEntry),
+        };
+        if (std::any_of(
+                entryMatches.begin(),
+                entryMatches.end(),
+                [](const bool matches) noexcept { return !matches; })) {
             logging::critical(
                 "Shadow profiler native identity gate failed; all profiler hooks remain disabled.");
             return false;
