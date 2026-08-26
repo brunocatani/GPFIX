@@ -2553,6 +2553,93 @@ namespace gpfix::render
                             delta(
                                 shadowProfile.dynamicJoinTicks,
                                 previousShadowProfile.dynamicJoinTicks));
+                        constexpr std::array traversalBinNames{
+                            "0",
+                            "1-15",
+                            "16-31",
+                            "32-63",
+                            "64-127",
+                            "128-255",
+                            "256-511",
+                            "512-1023",
+                            "1024+",
+                        };
+                        std::string traversalHistogram;
+                        for (std::size_t index = 0;
+                             index < traversalBinNames.size();
+                             ++index) {
+                            if (!traversalHistogram.empty()) {
+                                traversalHistogram += ',';
+                            }
+                            traversalHistogram += fmt::format(
+                                "{}:[calls={},casters={},passes={},ticks={}]",
+                                traversalBinNames[index],
+                                delta(
+                                    shadowProfile.traversalBinCalls[index],
+                                    previousShadowProfile
+                                        .traversalBinCalls[index]),
+                                delta(
+                                    shadowProfile
+                                        .traversalBinCollectors[index],
+                                    previousShadowProfile
+                                        .traversalBinCollectors[index]),
+                                delta(
+                                    shadowProfile.traversalBinPasses[index],
+                                    previousShadowProfile
+                                        .traversalBinPasses[index]),
+                                delta(
+                                    shadowProfile.traversalBinTicks[index],
+                                    previousShadowProfile
+                                        .traversalBinTicks[index]));
+                        }
+                        logging::info(
+                            "Shadow traversal census / 5s: bins={{{}}}, families=[directional:calls{}/casters{}/passes{}/ticks{},frustumFocus:calls{}/casters{}/passes{}/ticks{},parabolic:calls{}/casters{}/passes{}/ticks{}], maximum=[casters={},passes={},ticks={}].",
+                            traversalHistogram,
+                            delta(
+                                shadowProfile.traversalFamilyCalls[0],
+                                previousShadowProfile.traversalFamilyCalls[0]),
+                            delta(
+                                shadowProfile.traversalFamilyCollectors[0],
+                                previousShadowProfile
+                                    .traversalFamilyCollectors[0]),
+                            delta(
+                                shadowProfile.traversalFamilyPasses[0],
+                                previousShadowProfile
+                                    .traversalFamilyPasses[0]),
+                            delta(
+                                shadowProfile.traversalFamilyTicks[0],
+                                previousShadowProfile.traversalFamilyTicks[0]),
+                            delta(
+                                shadowProfile.traversalFamilyCalls[1],
+                                previousShadowProfile.traversalFamilyCalls[1]),
+                            delta(
+                                shadowProfile.traversalFamilyCollectors[1],
+                                previousShadowProfile
+                                    .traversalFamilyCollectors[1]),
+                            delta(
+                                shadowProfile.traversalFamilyPasses[1],
+                                previousShadowProfile
+                                    .traversalFamilyPasses[1]),
+                            delta(
+                                shadowProfile.traversalFamilyTicks[1],
+                                previousShadowProfile.traversalFamilyTicks[1]),
+                            delta(
+                                shadowProfile.traversalFamilyCalls[2],
+                                previousShadowProfile.traversalFamilyCalls[2]),
+                            delta(
+                                shadowProfile.traversalFamilyCollectors[2],
+                                previousShadowProfile
+                                    .traversalFamilyCollectors[2]),
+                            delta(
+                                shadowProfile.traversalFamilyPasses[2],
+                                previousShadowProfile
+                                    .traversalFamilyPasses[2]),
+                            delta(
+                                shadowProfile.traversalFamilyTicks[2],
+                                previousShadowProfile.traversalFamilyTicks[2]),
+                            shadowProfile.maximumTraversalCollectors,
+                            shadowProfile.maximumTraversalPasses,
+                            shadowProfile.maximumTraversalTicks);
                     }
                     previousShadowProfile = shadowProfile;
                     const auto focusCapture =

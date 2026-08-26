@@ -26,6 +26,17 @@ namespace gpfix::diagnostics
         constexpr std::uintptr_t kDynamicJoinRva = 0x2875790;
         constexpr std::size_t kShardCount = 64;
         constexpr std::uint8_t kAttributionCapacity = 8;
+        constexpr std::array<std::uintptr_t, 4> kDirectionalTraversalReturns{
+            0x290D90D,
+            0x290D9CD,
+            0x290D9E2,
+            0x290DB92,
+        };
+        constexpr std::array<std::uintptr_t, 2> kFrustumTraversalReturns{
+            0x293181F,
+            0x29318CA,
+        };
+        constexpr std::uintptr_t kParabolicTraversalReturn = 0x27FF56B;
 
         constexpr std::array<std::uint8_t, 26> kFrameCoordinatorEntry{
             0x40, 0x55, 0x53, 0x56, 0x57,
@@ -122,6 +133,49 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> dynamicJoins{};
             std::atomic<std::uint64_t> dynamicLatencyTicks{};
             std::atomic<std::uint64_t> dynamicJoinTicks{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalHistogramBinCount>
+                traversalBinCalls{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalHistogramBinCount>
+                traversalBinTicks{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalHistogramBinCount>
+                traversalBinCollectors{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalHistogramBinCount>
+                traversalBinPasses{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalFamilyCount>
+                traversalFamilyCalls{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalFamilyCount>
+                traversalFamilyTicks{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalFamilyCount>
+                traversalFamilyCollectors{};
+            std::array<std::atomic<std::uint64_t>,
+                kShadowTraversalFamilyCount>
+                traversalFamilyPasses{};
+            std::atomic<std::uint64_t> maximumTraversalTicks{};
+            std::atomic<std::uint64_t> maximumTraversalCollectors{};
+            std::atomic<std::uint64_t> maximumTraversalPasses{};
+        };
+
+        enum class ShadowTraversalFamily : std::uint8_t
+        {
+            directional,
+            frustumFocus,
+            parabolic,
+            unknown,
+        };
+
+        struct TraversalScope final
+        {
+            ShadowTraversalFamily family{ ShadowTraversalFamily::unknown };
+            std::uint64_t startTicks{};
+            std::uint64_t collectorCalls{};
+            std::uint64_t passRecords{};
         };
 
         enum class AttributionKind : std::uint8_t
@@ -141,6 +195,8 @@ namespace gpfix::diagnostics
             std::array<std::uint64_t, kAttributionCapacity> taskStartTicks{};
             std::uint64_t captureStartTicks{};
             std::uint64_t dynamicStartTicks{};
+            std::array<TraversalScope, kAttributionCapacity> traversals{};
+            std::uint8_t traversalDepth{};
         };
 
         using FrameCoordinatorFunction = void(__fastcall*)(std::uintptr_t);
@@ -165,6 +221,7 @@ namespace gpfix::diagnostics
         std::atomic_bool hooksInstalled{};
         std::atomic_bool stageHooksInstalled{};
         std::atomic<std::uint64_t> droppedThreads{};
+        std::uintptr_t profilerModuleBase{};
         FrameCoordinatorFunction originalFrameCoordinator{};
         CasterCollectorFunction originalCasterCollector{};
         PassAppendFunction originalPassAppend{};
@@ -276,6 +333,73 @@ namespace gpfix::diagnostics
             return profilerLevel.load(std::memory_order_relaxed) != 0;
         }
 
+        [[nodiscard]] ShadowTraversalFamily classifyTraversal(
+            const std::uintptr_t returnAddress) noexcept
+        {
+            if (!profilerModuleBase || returnAddress < profilerModuleBase) {
+                return ShadowTraversalFamily::unknown;
+            }
+            const auto rva = returnAddress - profilerModuleBase;
+            if (std::find(
+                    kDirectionalTraversalReturns.begin(),
+                    kDirectionalTraversalReturns.end(),
+                    rva) != kDirectionalTraversalReturns.end()) {
+                return ShadowTraversalFamily::directional;
+            }
+            if (std::find(
+                    kFrustumTraversalReturns.begin(),
+                    kFrustumTraversalReturns.end(),
+                    rva) != kFrustumTraversalReturns.end()) {
+                return ShadowTraversalFamily::frustumFocus;
+            }
+            return rva == kParabolicTraversalReturn ?
+                ShadowTraversalFamily::parabolic :
+                ShadowTraversalFamily::unknown;
+        }
+
+        [[nodiscard]] std::size_t traversalBin(
+            const std::uint64_t collectorCalls) noexcept
+        {
+            if (collectorCalls == 0) {
+                return 0;
+            }
+            if (collectorCalls <= 15) {
+                return 1;
+            }
+            if (collectorCalls <= 31) {
+                return 2;
+            }
+            if (collectorCalls <= 63) {
+                return 3;
+            }
+            if (collectorCalls <= 127) {
+                return 4;
+            }
+            if (collectorCalls <= 255) {
+                return 5;
+            }
+            if (collectorCalls <= 511) {
+                return 6;
+            }
+            if (collectorCalls <= 1023) {
+                return 7;
+            }
+            return 8;
+        }
+
+        void updateMaximum(
+            std::atomic<std::uint64_t>& destination,
+            const std::uint64_t value) noexcept
+        {
+            auto current = destination.load(std::memory_order_relaxed);
+            while (current < value && !destination.compare_exchange_weak(
+                       current,
+                       value,
+                       std::memory_order_relaxed,
+                       std::memory_order_relaxed)) {
+            }
+        }
+
         void push(const AttributionKind kind) noexcept
         {
             if (threadAttribution.depth >= kAttributionCapacity) {
@@ -344,6 +468,10 @@ namespace gpfix::diagnostics
                 return originalCasterCollector(
                     accumulator, geometry, shaderProperty, lane);
             }
+            if (threadAttribution.traversalDepth != 0) {
+                ++threadAttribution.traversals[
+                    threadAttribution.traversalDepth - 1].collectorCalls;
+            }
             auto* counters = shard();
             const auto start = __rdtsc();
             push(AttributionKind::collector);
@@ -370,6 +498,10 @@ namespace gpfix::diagnostics
                 return;
             }
             if (enabled() && threadAttribution.collectorDepth != 0) {
+                if (threadAttribution.traversalDepth != 0) {
+                    ++threadAttribution.traversals[
+                        threadAttribution.traversalDepth - 1].passRecords;
+                }
                 if (auto* counters = shard()) {
                     counters->passRecords.fetch_add(
                         1,
@@ -386,18 +518,62 @@ namespace gpfix::diagnostics
             if (!originalTraversal) {
                 return;
             }
-            if (!enabled()) {
+            const auto family = classifyTraversal(
+                reinterpret_cast<std::uintptr_t>(_ReturnAddress()));
+            if (!enabled() || family == ShadowTraversalFamily::unknown ||
+                threadAttribution.traversalDepth >= kAttributionCapacity) {
                 originalTraversal(owner, accumulator);
                 return;
             }
             auto* counters = shard();
-            const auto start = __rdtsc();
+            auto& scope = threadAttribution.traversals[
+                threadAttribution.traversalDepth++];
+            scope = {
+                .family = family,
+                .startTicks = __rdtsc(),
+            };
             originalTraversal(owner, accumulator);
+            const auto end = __rdtsc();
+            --threadAttribution.traversalDepth;
             if (counters) {
+                const auto ticks = end - scope.startTicks;
+                const auto bin = traversalBin(scope.collectorCalls);
+                const auto familyIndex = static_cast<std::size_t>(family);
                 counters->traversalCalls.fetch_add(1, std::memory_order_relaxed);
                 counters->traversalTicks.fetch_add(
-                    __rdtsc() - start,
+                    ticks,
                     std::memory_order_relaxed);
+                counters->traversalBinCalls[bin].fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                counters->traversalBinTicks[bin].fetch_add(
+                    ticks,
+                    std::memory_order_relaxed);
+                counters->traversalBinCollectors[bin].fetch_add(
+                    scope.collectorCalls,
+                    std::memory_order_relaxed);
+                counters->traversalBinPasses[bin].fetch_add(
+                    scope.passRecords,
+                    std::memory_order_relaxed);
+                counters->traversalFamilyCalls[familyIndex].fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                counters->traversalFamilyTicks[familyIndex].fetch_add(
+                    ticks,
+                    std::memory_order_relaxed);
+                counters->traversalFamilyCollectors[familyIndex].fetch_add(
+                    scope.collectorCalls,
+                    std::memory_order_relaxed);
+                counters->traversalFamilyPasses[familyIndex].fetch_add(
+                    scope.passRecords,
+                    std::memory_order_relaxed);
+                updateMaximum(counters->maximumTraversalTicks, ticks);
+                updateMaximum(
+                    counters->maximumTraversalCollectors,
+                    scope.collectorCalls);
+                updateMaximum(
+                    counters->maximumTraversalPasses,
+                    scope.passRecords);
             }
         }
 
@@ -562,6 +738,32 @@ namespace gpfix::diagnostics
             }
             return total;
         }
+
+        template <std::size_t Size, typename Member>
+        [[nodiscard]] std::array<std::uint64_t, Size> sumArray(
+            Member member) noexcept
+        {
+            std::array<std::uint64_t, Size> totals{};
+            for (const auto& counters : counterShards) {
+                for (std::size_t index = 0; index < Size; ++index) {
+                    totals[index] += (counters.*member)[index].load(
+                        std::memory_order_relaxed);
+                }
+            }
+            return totals;
+        }
+
+        template <typename Member>
+        [[nodiscard]] std::uint64_t maximum(Member member) noexcept
+        {
+            std::uint64_t result{};
+            for (const auto& counters : counterShards) {
+                result = (std::max)(
+                    result,
+                    (counters.*member).load(std::memory_order_relaxed));
+            }
+            return result;
+        }
     }
 
     bool installShadowPhase0ProfilerHooks() noexcept
@@ -576,6 +778,7 @@ namespace gpfix::diagnostics
             module > UINTPTR_MAX - kPassAppendRva) {
             return false;
         }
+        profilerModuleBase = module;
         const std::array<void*, 3> targets{
             reinterpret_cast<void*>(module + kFrameCoordinatorRva),
             reinterpret_cast<void*>(module + kCasterCollectorRva),
@@ -916,6 +1119,33 @@ namespace gpfix::diagnostics
             .dynamicJoins = sum(&CounterShard::dynamicJoins),
             .dynamicLatencyTicks = sum(&CounterShard::dynamicLatencyTicks),
             .dynamicJoinTicks = sum(&CounterShard::dynamicJoinTicks),
+            .traversalBinCalls = sumArray<
+                kShadowTraversalHistogramBinCount>(
+                &CounterShard::traversalBinCalls),
+            .traversalBinTicks = sumArray<
+                kShadowTraversalHistogramBinCount>(
+                &CounterShard::traversalBinTicks),
+            .traversalBinCollectors = sumArray<
+                kShadowTraversalHistogramBinCount>(
+                &CounterShard::traversalBinCollectors),
+            .traversalBinPasses = sumArray<
+                kShadowTraversalHistogramBinCount>(
+                &CounterShard::traversalBinPasses),
+            .traversalFamilyCalls = sumArray<kShadowTraversalFamilyCount>(
+                &CounterShard::traversalFamilyCalls),
+            .traversalFamilyTicks = sumArray<kShadowTraversalFamilyCount>(
+                &CounterShard::traversalFamilyTicks),
+            .traversalFamilyCollectors = sumArray<
+                kShadowTraversalFamilyCount>(
+                &CounterShard::traversalFamilyCollectors),
+            .traversalFamilyPasses = sumArray<kShadowTraversalFamilyCount>(
+                &CounterShard::traversalFamilyPasses),
+            .maximumTraversalTicks = maximum(
+                &CounterShard::maximumTraversalTicks),
+            .maximumTraversalCollectors = maximum(
+                &CounterShard::maximumTraversalCollectors),
+            .maximumTraversalPasses = maximum(
+                &CounterShard::maximumTraversalPasses),
         };
     }
 }

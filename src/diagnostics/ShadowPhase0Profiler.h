@@ -1,9 +1,14 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace gpfix::diagnostics
 {
+    inline constexpr std::size_t kShadowTraversalHistogramBinCount = 9;
+    inline constexpr std::size_t kShadowTraversalFamilyCount = 3;
+
     enum class ShadowDrawKind : std::uint8_t
     {
         indexed,
@@ -49,6 +54,25 @@ namespace gpfix::diagnostics
         std::uint64_t dynamicJoins{};
         std::uint64_t dynamicLatencyTicks{};
         std::uint64_t dynamicJoinTicks{};
+        std::array<std::uint64_t, kShadowTraversalHistogramBinCount>
+            traversalBinCalls{};
+        std::array<std::uint64_t, kShadowTraversalHistogramBinCount>
+            traversalBinTicks{};
+        std::array<std::uint64_t, kShadowTraversalHistogramBinCount>
+            traversalBinCollectors{};
+        std::array<std::uint64_t, kShadowTraversalHistogramBinCount>
+            traversalBinPasses{};
+        std::array<std::uint64_t, kShadowTraversalFamilyCount>
+            traversalFamilyCalls{};
+        std::array<std::uint64_t, kShadowTraversalFamilyCount>
+            traversalFamilyTicks{};
+        std::array<std::uint64_t, kShadowTraversalFamilyCount>
+            traversalFamilyCollectors{};
+        std::array<std::uint64_t, kShadowTraversalFamilyCount>
+            traversalFamilyPasses{};
+        std::uint64_t maximumTraversalTicks{};
+        std::uint64_t maximumTraversalCollectors{};
+        std::uint64_t maximumTraversalPasses{};
     };
 
     // Hooks are installed only after the shared MinHook owner is active.
