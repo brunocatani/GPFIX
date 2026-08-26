@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 
 namespace gpfix::diagnostics
@@ -29,7 +30,6 @@ namespace gpfix::diagnostics
         constexpr std::size_t kShardCount = 64;
         constexpr std::uint8_t kAttributionCapacity = 8;
         constexpr std::size_t kDirectionalIdentityCapacity = 128;
-        constexpr std::size_t kDirectionalEventCapacity = 256;
         constexpr std::array<std::uintptr_t, 4> kDirectionalTraversalReturns{
             0x290D90D,
             0x290D9CD,
@@ -219,16 +219,6 @@ namespace gpfix::diagnostics
             accumulatorPreamble,
         };
 
-        struct DirectionalEvent final
-        {
-            std::uintptr_t value{};
-            DirectionalEventKind kind{};
-            std::uint8_t lane{};
-
-            [[nodiscard]] bool operator==(
-                const DirectionalEvent&) const noexcept = default;
-        };
-
         struct TraversalScope final
         {
             ShadowTraversalFamily family{ ShadowTraversalFamily::unknown };
@@ -240,9 +230,11 @@ namespace gpfix::diagnostics
                 identities{};
             std::size_t identityCount{};
             std::uint64_t identityDrops{};
-            std::array<DirectionalEvent, kDirectionalEventCapacity> events{};
             std::size_t eventCount{};
-            std::uint64_t eventDrops{};
+            std::uint64_t virtualEventCount{};
+            std::uint64_t preambleEventCount{};
+            std::uint64_t eventHashA{};
+            std::uint64_t eventHashB{};
         };
 
         struct DirectionalTraversalSample final
@@ -252,9 +244,11 @@ namespace gpfix::diagnostics
                 identities{};
             std::size_t identityCount{};
             std::uint64_t identityDrops{};
-            std::array<DirectionalEvent, kDirectionalEventCapacity> events{};
             std::size_t eventCount{};
-            std::uint64_t eventDrops{};
+            std::uint64_t virtualEventCount{};
+            std::uint64_t preambleEventCount{};
+            std::uint64_t eventHashA{};
+            std::uint64_t eventHashB{};
         };
 
         enum class AttributionKind : std::uint8_t
@@ -585,41 +579,23 @@ namespace gpfix::diagnostics
             counters->directionalSecondEvents.fetch_add(
                 second.eventCount,
                 std::memory_order_relaxed);
-            auto eventStreamsMatch = first.eventCount == second.eventCount;
-            if (eventStreamsMatch) {
-                for (std::size_t index = 0;
-                     index < first.eventCount;
-                     ++index) {
-                    if (first.events[index] != second.events[index]) {
-                        eventStreamsMatch = false;
-                        break;
-                    }
-                }
-            }
+            const auto eventStreamsMatch =
+                first.eventCount == second.eventCount &&
+                first.virtualEventCount == second.virtualEventCount &&
+                first.preambleEventCount == second.preambleEventCount &&
+                first.eventHashA == second.eventHashA &&
+                first.eventHashB == second.eventHashB;
             if (eventStreamsMatch) {
                 counters->directionalExactEventFrames.fetch_add(
                     1,
                     std::memory_order_relaxed);
             }
-            for (std::size_t sampleIndex = 0;
-                 sampleIndex < 2;
-                 ++sampleIndex) {
-                const auto& sample =
-                    threadAttribution.directionalSamples[sampleIndex];
-                counters->directionalEventDrops.fetch_add(
-                    sample.eventDrops,
-                    std::memory_order_relaxed);
-                for (std::size_t eventIndex = 0;
-                     eventIndex < sample.eventCount;
-                     ++eventIndex) {
-                    auto& destination =
-                        sample.events[eventIndex].kind ==
-                                DirectionalEventKind::accumulatorPreamble ?
-                            counters->directionalPreambleEvents :
-                            counters->directionalVirtualEvents;
-                    destination.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
+            counters->directionalPreambleEvents.fetch_add(
+                first.preambleEventCount + second.preambleEventCount,
+                std::memory_order_relaxed);
+            counters->directionalVirtualEvents.fetch_add(
+                first.virtualEventCount + second.virtualEventCount,
+                std::memory_order_relaxed);
         }
 
         void recordDirectionalEvent(
@@ -635,15 +611,25 @@ namespace gpfix::diagnostics
             if (traversal.family != ShadowTraversalFamily::directional) {
                 return;
             }
-            if (traversal.eventCount >= traversal.events.size()) {
-                ++traversal.eventDrops;
-                return;
+            const auto token = value ^
+                (static_cast<std::uint64_t>(kind) << 61U) ^
+                (static_cast<std::uint64_t>(lane) << 48U);
+            if (traversal.eventCount == 0) {
+                traversal.eventHashA = 1469598103934665603ULL;
+                traversal.eventHashB = 0x9E3779B97F4A7C15ULL;
             }
-            traversal.events[traversal.eventCount++] = {
-                .value = value,
-                .kind = kind,
-                .lane = static_cast<std::uint8_t>(lane),
-            };
+            traversal.eventHashA ^= token;
+            traversal.eventHashA *= 1099511628211ULL;
+            traversal.eventHashB = std::rotl(
+                traversal.eventHashB ^
+                    (token + 0xD6E8FEB86659FD93ULL),
+                27);
+            ++traversal.eventCount;
+            if (kind == DirectionalEventKind::accumulatorPreamble) {
+                ++traversal.preambleEventCount;
+            } else {
+                ++traversal.virtualEventCount;
+            }
         }
 
         void push(const AttributionKind kind) noexcept
@@ -840,15 +826,14 @@ namespace gpfix::diagnostics
                 sample.identityCount = scope.identityCount;
                 sample.identityDrops = scope.identityDrops;
                 sample.eventCount = scope.eventCount;
-                sample.eventDrops = scope.eventDrops;
+                sample.virtualEventCount = scope.virtualEventCount;
+                sample.preambleEventCount = scope.preambleEventCount;
+                sample.eventHashA = scope.eventHashA;
+                sample.eventHashB = scope.eventHashB;
                 std::copy_n(
                     scope.identities.begin(),
                     scope.identityCount,
                     sample.identities.begin());
-                std::copy_n(
-                    scope.events.begin(),
-                    scope.eventCount,
-                    sample.events.begin());
             }
             if (counters) {
                 const auto ticks = end - scope.startTicks;
