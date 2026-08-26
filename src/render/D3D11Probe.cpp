@@ -2502,6 +2502,57 @@ namespace gpfix::render
                             delta(
                                 shadowProfile.droppedThreads,
                                 previousShadowProfile.droppedThreads));
+                        logging::info(
+                            "Shadow Phase 0 stages / 5s: hooks={}, traversal={} cpuTicks={}, serialCapture={} cpuTicks={}, dispatch={} cpuTicks={}, workers={} cpuTicks={}, merge={} cpuTicks={}, dynamic=[kickoffs={},workers={} cpuTicks={},joins={},latencyTicks={},joinTicks={}].",
+                            shadowProfile.stageHooksInstalled,
+                            delta(
+                                shadowProfile.traversalCalls,
+                                previousShadowProfile.traversalCalls),
+                            delta(
+                                shadowProfile.traversalTicks,
+                                previousShadowProfile.traversalTicks),
+                            delta(
+                                shadowProfile.serialCaptureCalls,
+                                previousShadowProfile.serialCaptureCalls),
+                            delta(
+                                shadowProfile.serialCaptureTicks,
+                                previousShadowProfile.serialCaptureTicks),
+                            delta(
+                                shadowProfile.dispatchCalls,
+                                previousShadowProfile.dispatchCalls),
+                            delta(
+                                shadowProfile.dispatchTicks,
+                                previousShadowProfile.dispatchTicks),
+                            delta(
+                                shadowProfile.workerCalls,
+                                previousShadowProfile.workerCalls),
+                            delta(
+                                shadowProfile.workerTicks,
+                                previousShadowProfile.workerTicks),
+                            delta(
+                                shadowProfile.mergeCalls,
+                                previousShadowProfile.mergeCalls),
+                            delta(
+                                shadowProfile.mergeTicks,
+                                previousShadowProfile.mergeTicks),
+                            delta(
+                                shadowProfile.dynamicKickoffs,
+                                previousShadowProfile.dynamicKickoffs),
+                            delta(
+                                shadowProfile.dynamicWorkerCalls,
+                                previousShadowProfile.dynamicWorkerCalls),
+                            delta(
+                                shadowProfile.dynamicWorkerTicks,
+                                previousShadowProfile.dynamicWorkerTicks),
+                            delta(
+                                shadowProfile.dynamicJoins,
+                                previousShadowProfile.dynamicJoins),
+                            delta(
+                                shadowProfile.dynamicLatencyTicks,
+                                previousShadowProfile.dynamicLatencyTicks),
+                            delta(
+                                shadowProfile.dynamicJoinTicks,
+                                previousShadowProfile.dynamicJoinTicks));
                     }
                     previousShadowProfile = shadowProfile;
                     const auto focusCapture =

@@ -16,6 +16,14 @@ namespace gpfix::diagnostics
         constexpr std::uintptr_t kFrameCoordinatorRva = 0x2846D60;
         constexpr std::uintptr_t kCasterCollectorRva = 0x281C730;
         constexpr std::uintptr_t kPassAppendRva = 0x28206D0;
+        constexpr std::uintptr_t kTraversalRva = 0x1D4CF30;
+        constexpr std::uintptr_t kCaptureBeginRva = 0x28755C0;
+        constexpr std::uintptr_t kDispatchRva = 0x2875600;
+        constexpr std::uintptr_t kWorkerRva = 0x2875A70;
+        constexpr std::uintptr_t kMergeRva = 0x2875BA0;
+        constexpr std::uintptr_t kDynamicKickoffRva = 0x2875720;
+        constexpr std::uintptr_t kDynamicWorkerRva = 0x28757B0;
+        constexpr std::uintptr_t kDynamicJoinRva = 0x2875790;
         constexpr std::size_t kShardCount = 64;
         constexpr std::uint8_t kAttributionCapacity = 8;
 
@@ -38,6 +46,47 @@ namespace gpfix::diagnostics
             0x48, 0x8B, 0xD9,
             0x41, 0x8B, 0xF8,
         };
+        constexpr std::array<std::uint8_t, 30> kTraversalEntry{
+            0x48, 0x89, 0x5C, 0x24, 0x08,
+            0x48, 0x89, 0x6C, 0x24, 0x10,
+            0x48, 0x89, 0x74, 0x24, 0x18,
+            0x48, 0x89, 0x7C, 0x24, 0x20,
+            0x41, 0x54, 0x41, 0x56, 0x41, 0x57,
+            0x48, 0x83, 0xEC, 0x30,
+        };
+        constexpr std::array<std::uint8_t, 9> kCaptureBeginEntry{
+            0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00,
+        };
+        constexpr std::array<std::uint8_t, 15> kDispatchEntry{
+            0x48, 0x89, 0x5C, 0x24, 0x08,
+            0x48, 0x89, 0x74, 0x24, 0x10,
+            0x57, 0x48, 0x83, 0xEC, 0x20,
+        };
+        constexpr std::array<std::uint8_t, 22> kWorkerEntry{
+            0x48, 0x89, 0x5C, 0x24, 0x18,
+            0x55, 0x56, 0x41, 0x56,
+            0x48, 0x83, 0xEC, 0x20,
+            0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00,
+        };
+        constexpr std::array<std::uint8_t, 9> kMergeEntry{
+            0x53, 0x41, 0x56, 0x41, 0x57,
+            0x48, 0x83, 0xEC, 0x20,
+        };
+        constexpr std::array<std::uint8_t, 15> kDynamicKickoffEntry{
+            0x48, 0x89, 0x5C, 0x24, 0x08,
+            0x57, 0x48, 0x83, 0xEC, 0x20,
+            0xBB, 0x01, 0x00, 0x00, 0x00,
+        };
+        constexpr std::array<std::uint8_t, 16> kDynamicWorkerEntry{
+            0x48, 0x89, 0x6C, 0x24, 0x20,
+            0x56, 0x57, 0x41, 0x56,
+            0x48, 0x83, 0xEC, 0x30,
+            0x48, 0x8B, 0xE9,
+        };
+        constexpr std::array<std::uint8_t, 12> kDynamicJoinEntry{
+            0x48, 0x8B, 0x0D, 0xD1, 0x14, 0x01, 0x04,
+            0xE9, 0xE4, 0xA6, 0x35, 0xFF,
+        };
 
         struct alignas(64) CounterShard final
         {
@@ -57,6 +106,22 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> drawElements{};
             std::atomic<std::uint64_t> drawInstances{};
             std::atomic<std::uint64_t> attributionOverflows{};
+            std::atomic<std::uint64_t> traversalCalls{};
+            std::atomic<std::uint64_t> traversalTicks{};
+            std::atomic<std::uint64_t> serialCaptureCalls{};
+            std::atomic<std::uint64_t> serialCaptureTicks{};
+            std::atomic<std::uint64_t> dispatchCalls{};
+            std::atomic<std::uint64_t> dispatchTicks{};
+            std::atomic<std::uint64_t> workerCalls{};
+            std::atomic<std::uint64_t> workerTicks{};
+            std::atomic<std::uint64_t> mergeCalls{};
+            std::atomic<std::uint64_t> mergeTicks{};
+            std::atomic<std::uint64_t> dynamicKickoffs{};
+            std::atomic<std::uint64_t> dynamicWorkerCalls{};
+            std::atomic<std::uint64_t> dynamicWorkerTicks{};
+            std::atomic<std::uint64_t> dynamicJoins{};
+            std::atomic<std::uint64_t> dynamicLatencyTicks{};
+            std::atomic<std::uint64_t> dynamicJoinTicks{};
         };
 
         enum class AttributionKind : std::uint8_t
@@ -74,6 +139,8 @@ namespace gpfix::diagnostics
             std::uint8_t collectorDepth{};
             std::uint8_t taskDepth{};
             std::array<std::uint64_t, kAttributionCapacity> taskStartTicks{};
+            std::uint64_t captureStartTicks{};
+            std::uint64_t dynamicStartTicks{};
         };
 
         using FrameCoordinatorFunction = void(__fastcall*)(std::uintptr_t);
@@ -86,15 +153,29 @@ namespace gpfix::diagnostics
             std::uintptr_t,
             std::uintptr_t,
             std::uint32_t);
+        using TraversalFunction = void(__fastcall*)(
+            std::uintptr_t,
+            std::uintptr_t);
+        using UnaryFunction = void(__fastcall*)(std::uintptr_t);
+        using NullaryFunction = void(__fastcall*)();
 
         std::array<CounterShard, kShardCount> counterShards{};
         thread_local ThreadAttribution threadAttribution{};
         std::atomic<std::uint32_t> profilerLevel{};
         std::atomic_bool hooksInstalled{};
+        std::atomic_bool stageHooksInstalled{};
         std::atomic<std::uint64_t> droppedThreads{};
         FrameCoordinatorFunction originalFrameCoordinator{};
         CasterCollectorFunction originalCasterCollector{};
         PassAppendFunction originalPassAppend{};
+        TraversalFunction originalTraversal{};
+        UnaryFunction originalCaptureBegin{};
+        NullaryFunction originalDispatch{};
+        UnaryFunction originalWorker{};
+        NullaryFunction originalMerge{};
+        UnaryFunction originalDynamicKickoff{};
+        UnaryFunction originalDynamicWorker{};
+        NullaryFunction originalDynamicJoin{};
 
         [[nodiscard]] bool executableRange(
             const void* address,
@@ -298,6 +379,180 @@ namespace gpfix::diagnostics
             originalPassAppend(destination, pass, flags);
         }
 
+        void __fastcall hookTraversal(
+            const std::uintptr_t owner,
+            const std::uintptr_t accumulator) noexcept
+        {
+            if (!originalTraversal) {
+                return;
+            }
+            if (!enabled()) {
+                originalTraversal(owner, accumulator);
+                return;
+            }
+            auto* counters = shard();
+            const auto start = __rdtsc();
+            originalTraversal(owner, accumulator);
+            if (counters) {
+                counters->traversalCalls.fetch_add(1, std::memory_order_relaxed);
+                counters->traversalTicks.fetch_add(
+                    __rdtsc() - start,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        void __fastcall hookCaptureBegin(
+            const std::uintptr_t accumulator) noexcept
+        {
+            if (!originalCaptureBegin) {
+                return;
+            }
+            originalCaptureBegin(accumulator);
+            threadAttribution.captureStartTicks =
+                enabled() ? __rdtsc() : 0;
+        }
+
+        void __fastcall hookDispatch() noexcept
+        {
+            if (!originalDispatch) {
+                return;
+            }
+            if (!enabled()) {
+                threadAttribution.captureStartTicks = 0;
+                originalDispatch();
+                return;
+            }
+            auto* counters = shard();
+            const auto dispatchStart = __rdtsc();
+            const auto captureStart = threadAttribution.captureStartTicks;
+            threadAttribution.captureStartTicks = 0;
+            if (counters && captureStart != 0) {
+                counters->serialCaptureCalls.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                counters->serialCaptureTicks.fetch_add(
+                    dispatchStart - captureStart,
+                    std::memory_order_relaxed);
+            }
+            originalDispatch();
+            if (counters) {
+                counters->dispatchCalls.fetch_add(1, std::memory_order_relaxed);
+                counters->dispatchTicks.fetch_add(
+                    __rdtsc() - dispatchStart,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        void __fastcall hookWorker(const std::uintptr_t context) noexcept
+        {
+            if (!originalWorker) {
+                return;
+            }
+            if (!enabled()) {
+                originalWorker(context);
+                return;
+            }
+            auto* counters = shard();
+            const auto start = __rdtsc();
+            originalWorker(context);
+            if (counters) {
+                counters->workerCalls.fetch_add(1, std::memory_order_relaxed);
+                counters->workerTicks.fetch_add(
+                    __rdtsc() - start,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        void __fastcall hookMerge() noexcept
+        {
+            if (!originalMerge) {
+                return;
+            }
+            if (!enabled()) {
+                originalMerge();
+                return;
+            }
+            auto* counters = shard();
+            const auto start = __rdtsc();
+            originalMerge();
+            if (counters) {
+                counters->mergeCalls.fetch_add(1, std::memory_order_relaxed);
+                counters->mergeTicks.fetch_add(
+                    __rdtsc() - start,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        void __fastcall hookDynamicKickoff(
+            const std::uintptr_t accumulator) noexcept
+        {
+            if (!originalDynamicKickoff) {
+                return;
+            }
+            originalDynamicKickoff(accumulator);
+            if (!enabled()) {
+                threadAttribution.dynamicStartTicks = 0;
+                return;
+            }
+            threadAttribution.dynamicStartTicks = __rdtsc();
+            if (auto* counters = shard()) {
+                counters->dynamicKickoffs.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        void __fastcall hookDynamicWorker(const std::uintptr_t ordinal) noexcept
+        {
+            if (!originalDynamicWorker) {
+                return;
+            }
+            if (!enabled()) {
+                originalDynamicWorker(ordinal);
+                return;
+            }
+            auto* counters = shard();
+            const auto start = __rdtsc();
+            originalDynamicWorker(ordinal);
+            if (counters) {
+                counters->dynamicWorkerCalls.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                counters->dynamicWorkerTicks.fetch_add(
+                    __rdtsc() - start,
+                    std::memory_order_relaxed);
+            }
+        }
+
+        void __fastcall hookDynamicJoin() noexcept
+        {
+            if (!originalDynamicJoin) {
+                return;
+            }
+            if (!enabled()) {
+                threadAttribution.dynamicStartTicks = 0;
+                originalDynamicJoin();
+                return;
+            }
+            auto* counters = shard();
+            const auto joinStart = __rdtsc();
+            originalDynamicJoin();
+            const auto end = __rdtsc();
+            const auto dynamicStart = threadAttribution.dynamicStartTicks;
+            threadAttribution.dynamicStartTicks = 0;
+            if (counters) {
+                counters->dynamicJoins.fetch_add(1, std::memory_order_relaxed);
+                counters->dynamicJoinTicks.fetch_add(
+                    end - joinStart,
+                    std::memory_order_relaxed);
+                if (dynamicStart != 0) {
+                    counters->dynamicLatencyTicks.fetch_add(
+                        end - dynamicStart,
+                        std::memory_order_relaxed);
+                }
+            }
+        }
+
         template <typename Member>
         [[nodiscard]] std::uint64_t sum(Member member) noexcept
         {
@@ -405,6 +660,137 @@ namespace gpfix::diagnostics
         hooksInstalled.store(true, std::memory_order_release);
         logging::info(
             "Installed exact Fallout4VR shadow frame, caster, and pass profiler boundaries; level 0 remains pass-through.");
+
+        const std::array<void*, 8> stageTargets{
+            reinterpret_cast<void*>(module + kTraversalRva),
+            reinterpret_cast<void*>(module + kCaptureBeginRva),
+            reinterpret_cast<void*>(module + kDispatchRva),
+            reinterpret_cast<void*>(module + kWorkerRva),
+            reinterpret_cast<void*>(module + kMergeRva),
+            reinterpret_cast<void*>(module + kDynamicKickoffRva),
+            reinterpret_cast<void*>(module + kDynamicWorkerRva),
+            reinterpret_cast<void*>(module + kDynamicJoinRva),
+        };
+        const std::array stageMatches{
+            verifyEntry(
+                "scene-traversal",
+                kTraversalRva,
+                stageTargets[0],
+                kTraversalEntry),
+            verifyEntry(
+                "capture-begin",
+                kCaptureBeginRva,
+                stageTargets[1],
+                kCaptureBeginEntry),
+            verifyEntry(
+                "dispatch-wait-merge",
+                kDispatchRva,
+                stageTargets[2],
+                kDispatchEntry),
+            verifyEntry(
+                "accepted-job-worker",
+                kWorkerRva,
+                stageTargets[3],
+                kWorkerEntry),
+            verifyEntry(
+                "serial-merge",
+                kMergeRva,
+                stageTargets[4],
+                kMergeEntry),
+            verifyEntry(
+                "dynamic-kickoff",
+                kDynamicKickoffRva,
+                stageTargets[5],
+                kDynamicKickoffEntry),
+            verifyEntry(
+                "dynamic-worker",
+                kDynamicWorkerRva,
+                stageTargets[6],
+                kDynamicWorkerEntry),
+            verifyEntry(
+                "dynamic-join",
+                kDynamicJoinRva,
+                stageTargets[7],
+                kDynamicJoinEntry),
+        };
+        if (std::any_of(
+                stageMatches.begin(),
+                stageMatches.end(),
+                [](const bool matches) noexcept { return !matches; })) {
+            logging::warn(
+                "Detailed shadow-stage profiler identity gate failed; broad frame/caster/pass profiling remains active.");
+            return true;
+        }
+        const std::array<void*, 8> stageDetours{
+            reinterpret_cast<void*>(&hookTraversal),
+            reinterpret_cast<void*>(&hookCaptureBegin),
+            reinterpret_cast<void*>(&hookDispatch),
+            reinterpret_cast<void*>(&hookWorker),
+            reinterpret_cast<void*>(&hookMerge),
+            reinterpret_cast<void*>(&hookDynamicKickoff),
+            reinterpret_cast<void*>(&hookDynamicWorker),
+            reinterpret_cast<void*>(&hookDynamicJoin),
+        };
+        std::array<void*, 8> stageTrampolines{};
+        std::size_t stageCreated{};
+        for (; stageCreated < stageTargets.size(); ++stageCreated) {
+            const auto status = MH_CreateHook(
+                stageTargets[stageCreated],
+                stageDetours[stageCreated],
+                &stageTrampolines[stageCreated]);
+            if (status != MH_OK ||
+                !executableRange(stageTrampolines[stageCreated], 1)) {
+                if (status == MH_OK) {
+                    ++stageCreated;
+                }
+                break;
+            }
+        }
+        if (stageCreated != stageTargets.size()) {
+            for (std::size_t index = 0; index < stageCreated; ++index) {
+                (void)MH_RemoveHook(stageTargets[index]);
+            }
+            logging::warn(
+                "Detailed shadow-stage hook creation failed; broad frame/caster/pass profiling remains active.");
+            return true;
+        }
+        originalTraversal = reinterpret_cast<TraversalFunction>(
+            stageTrampolines[0]);
+        originalCaptureBegin = reinterpret_cast<UnaryFunction>(
+            stageTrampolines[1]);
+        originalDispatch = reinterpret_cast<NullaryFunction>(
+            stageTrampolines[2]);
+        originalWorker = reinterpret_cast<UnaryFunction>(
+            stageTrampolines[3]);
+        originalMerge = reinterpret_cast<NullaryFunction>(
+            stageTrampolines[4]);
+        originalDynamicKickoff = reinterpret_cast<UnaryFunction>(
+            stageTrampolines[5]);
+        originalDynamicWorker = reinterpret_cast<UnaryFunction>(
+            stageTrampolines[6]);
+        originalDynamicJoin = reinterpret_cast<NullaryFunction>(
+            stageTrampolines[7]);
+        for (auto* target : stageTargets) {
+            if (MH_QueueEnableHook(target) != MH_OK) {
+                for (auto* rollback : stageTargets) {
+                    (void)MH_RemoveHook(rollback);
+                }
+                logging::warn(
+                    "Detailed shadow-stage hook activation failed; broad frame/caster/pass profiling remains active.");
+                return true;
+            }
+        }
+        if (MH_ApplyQueued() != MH_OK) {
+            for (auto* target : stageTargets) {
+                (void)MH_RemoveHook(target);
+            }
+            logging::warn(
+                "Detailed shadow-stage hook activation failed; broad frame/caster/pass profiling remains active.");
+            return true;
+        }
+        stageHooksInstalled.store(true, std::memory_order_release);
+        logging::info(
+            "Installed exact Fallout4VR serial traversal, accumulation worker, merge, and dynamic-caster stage profiler boundaries.");
         return true;
     }
 
@@ -494,6 +880,8 @@ namespace gpfix::diagnostics
     {
         return {
             .hooksInstalled = hooksInstalled.load(std::memory_order_acquire),
+            .stageHooksInstalled =
+                stageHooksInstalled.load(std::memory_order_acquire),
             .level = profilerLevel.load(std::memory_order_acquire),
             .frameCalls = sum(&CounterShard::frameCalls),
             .frameTicks = sum(&CounterShard::frameTicks),
@@ -512,6 +900,22 @@ namespace gpfix::diagnostics
             .drawInstances = sum(&CounterShard::drawInstances),
             .attributionOverflows = sum(&CounterShard::attributionOverflows),
             .droppedThreads = droppedThreads.load(std::memory_order_relaxed),
+            .traversalCalls = sum(&CounterShard::traversalCalls),
+            .traversalTicks = sum(&CounterShard::traversalTicks),
+            .serialCaptureCalls = sum(&CounterShard::serialCaptureCalls),
+            .serialCaptureTicks = sum(&CounterShard::serialCaptureTicks),
+            .dispatchCalls = sum(&CounterShard::dispatchCalls),
+            .dispatchTicks = sum(&CounterShard::dispatchTicks),
+            .workerCalls = sum(&CounterShard::workerCalls),
+            .workerTicks = sum(&CounterShard::workerTicks),
+            .mergeCalls = sum(&CounterShard::mergeCalls),
+            .mergeTicks = sum(&CounterShard::mergeTicks),
+            .dynamicKickoffs = sum(&CounterShard::dynamicKickoffs),
+            .dynamicWorkerCalls = sum(&CounterShard::dynamicWorkerCalls),
+            .dynamicWorkerTicks = sum(&CounterShard::dynamicWorkerTicks),
+            .dynamicJoins = sum(&CounterShard::dynamicJoins),
+            .dynamicLatencyTicks = sum(&CounterShard::dynamicLatencyTicks),
+            .dynamicJoinTicks = sum(&CounterShard::dynamicJoinTicks),
         };
     }
 }

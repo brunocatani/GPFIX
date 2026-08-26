@@ -15,6 +15,7 @@ namespace gpfix::diagnostics
     struct ShadowPhase0Snapshot final
     {
         bool hooksInstalled{};
+        bool stageHooksInstalled{};
         std::uint32_t level{};
         std::uint64_t frameCalls{};
         std::uint64_t frameTicks{};
@@ -32,6 +33,22 @@ namespace gpfix::diagnostics
         std::uint64_t drawInstances{};
         std::uint64_t attributionOverflows{};
         std::uint64_t droppedThreads{};
+        std::uint64_t traversalCalls{};
+        std::uint64_t traversalTicks{};
+        std::uint64_t serialCaptureCalls{};
+        std::uint64_t serialCaptureTicks{};
+        std::uint64_t dispatchCalls{};
+        std::uint64_t dispatchTicks{};
+        std::uint64_t workerCalls{};
+        std::uint64_t workerTicks{};
+        std::uint64_t mergeCalls{};
+        std::uint64_t mergeTicks{};
+        std::uint64_t dynamicKickoffs{};
+        std::uint64_t dynamicWorkerCalls{};
+        std::uint64_t dynamicWorkerTicks{};
+        std::uint64_t dynamicJoins{};
+        std::uint64_t dynamicLatencyTicks{};
+        std::uint64_t dynamicJoinTicks{};
     };
 
     // Hooks are installed only after the shared MinHook owner is active.
