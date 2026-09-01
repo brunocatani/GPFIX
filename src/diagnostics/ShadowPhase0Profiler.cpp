@@ -195,6 +195,18 @@ namespace gpfix::diagnostics
             std::array<std::atomic<std::uint64_t>,
                 kDirectionalTraversalCallsiteCount>
                 directionalCallsitePreambleTicks{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsiteVirtualEvents{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsitePreambleEvents{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsiteAcceptedEvents{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsiteRejectedEvents{};
             std::atomic<std::uint64_t> directionalPairFrames{};
             std::atomic<std::uint64_t> directionalMatchedEntries{};
             std::atomic<std::uint64_t> directionalMinimumEntries{};
@@ -249,6 +261,8 @@ namespace gpfix::diagnostics
             std::uint64_t eventObjectSetHashB{};
             std::uint64_t virtualCallbackTicks{};
             std::uint64_t preambleCallbackTicks{};
+            std::uint64_t acceptedVirtualEvents{};
+            std::uint64_t rejectedVirtualEvents{};
         };
 
         struct DirectionalTraversalSample final
@@ -832,6 +846,11 @@ namespace gpfix::diagnostics
                     threadAttribution.traversalDepth - 1];
                 if (traversal.family == ShadowTraversalFamily::directional) {
                     traversal.virtualCallbackTicks += endTicks - startTicks;
+                    if (result != 0) {
+                        ++traversal.acceptedVirtualEvents;
+                    } else {
+                        ++traversal.rejectedVirtualEvents;
+                    }
                 }
             }
             return result;
@@ -969,6 +988,22 @@ namespace gpfix::diagnostics
                     counters->directionalCallsitePreambleTicks[
                         scope.directionalCallsite].fetch_add(
                         scope.preambleCallbackTicks,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsiteVirtualEvents[
+                        scope.directionalCallsite].fetch_add(
+                        scope.virtualEventCount,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsitePreambleEvents[
+                        scope.directionalCallsite].fetch_add(
+                        scope.preambleEventCount,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsiteAcceptedEvents[
+                        scope.directionalCallsite].fetch_add(
+                        scope.acceptedVirtualEvents,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsiteRejectedEvents[
+                        scope.directionalCallsite].fetch_add(
+                        scope.rejectedVirtualEvents,
                         std::memory_order_relaxed);
                 }
                 updateMaximum(counters->maximumTraversalTicks, ticks);
@@ -1649,6 +1684,18 @@ namespace gpfix::diagnostics
             .directionalCallsitePreambleTicks = sumArray<
                 kDirectionalTraversalCallsiteCount>(
                 &CounterShard::directionalCallsitePreambleTicks),
+            .directionalCallsiteVirtualEvents = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsiteVirtualEvents),
+            .directionalCallsitePreambleEvents = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsitePreambleEvents),
+            .directionalCallsiteAcceptedEvents = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsiteAcceptedEvents),
+            .directionalCallsiteRejectedEvents = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsiteRejectedEvents),
             .directionalPairFrames = sum(
                 &CounterShard::directionalPairFrames),
             .directionalMatchedEntries = sum(

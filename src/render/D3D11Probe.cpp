@@ -2795,6 +2795,48 @@ namespace gpfix::render
                                     .directionalCallsitePreambleTicks[2],
                                 previousShadowProfile
                                     .directionalCallsitePreambleTicks[2]));
+                        logging::info(
+                            "Directional callback results / 5s: D9CD=[virtual={},preamble={},accepted={},rejected={}], D9E2=[virtual={},preamble={},accepted={},rejected={}].",
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteVirtualEvents[1],
+                                previousShadowProfile
+                                    .directionalCallsiteVirtualEvents[1]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsitePreambleEvents[1],
+                                previousShadowProfile
+                                    .directionalCallsitePreambleEvents[1]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteAcceptedEvents[1],
+                                previousShadowProfile
+                                    .directionalCallsiteAcceptedEvents[1]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteRejectedEvents[1],
+                                previousShadowProfile
+                                    .directionalCallsiteRejectedEvents[1]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteVirtualEvents[2],
+                                previousShadowProfile
+                                    .directionalCallsiteVirtualEvents[2]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsitePreambleEvents[2],
+                                previousShadowProfile
+                                    .directionalCallsitePreambleEvents[2]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteAcceptedEvents[2],
+                                previousShadowProfile
+                                    .directionalCallsiteAcceptedEvents[2]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteRejectedEvents[2],
+                                previousShadowProfile
+                                    .directionalCallsiteRejectedEvents[2]));
                     }
                     previousShadowProfile = shadowProfile;
                     const auto focusCapture =
