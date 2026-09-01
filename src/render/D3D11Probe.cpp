@@ -2773,6 +2773,28 @@ namespace gpfix::render
                             delta(
                                 shadowProfile.directionalEventDrops,
                                 previousShadowProfile.directionalEventDrops));
+                        logging::info(
+                            "Directional callback cost / 5s: D9CD=[virtualTicks={},preambleTicks={}], D9E2=[virtualTicks={},preambleTicks={}].",
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteVirtualTicks[1],
+                                previousShadowProfile
+                                    .directionalCallsiteVirtualTicks[1]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsitePreambleTicks[1],
+                                previousShadowProfile
+                                    .directionalCallsitePreambleTicks[1]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsiteVirtualTicks[2],
+                                previousShadowProfile
+                                    .directionalCallsiteVirtualTicks[2]),
+                            delta(
+                                shadowProfile
+                                    .directionalCallsitePreambleTicks[2],
+                                previousShadowProfile
+                                    .directionalCallsitePreambleTicks[2]));
                     }
                     previousShadowProfile = shadowProfile;
                     const auto focusCapture =

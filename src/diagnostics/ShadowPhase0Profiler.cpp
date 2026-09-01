@@ -189,6 +189,12 @@ namespace gpfix::diagnostics
             std::array<std::atomic<std::uint64_t>,
                 kDirectionalTraversalCallsiteCount>
                 directionalCallsiteTicks{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsiteVirtualTicks{};
+            std::array<std::atomic<std::uint64_t>,
+                kDirectionalTraversalCallsiteCount>
+                directionalCallsitePreambleTicks{};
             std::atomic<std::uint64_t> directionalPairFrames{};
             std::atomic<std::uint64_t> directionalMatchedEntries{};
             std::atomic<std::uint64_t> directionalMinimumEntries{};
@@ -241,6 +247,8 @@ namespace gpfix::diagnostics
             std::uint64_t eventTokenSetHashB{};
             std::uint64_t eventObjectSetHashA{};
             std::uint64_t eventObjectSetHashB{};
+            std::uint64_t virtualCallbackTicks{};
+            std::uint64_t preambleCallbackTicks{};
         };
 
         struct DirectionalTraversalSample final
@@ -813,7 +821,20 @@ namespace gpfix::diagnostics
                 DirectionalEventKind::accumulatorVirtual,
                 object,
                 lane);
-            return originalAccumulatorVirtual(accumulator, object, lane);
+            const auto startTicks = __rdtsc();
+            const auto result = originalAccumulatorVirtual(
+                accumulator,
+                object,
+                lane);
+            const auto endTicks = __rdtsc();
+            if (enabled() && threadAttribution.traversalDepth != 0) {
+                auto& traversal = threadAttribution.traversals[
+                    threadAttribution.traversalDepth - 1];
+                if (traversal.family == ShadowTraversalFamily::directional) {
+                    traversal.virtualCallbackTicks += endTicks - startTicks;
+                }
+            }
+            return result;
         }
 
         void __fastcall hookAccumulatorPreamble(
@@ -827,7 +848,16 @@ namespace gpfix::diagnostics
                 DirectionalEventKind::accumulatorPreamble,
                 node,
                 0);
+            const auto startTicks = __rdtsc();
             originalAccumulatorPreamble(accumulator, node);
+            const auto endTicks = __rdtsc();
+            if (enabled() && threadAttribution.traversalDepth != 0) {
+                auto& traversal = threadAttribution.traversals[
+                    threadAttribution.traversalDepth - 1];
+                if (traversal.family == ShadowTraversalFamily::directional) {
+                    traversal.preambleCallbackTicks += endTicks - startTicks;
+                }
+            }
         }
 
         void __fastcall hookTraversal(
@@ -931,6 +961,14 @@ namespace gpfix::diagnostics
                     counters->directionalCallsiteTicks[
                         scope.directionalCallsite].fetch_add(
                         ticks,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsiteVirtualTicks[
+                        scope.directionalCallsite].fetch_add(
+                        scope.virtualCallbackTicks,
+                        std::memory_order_relaxed);
+                    counters->directionalCallsitePreambleTicks[
+                        scope.directionalCallsite].fetch_add(
+                        scope.preambleCallbackTicks,
                         std::memory_order_relaxed);
                 }
                 updateMaximum(counters->maximumTraversalTicks, ticks);
@@ -1605,6 +1643,12 @@ namespace gpfix::diagnostics
             .directionalCallsiteTicks = sumArray<
                 kDirectionalTraversalCallsiteCount>(
                 &CounterShard::directionalCallsiteTicks),
+            .directionalCallsiteVirtualTicks = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsiteVirtualTicks),
+            .directionalCallsitePreambleTicks = sumArray<
+                kDirectionalTraversalCallsiteCount>(
+                &CounterShard::directionalCallsitePreambleTicks),
             .directionalPairFrames = sum(
                 &CounterShard::directionalPairFrames),
             .directionalMatchedEntries = sum(

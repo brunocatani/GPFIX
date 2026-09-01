@@ -83,6 +83,10 @@ namespace gpfix::diagnostics
             directionalCallsitePasses{};
         std::array<std::uint64_t, kDirectionalTraversalCallsiteCount>
             directionalCallsiteTicks{};
+        std::array<std::uint64_t, kDirectionalTraversalCallsiteCount>
+            directionalCallsiteVirtualTicks{};
+        std::array<std::uint64_t, kDirectionalTraversalCallsiteCount>
+            directionalCallsitePreambleTicks{};
         std::uint64_t directionalPairFrames{};
         std::uint64_t directionalMatchedEntries{};
         std::uint64_t directionalMinimumEntries{};
