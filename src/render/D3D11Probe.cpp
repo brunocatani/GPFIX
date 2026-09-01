@@ -2838,6 +2838,22 @@ namespace gpfix::render
                                 previousShadowProfile
                                     .directionalCallsiteRejectedEvents[2]));
                         logging::info(
+                            "Scoped directional accumulation / 5s: enabled={}, activations={}, restores={}, fallbacks={}.",
+                            shadowProfile
+                                .scopedDirectionalAccumulationEnabled,
+                            delta(
+                                shadowProfile.scopedDirectionalActivations,
+                                previousShadowProfile
+                                    .scopedDirectionalActivations),
+                            delta(
+                                shadowProfile.scopedDirectionalRestores,
+                                previousShadowProfile
+                                    .scopedDirectionalRestores),
+                            delta(
+                                shadowProfile.scopedDirectionalFallbacks,
+                                previousShadowProfile
+                                    .scopedDirectionalFallbacks));
+                        logging::info(
                             "Directional shared-cascade replay / 5s: enabled={}, captures={}, replays={}, fallbacks={}, overflows={}.",
                             shadowProfile.sharedCascadeReplayEnabled,
                             delta(

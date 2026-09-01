@@ -38,6 +38,7 @@ namespace
         require(parsed.policy->focusShadowResourceFix);
         require(parsed.policy->waterReflectionStereoFix);
         require(!parsed.policy->waterReflectionRayDiagnostic);
+        require(!parsed.policy->scopedDirectionalAccumulation);
         require(!parsed.policy->sharedCascadeReplay);
     }
 
@@ -60,6 +61,7 @@ namespace
         require(parsed.policy->focusShadowResourceFix);
         require(parsed.policy->waterReflectionStereoFix);
         require(!parsed.policy->waterReflectionRayDiagnostic);
+        require(!parsed.policy->scopedDirectionalAccumulation);
         require(!parsed.policy->sharedCascadeReplay);
     }
 
@@ -93,6 +95,7 @@ bEnableResourceFix=0
 bEnableStereoFix=false
 bShowRayDirection=true
 [ShadowPerformance]
+bScopedDirectionalAccumulation=true
 bSharedCascadeReplay=true
 )ini";
         const auto parsed = gpfix::config::parseVisualFeaturePolicy(source);
@@ -115,6 +118,7 @@ bSharedCascadeReplay=true
         require(!parsed.policy->focusShadowResourceFix);
         require(!parsed.policy->waterReflectionStereoFix);
         require(parsed.policy->waterReflectionRayDiagnostic);
+        require(parsed.policy->scopedDirectionalAccumulation);
         require(parsed.policy->sharedCascadeReplay);
     }
 

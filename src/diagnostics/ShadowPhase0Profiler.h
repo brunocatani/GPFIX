@@ -111,6 +111,10 @@ namespace gpfix::diagnostics
         std::uint64_t directionalPreambleEvents{};
         std::uint64_t directionalVirtualEvents{};
         std::uint64_t directionalEventDrops{};
+        bool scopedDirectionalAccumulationEnabled{};
+        std::uint64_t scopedDirectionalActivations{};
+        std::uint64_t scopedDirectionalRestores{};
+        std::uint64_t scopedDirectionalFallbacks{};
         bool sharedCascadeReplayEnabled{};
         std::uint64_t sharedCascadeCaptures{};
         std::uint64_t sharedCascadeReplays{};
@@ -123,6 +127,7 @@ namespace gpfix::diagnostics
     // cascade experiment remains fail-closed and does not depend on profiling.
     [[nodiscard]] bool installShadowPhase0ProfilerHooks() noexcept;
     void setShadowProfilerLevel(std::uint32_t level) noexcept;
+    void setScopedDirectionalAccumulationEnabled(bool enabled) noexcept;
     void setSharedCascadeReplayEnabled(bool enabled) noexcept;
 
     void observeShadowQueue() noexcept;

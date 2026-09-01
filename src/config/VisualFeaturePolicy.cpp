@@ -236,6 +236,9 @@ namespace gpfix::config
                             &policy.waterReflectionRayDiagnostic;
                     }
                 } else if (section == "shadowperformance" &&
+                           key == "bscopeddirectionalaccumulation") {
+                    destination = &policy.scopedDirectionalAccumulation;
+                } else if (section == "shadowperformance" &&
                            key == "bsharedcascadereplay") {
                     destination = &policy.sharedCascadeReplay;
                 }
@@ -329,6 +332,9 @@ bShowRayDirection=0
 iLevel=0
 
 [ShadowPerformance]
+# Experimental: activate Bethesda's dormant accumulator workers only while a
+# verified directional shadow traversal is executing.
+bScopedDirectionalAccumulation=0
 # Experimental: reuse the first directional cascade's complete candidate
 # capture for the second cascade. Any violated runtime invariant falls back
 # to the stock traversal for that frame.

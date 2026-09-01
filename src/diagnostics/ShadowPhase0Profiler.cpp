@@ -29,6 +29,7 @@ namespace gpfix::diagnostics
         constexpr std::uintptr_t kAccumulatorPreambleRva = 0x281DA40;
         constexpr std::uintptr_t kAccumulationEnabledGetterRva = 0x28751D0;
         constexpr std::uintptr_t kAccumulationGuardRva = 0x2890780;
+        constexpr std::uintptr_t kAccumulationEnabledFlagRva = 0x6886C58;
         constexpr std::uintptr_t kTlsIndexRva = 0x689CACC;
         constexpr std::size_t kShardCount = 64;
         constexpr std::uint8_t kAttributionCapacity = 8;
@@ -236,6 +237,9 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> directionalPreambleEvents{};
             std::atomic<std::uint64_t> directionalVirtualEvents{};
             std::atomic<std::uint64_t> directionalEventDrops{};
+            std::atomic<std::uint64_t> scopedDirectionalActivations{};
+            std::atomic<std::uint64_t> scopedDirectionalRestores{};
+            std::atomic<std::uint64_t> scopedDirectionalFallbacks{};
             std::atomic<std::uint64_t> sharedCascadeCaptures{};
             std::atomic<std::uint64_t> sharedCascadeReplays{};
             std::atomic<std::uint64_t> sharedCascadeFallbacks{};
@@ -381,6 +385,7 @@ namespace gpfix::diagnostics
         std::atomic_bool hooksInstalled{};
         std::atomic_bool stageHooksInstalled{};
         std::atomic_bool eventHooksInstalled{};
+        std::atomic_bool scopedDirectionalAccumulationEnabled{};
         std::atomic_bool sharedCascadeReplayEnabled{};
         std::atomic<std::uint64_t> droppedThreads{};
         std::uintptr_t profilerModuleBase{};
@@ -399,6 +404,7 @@ namespace gpfix::diagnostics
         AccumulatorPreambleFunction originalAccumulatorPreamble{};
         BooleanGetterFunction accumulationEnabledGetter{};
         BooleanSetterFunction accumulationGuard{};
+        std::uint8_t* accumulationEnabledFlag{};
         const DWORD* tlsIndex{};
 
         [[nodiscard]] bool executableRange(
@@ -873,6 +879,63 @@ namespace gpfix::diagnostics
             replay.replayed = false;
         }
 
+        class ScopedDirectionalAccumulationGate final
+        {
+        public:
+            ScopedDirectionalAccumulationGate(
+                const ShadowTraversalFamily family,
+                CounterShard* counters) noexcept :
+                counters_(counters)
+            {
+                if (family != ShadowTraversalFamily::directional ||
+                    !scopedDirectionalAccumulationEnabled.load(
+                        std::memory_order_acquire)) {
+                    return;
+                }
+                if (!accumulationEnabledFlag) {
+                    if (counters_) {
+                        counters_->scopedDirectionalFallbacks.fetch_add(
+                            1,
+                            std::memory_order_relaxed);
+                    }
+                    return;
+                }
+                original_ = *accumulationEnabledFlag;
+                if (original_ == 0) {
+                    *accumulationEnabledFlag = 1;
+                    ownsRestore_ = true;
+                    if (counters_) {
+                        counters_->scopedDirectionalActivations.fetch_add(
+                            1,
+                            std::memory_order_relaxed);
+                    }
+                }
+            }
+
+            ~ScopedDirectionalAccumulationGate()
+            {
+                if (!ownsRestore_) {
+                    return;
+                }
+                *accumulationEnabledFlag = original_;
+                if (counters_) {
+                    counters_->scopedDirectionalRestores.fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                }
+            }
+
+            ScopedDirectionalAccumulationGate(
+                const ScopedDirectionalAccumulationGate&) = delete;
+            ScopedDirectionalAccumulationGate& operator=(
+                const ScopedDirectionalAccumulationGate&) = delete;
+
+        private:
+            CounterShard* counters_{};
+            std::uint8_t original_{};
+            bool ownsRestore_{};
+        };
+
         void push(const AttributionKind kind) noexcept
         {
             if (threadAttribution.depth >= kAttributionCapacity) {
@@ -1223,6 +1286,9 @@ namespace gpfix::diagnostics
                     returnAddress - profilerModuleBase) :
                 SIZE_MAX;
             auto* counters = shard();
+            const ScopedDirectionalAccumulationGate scopedAccumulation(
+                family,
+                counters);
             if (!enabled()) {
                 executeTraversalWithSharedReplay(
                     owner,
@@ -1793,13 +1859,20 @@ namespace gpfix::diagnostics
                 eventTargets[1],
                 kAccumulatorPreambleEntry),
         };
-        const auto replayDependenciesMatch =
+        const auto scopedAccumulationDependenciesMatch =
             verifyEntry(
                 "accumulation-enabled-getter",
                 kAccumulationEnabledGetterRva,
                 reinterpret_cast<void*>(
                     module + kAccumulationEnabledGetterRva),
                 kAccumulationEnabledGetterEntry) &&
+            accessibleRange(
+                reinterpret_cast<const void*>(
+                    module + kAccumulationEnabledFlagRva),
+                sizeof(std::uint8_t),
+                true);
+        const auto replayDependenciesMatch =
+            scopedAccumulationDependenciesMatch &&
             verifyEntry(
                 "accumulation-guard",
                 kAccumulationGuardRva,
@@ -1869,10 +1942,19 @@ namespace gpfix::diagnostics
             return true;
         }
         eventHooksInstalled.store(true, std::memory_order_release);
-        if (replayDependenciesMatch) {
+        if (scopedAccumulationDependenciesMatch) {
             accumulationEnabledGetter =
                 reinterpret_cast<BooleanGetterFunction>(
                     module + kAccumulationEnabledGetterRva);
+            accumulationEnabledFlag = reinterpret_cast<std::uint8_t*>(
+                module + kAccumulationEnabledFlagRva);
+            logging::info(
+                "Scoped directional accumulation dependencies passed their exact runtime identity gate.");
+        } else {
+            logging::warn(
+                "Scoped directional accumulation dependencies failed their runtime identity gate; the experiment remains stock-pass-through.");
+        }
+        if (replayDependenciesMatch) {
             accumulationGuard = reinterpret_cast<BooleanSetterFunction>(
                 module + kAccumulationGuardRva);
             tlsIndex = reinterpret_cast<const DWORD*>(module + kTlsIndexRva);
@@ -1890,6 +1972,13 @@ namespace gpfix::diagnostics
     void setShadowProfilerLevel(const std::uint32_t level) noexcept
     {
         profilerLevel.store(level == 0 ? 0U : 1U, std::memory_order_release);
+    }
+
+    void setScopedDirectionalAccumulationEnabled(const bool enabled) noexcept
+    {
+        scopedDirectionalAccumulationEnabled.store(
+            enabled,
+            std::memory_order_release);
     }
 
     void setSharedCascadeReplayEnabled(const bool enabled) noexcept
@@ -2105,6 +2194,15 @@ namespace gpfix::diagnostics
                 &CounterShard::directionalVirtualEvents),
             .directionalEventDrops = sum(
                 &CounterShard::directionalEventDrops),
+            .scopedDirectionalAccumulationEnabled =
+                scopedDirectionalAccumulationEnabled.load(
+                    std::memory_order_acquire),
+            .scopedDirectionalActivations = sum(
+                &CounterShard::scopedDirectionalActivations),
+            .scopedDirectionalRestores = sum(
+                &CounterShard::scopedDirectionalRestores),
+            .scopedDirectionalFallbacks = sum(
+                &CounterShard::scopedDirectionalFallbacks),
             .sharedCascadeReplayEnabled =
                 sharedCascadeReplayEnabled.load(std::memory_order_acquire),
             .sharedCascadeCaptures = sum(
