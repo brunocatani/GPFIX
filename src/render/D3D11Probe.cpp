@@ -2738,7 +2738,7 @@ namespace gpfix::render
                                 previousShadowProfile
                                     .directionalCallsiteTicks[3]));
                         logging::info(
-                            "Directional accumulator events / 5s: hooks={}, pairFrames={}, exactEventFrames={}, firstEvents={}, secondEvents={}, virtualEvents={}, preambleEvents={}, eventDrops={}.",
+                            "Directional accumulator events / 5s: hooks={}, pairFrames={}, exactEventFrames={}, exactTokenSetFrames={}, exactObjectSetFrames={}, firstEvents={}, secondEvents={}, virtualEvents={}, preambleEvents={}, eventDrops={}.",
                             shadowProfile.eventHooksInstalled,
                             delta(
                                 shadowProfile.directionalEventPairFrames,
@@ -2748,6 +2748,14 @@ namespace gpfix::render
                                 shadowProfile.directionalExactEventFrames,
                                 previousShadowProfile
                                     .directionalExactEventFrames),
+                            delta(
+                                shadowProfile.directionalExactTokenSetFrames,
+                                previousShadowProfile
+                                    .directionalExactTokenSetFrames),
+                            delta(
+                                shadowProfile.directionalExactObjectSetFrames,
+                                previousShadowProfile
+                                    .directionalExactObjectSetFrames),
                             delta(
                                 shadowProfile.directionalFirstEvents,
                                 previousShadowProfile.directionalFirstEvents),

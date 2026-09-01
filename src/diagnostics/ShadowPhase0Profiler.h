@@ -92,6 +92,8 @@ namespace gpfix::diagnostics
         std::uint64_t directionalExtraSamples{};
         std::uint64_t directionalEventPairFrames{};
         std::uint64_t directionalExactEventFrames{};
+        std::uint64_t directionalExactTokenSetFrames{};
+        std::uint64_t directionalExactObjectSetFrames{};
         std::uint64_t directionalFirstEvents{};
         std::uint64_t directionalSecondEvents{};
         std::uint64_t directionalPreambleEvents{};

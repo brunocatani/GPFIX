@@ -198,6 +198,8 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> directionalExtraSamples{};
             std::atomic<std::uint64_t> directionalEventPairFrames{};
             std::atomic<std::uint64_t> directionalExactEventFrames{};
+            std::atomic<std::uint64_t> directionalExactTokenSetFrames{};
+            std::atomic<std::uint64_t> directionalExactObjectSetFrames{};
             std::atomic<std::uint64_t> directionalFirstEvents{};
             std::atomic<std::uint64_t> directionalSecondEvents{};
             std::atomic<std::uint64_t> directionalPreambleEvents{};
@@ -235,6 +237,10 @@ namespace gpfix::diagnostics
             std::uint64_t preambleEventCount{};
             std::uint64_t eventHashA{};
             std::uint64_t eventHashB{};
+            std::uint64_t eventTokenSetHashA{};
+            std::uint64_t eventTokenSetHashB{};
+            std::uint64_t eventObjectSetHashA{};
+            std::uint64_t eventObjectSetHashB{};
         };
 
         struct DirectionalTraversalSample final
@@ -249,6 +255,10 @@ namespace gpfix::diagnostics
             std::uint64_t preambleEventCount{};
             std::uint64_t eventHashA{};
             std::uint64_t eventHashB{};
+            std::uint64_t eventTokenSetHashA{};
+            std::uint64_t eventTokenSetHashB{};
+            std::uint64_t eventObjectSetHashA{};
+            std::uint64_t eventObjectSetHashB{};
         };
 
         enum class AttributionKind : std::uint8_t
@@ -579,14 +589,31 @@ namespace gpfix::diagnostics
             counters->directionalSecondEvents.fetch_add(
                 second.eventCount,
                 std::memory_order_relaxed);
-            const auto eventStreamsMatch =
+            const auto eventCountsMatch =
                 first.eventCount == second.eventCount &&
                 first.virtualEventCount == second.virtualEventCount &&
-                first.preambleEventCount == second.preambleEventCount &&
+                first.preambleEventCount == second.preambleEventCount;
+            const auto eventStreamsMatch = eventCountsMatch &&
                 first.eventHashA == second.eventHashA &&
                 first.eventHashB == second.eventHashB;
             if (eventStreamsMatch) {
                 counters->directionalExactEventFrames.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            const auto tokenSetsMatch = eventCountsMatch &&
+                first.eventTokenSetHashA == second.eventTokenSetHashA &&
+                first.eventTokenSetHashB == second.eventTokenSetHashB;
+            if (tokenSetsMatch) {
+                counters->directionalExactTokenSetFrames.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            const auto objectSetsMatch = eventCountsMatch &&
+                first.eventObjectSetHashA == second.eventObjectSetHashA &&
+                first.eventObjectSetHashB == second.eventObjectSetHashB;
+            if (objectSetsMatch) {
+                counters->directionalExactObjectSetFrames.fetch_add(
                     1,
                     std::memory_order_relaxed);
             }
@@ -596,6 +623,15 @@ namespace gpfix::diagnostics
             counters->directionalVirtualEvents.fetch_add(
                 first.virtualEventCount + second.virtualEventCount,
                 std::memory_order_relaxed);
+        }
+
+        [[nodiscard]] std::uint64_t mixDirectionalEventToken(
+            std::uint64_t value) noexcept
+        {
+            value += 0x9E3779B97F4A7C15ULL;
+            value = (value ^ (value >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+            value = (value ^ (value >> 27U)) * 0x94D049BB133111EBULL;
+            return value ^ (value >> 31U);
         }
 
         void recordDirectionalEvent(
@@ -624,6 +660,14 @@ namespace gpfix::diagnostics
                 traversal.eventHashB ^
                     (token + 0xD6E8FEB86659FD93ULL),
                 27);
+            const auto mixedToken = mixDirectionalEventToken(token);
+            traversal.eventTokenSetHashA += mixedToken;
+            traversal.eventTokenSetHashB ^= mixedToken;
+            const auto objectToken = value ^
+                (static_cast<std::uint64_t>(kind) << 61U);
+            const auto mixedObject = mixDirectionalEventToken(objectToken);
+            traversal.eventObjectSetHashA += mixedObject;
+            traversal.eventObjectSetHashB ^= mixedObject;
             ++traversal.eventCount;
             if (kind == DirectionalEventKind::accumulatorPreamble) {
                 ++traversal.preambleEventCount;
@@ -830,6 +874,10 @@ namespace gpfix::diagnostics
                 sample.preambleEventCount = scope.preambleEventCount;
                 sample.eventHashA = scope.eventHashA;
                 sample.eventHashB = scope.eventHashB;
+                sample.eventTokenSetHashA = scope.eventTokenSetHashA;
+                sample.eventTokenSetHashB = scope.eventTokenSetHashB;
+                sample.eventObjectSetHashA = scope.eventObjectSetHashA;
+                sample.eventObjectSetHashB = scope.eventObjectSetHashB;
                 std::copy_n(
                     scope.identities.begin(),
                     scope.identityCount,
@@ -1575,6 +1623,10 @@ namespace gpfix::diagnostics
                 &CounterShard::directionalEventPairFrames),
             .directionalExactEventFrames = sum(
                 &CounterShard::directionalExactEventFrames),
+            .directionalExactTokenSetFrames = sum(
+                &CounterShard::directionalExactTokenSetFrames),
+            .directionalExactObjectSetFrames = sum(
+                &CounterShard::directionalExactObjectSetFrames),
             .directionalFirstEvents = sum(
                 &CounterShard::directionalFirstEvents),
             .directionalSecondEvents = sum(
