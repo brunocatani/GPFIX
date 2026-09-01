@@ -111,13 +111,19 @@ namespace gpfix::diagnostics
         std::uint64_t directionalPreambleEvents{};
         std::uint64_t directionalVirtualEvents{};
         std::uint64_t directionalEventDrops{};
+        bool sharedCascadeReplayEnabled{};
+        std::uint64_t sharedCascadeCaptures{};
+        std::uint64_t sharedCascadeReplays{};
+        std::uint64_t sharedCascadeFallbacks{};
+        std::uint64_t sharedCascadeOverflows{};
     };
 
     // Hooks are installed only after the shared MinHook owner is active.
-    // Level 0 is a fail-closed pass-through. Level 1 records aggregate CPU
-    // work without retaining engine pointers or allocating in hot paths.
+    // Profiler level 0 records no metrics. The separately controlled shared
+    // cascade experiment remains fail-closed and does not depend on profiling.
     [[nodiscard]] bool installShadowPhase0ProfilerHooks() noexcept;
     void setShadowProfilerLevel(std::uint32_t level) noexcept;
+    void setSharedCascadeReplayEnabled(bool enabled) noexcept;
 
     void observeShadowQueue() noexcept;
     void beginShadowTaskExecution() noexcept;

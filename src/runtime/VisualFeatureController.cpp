@@ -412,7 +412,7 @@ namespace gpfix::runtime
                     applyPolicy(activePolicy_);
                     if (force || changed) {
                         logging::info(
-                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoMode={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}, shadowProfilerLevel={}.",
+                            "Applied GPFIX policy: precipitation={}, imageModifiers={}, SAO={}, SSR={}, screenSpaceSSS={}, lensFlare={}, focusShadows={}, sunbeams={}, saoMode={}, extendedWorldFarPlane={}, sslrFullFix={}, sslrWorldRadiance={}, cubemapStereoFix={}, rawReflectionWorld={}, rawCubemapWorld={}, focusShadowResourceFix={}, waterStereoFix={}, farWaterStereoFix={}, waterRayDiagnostic={}, sharedCascadeReplay={}, shadowProfilerLevel={}.",
                             activePolicy_.precipitationOcclusion,
                             activePolicy_.imageSpaceModifiers,
                             activePolicy_.sao,
@@ -433,6 +433,7 @@ namespace gpfix::runtime
                             activePolicy_.waterReflectionStereoFix,
                             activePolicy_.farWaterReflectionStereoFix,
                             activePolicy_.waterReflectionRayDiagnostic,
+                            activePolicy_.sharedCascadeReplay,
                             activePolicy_.shadowProfilerLevel);
                     }
                 } catch (const std::exception& error) {
@@ -673,6 +674,8 @@ namespace gpfix::runtime
                     std::memory_order_release);
                 diagnostics::setShadowProfilerLevel(
                     policy.shadowProfilerLevel);
+                diagnostics::setSharedCascadeReplayEnabled(
+                    policy.sharedCascadeReplay);
                 refreshSaoEffect(policy.sao);
             }
 

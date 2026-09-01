@@ -142,6 +142,7 @@ namespace gpfix::config
                     section == "sao" || section == "sslr" ||
                     section == "cubemaps" ||
                     section == "focusshadows" || section == "water" ||
+                    section == "shadowperformance" ||
                     section == "shadowprofiler";
                 if (!managedSection) {
                     continue;
@@ -234,6 +235,9 @@ namespace gpfix::config
                         destination =
                             &policy.waterReflectionRayDiagnostic;
                     }
+                } else if (section == "shadowperformance" &&
+                           key == "bsharedcascadereplay") {
+                    destination = &policy.sharedCascadeReplay;
                 }
 
                 if (!destination) {
@@ -323,6 +327,12 @@ bShowRayDirection=0
 [ShadowProfiler]
 # 0=zero-work pass-through, 1=five-second aggregate CPU and draw counters.
 iLevel=0
+
+[ShadowPerformance]
+# Experimental: reuse the first directional cascade's complete candidate
+# capture for the second cascade. Any violated runtime invariant falls back
+# to the stock traversal for that frame.
+bSharedCascadeReplay=0
 
 )ini";
     }

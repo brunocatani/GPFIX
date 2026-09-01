@@ -36,6 +36,7 @@ namespace gpfix::config
         bool waterReflectionStereoFix{ true };
         bool farWaterReflectionStereoFix{ true };
         bool waterReflectionRayDiagnostic{};
+        bool sharedCascadeReplay{};
         std::uint8_t shadowProfilerLevel{};
 
         [[nodiscard]] bool operator==(

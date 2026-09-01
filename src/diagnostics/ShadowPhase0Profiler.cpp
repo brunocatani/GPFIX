@@ -27,9 +27,13 @@ namespace gpfix::diagnostics
         constexpr std::uintptr_t kDynamicJoinRva = 0x2875790;
         constexpr std::uintptr_t kAccumulatorVirtualRva = 0x281BD40;
         constexpr std::uintptr_t kAccumulatorPreambleRva = 0x281DA40;
+        constexpr std::uintptr_t kAccumulationEnabledGetterRva = 0x28751D0;
+        constexpr std::uintptr_t kAccumulationGuardRva = 0x2890780;
+        constexpr std::uintptr_t kTlsIndexRva = 0x689CACC;
         constexpr std::size_t kShardCount = 64;
         constexpr std::uint8_t kAttributionCapacity = 8;
         constexpr std::size_t kDirectionalIdentityCapacity = 128;
+        constexpr std::size_t kSharedCascadeReplayCapacity = 4096;
         constexpr std::array<std::uintptr_t, 4> kDirectionalTraversalReturns{
             0x290D90D,
             0x290D9CD,
@@ -114,6 +118,15 @@ namespace gpfix::diagnostics
             0x48, 0x89, 0x74, 0x24, 0x10,
             0x57,
             0x48, 0x83, 0xEC, 0x20,
+        };
+        constexpr std::array<std::uint8_t, 8>
+            kAccumulationEnabledGetterEntry{
+                0x0F, 0xB6, 0x05, 0x81, 0x1A, 0x01, 0x04, 0xC3,
+            };
+        constexpr std::array<std::uint8_t, 15> kAccumulationGuardEntry{
+            0x84, 0xC9, 0x74, 0x17,
+            0x48, 0x8B, 0x05, 0x45, 0xA5, 0x00, 0x04,
+            0xF0, 0xFF, 0x40, 0x34,
         };
 
         struct alignas(64) CounterShard final
@@ -223,6 +236,10 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> directionalPreambleEvents{};
             std::atomic<std::uint64_t> directionalVirtualEvents{};
             std::atomic<std::uint64_t> directionalEventDrops{};
+            std::atomic<std::uint64_t> sharedCascadeCaptures{};
+            std::atomic<std::uint64_t> sharedCascadeReplays{};
+            std::atomic<std::uint64_t> sharedCascadeFallbacks{};
+            std::atomic<std::uint64_t> sharedCascadeOverflows{};
         };
 
         enum class ShadowTraversalFamily : std::uint8_t
@@ -237,6 +254,30 @@ namespace gpfix::diagnostics
         {
             accumulatorVirtual,
             accumulatorPreamble,
+        };
+
+        struct SharedCascadeReplayEvent final
+        {
+            std::uintptr_t value{};
+            std::uint32_t lane{};
+            DirectionalEventKind kind{};
+            bool resetTlsBefore{};
+        };
+
+        struct SharedCascadeReplayState final
+        {
+            std::array<SharedCascadeReplayEvent,
+                kSharedCascadeReplayCapacity>
+                events{};
+            std::size_t eventCount{};
+            std::uintptr_t firstAccumulator{};
+            std::uintptr_t directionalOwner{};
+            std::uintptr_t* cachedTlsSlot{};
+            bool capturing{};
+            bool ready{};
+            bool overflow{};
+            bool replaying{};
+            bool replayed{};
         };
 
         struct TraversalScope final
@@ -306,6 +347,7 @@ namespace gpfix::diagnostics
                 kDirectionalTraversalCallsiteCount>
                 directionalSamples{};
             std::size_t directionalSampleCount{};
+            SharedCascadeReplayState sharedCascadeReplay{};
         };
 
         using FrameCoordinatorFunction = void(__fastcall*)(std::uintptr_t);
@@ -330,6 +372,8 @@ namespace gpfix::diagnostics
         using AccumulatorPreambleFunction = void(__fastcall*)(
             std::uintptr_t,
             std::uintptr_t);
+        using BooleanGetterFunction = std::uint8_t(__fastcall*)();
+        using BooleanSetterFunction = void(__fastcall*)(std::uint8_t);
 
         std::array<CounterShard, kShardCount> counterShards{};
         thread_local ThreadAttribution threadAttribution{};
@@ -337,6 +381,7 @@ namespace gpfix::diagnostics
         std::atomic_bool hooksInstalled{};
         std::atomic_bool stageHooksInstalled{};
         std::atomic_bool eventHooksInstalled{};
+        std::atomic_bool sharedCascadeReplayEnabled{};
         std::atomic<std::uint64_t> droppedThreads{};
         std::uintptr_t profilerModuleBase{};
         FrameCoordinatorFunction originalFrameCoordinator{};
@@ -352,6 +397,9 @@ namespace gpfix::diagnostics
         NullaryFunction originalDynamicJoin{};
         AccumulatorVirtualFunction originalAccumulatorVirtual{};
         AccumulatorPreambleFunction originalAccumulatorPreamble{};
+        BooleanGetterFunction accumulationEnabledGetter{};
+        BooleanSetterFunction accumulationGuard{};
+        const DWORD* tlsIndex{};
 
         [[nodiscard]] bool executableRange(
             const void* address,
@@ -378,6 +426,50 @@ namespace gpfix::diagnostics
                 information.BaseAddress);
             return start >= region && start <= UINTPTR_MAX - size &&
                 start + size <= region + information.RegionSize;
+        }
+
+        [[nodiscard]] bool accessibleRange(
+            const void* address,
+            const std::size_t size,
+            const bool requireWrite) noexcept
+        {
+            if (!address || size == 0) {
+                return false;
+            }
+            MEMORY_BASIC_INFORMATION information{};
+            if (VirtualQuery(address, &information, sizeof(information)) !=
+                    sizeof(information) ||
+                information.State != MEM_COMMIT ||
+                (information.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0) {
+                return false;
+            }
+            if (requireWrite) {
+                constexpr DWORD writableMask = PAGE_READWRITE |
+                    PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE |
+                    PAGE_EXECUTE_WRITECOPY;
+                if ((information.Protect & writableMask) == 0) {
+                    return false;
+                }
+            }
+            const auto start = reinterpret_cast<std::uintptr_t>(address);
+            const auto region = reinterpret_cast<std::uintptr_t>(
+                information.BaseAddress);
+            return start >= region && start <= UINTPTR_MAX - size &&
+                start + size <= region + information.RegionSize;
+        }
+
+        [[nodiscard]] std::uintptr_t* resolveEngineTlsCacheSlot() noexcept
+        {
+            if (!tlsIndex || !accessibleRange(tlsIndex, sizeof(*tlsIndex), false)) {
+                return nullptr;
+            }
+            const auto index = *tlsIndex;
+            auto* base = static_cast<std::byte*>(TlsGetValue(index));
+            if (!base) {
+                return nullptr;
+            }
+            auto* slot = reinterpret_cast<std::uintptr_t*>(base + 0x1538);
+            return accessibleRange(slot, sizeof(*slot), true) ? slot : nullptr;
         }
 
         template <std::size_t Size>
@@ -698,6 +790,89 @@ namespace gpfix::diagnostics
             }
         }
 
+        void captureSharedCascadeReplayEvent(
+            const DirectionalEventKind kind,
+            const std::uintptr_t value,
+            const std::uint32_t lane) noexcept
+        {
+            auto& replay = threadAttribution.sharedCascadeReplay;
+            if (!replay.capturing || replay.replaying || replay.overflow) {
+                return;
+            }
+            if (replay.eventCount >= replay.events.size()) {
+                replay.overflow = true;
+                replay.ready = false;
+                return;
+            }
+            auto& event = replay.events[replay.eventCount++];
+            event = {
+                .value = value,
+                .lane = lane,
+                .kind = kind,
+                .resetTlsBefore = replay.cachedTlsSlot &&
+                    *replay.cachedTlsSlot == 0,
+            };
+        }
+
+        struct AccumulatorReplayIdentity final
+        {
+            std::uintptr_t owner{};
+            std::uint32_t splitIndex{};
+            std::uint8_t mode{};
+        };
+
+        [[nodiscard]] bool readAccumulatorReplayIdentity(
+            const std::uintptr_t accumulator,
+            AccumulatorReplayIdentity& identity) noexcept
+        {
+            constexpr std::uintptr_t indexOffset = 0xF6B0;
+            constexpr std::uintptr_t ownerOffset = 0xF6B8;
+            constexpr std::uintptr_t modeOffset = 0xF6DC;
+            if (accumulator == 0 ||
+                accumulator > UINTPTR_MAX - modeOffset - 1 ||
+                !accessibleRange(
+                    reinterpret_cast<const void*>(accumulator + indexOffset),
+                    sizeof(identity.splitIndex),
+                    false) ||
+                !accessibleRange(
+                    reinterpret_cast<const void*>(accumulator + ownerOffset),
+                    sizeof(identity.owner),
+                    false) ||
+                !accessibleRange(
+                    reinterpret_cast<const void*>(accumulator + modeOffset),
+                    sizeof(identity.mode),
+                    false)) {
+                return false;
+            }
+            std::memcpy(
+                &identity.splitIndex,
+                reinterpret_cast<const void*>(accumulator + indexOffset),
+                sizeof(identity.splitIndex));
+            std::memcpy(
+                &identity.owner,
+                reinterpret_cast<const void*>(accumulator + ownerOffset),
+                sizeof(identity.owner));
+            std::memcpy(
+                &identity.mode,
+                reinterpret_cast<const void*>(accumulator + modeOffset),
+                sizeof(identity.mode));
+            return identity.owner != 0;
+        }
+
+        void resetSharedCascadeReplayFrame() noexcept
+        {
+            auto& replay = threadAttribution.sharedCascadeReplay;
+            replay.eventCount = 0;
+            replay.firstAccumulator = 0;
+            replay.directionalOwner = 0;
+            replay.cachedTlsSlot = nullptr;
+            replay.capturing = false;
+            replay.ready = false;
+            replay.overflow = false;
+            replay.replaying = false;
+            replay.replayed = false;
+        }
+
         void push(const AttributionKind kind) noexcept
         {
             if (threadAttribution.depth >= kAttributionCapacity) {
@@ -736,17 +911,36 @@ namespace gpfix::diagnostics
             if (!originalFrameCoordinator) {
                 return;
             }
-            if (!enabled()) {
+            const auto featureEnabled =
+                sharedCascadeReplayEnabled.load(std::memory_order_acquire);
+            if (!enabled() && !featureEnabled) {
                 originalFrameCoordinator(owner);
                 return;
             }
             auto* counters = shard();
+            resetSharedCascadeReplayFrame();
+            if (!enabled()) {
+                originalFrameCoordinator(owner);
+                const auto& replay = threadAttribution.sharedCascadeReplay;
+                if (counters && replay.ready && !replay.replayed) {
+                    counters->sharedCascadeFallbacks.fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                }
+                return;
+            }
             const auto start = __rdtsc();
             threadAttribution.directionalSampleCount = 0;
             push(AttributionKind::frame);
             originalFrameCoordinator(owner);
             pop(AttributionKind::frame);
             finishDirectionalFrame(counters);
+            const auto& replay = threadAttribution.sharedCascadeReplay;
+            if (counters && replay.ready && !replay.replayed) {
+                counters->sharedCascadeFallbacks.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
             if (counters) {
                 counters->frameCalls.fetch_add(1, std::memory_order_relaxed);
                 counters->frameTicks.fetch_add(
@@ -831,6 +1025,10 @@ namespace gpfix::diagnostics
             if (!originalAccumulatorVirtual) {
                 return 0;
             }
+            captureSharedCascadeReplayEvent(
+                DirectionalEventKind::accumulatorVirtual,
+                object,
+                lane);
             recordDirectionalEvent(
                 DirectionalEventKind::accumulatorVirtual,
                 object,
@@ -863,6 +1061,10 @@ namespace gpfix::diagnostics
             if (!originalAccumulatorPreamble) {
                 return;
             }
+            captureSharedCascadeReplayEvent(
+                DirectionalEventKind::accumulatorPreamble,
+                node,
+                0);
             recordDirectionalEvent(
                 DirectionalEventKind::accumulatorPreamble,
                 node,
@@ -879,6 +1081,132 @@ namespace gpfix::diagnostics
             }
         }
 
+        [[nodiscard]] bool replaySharedDirectionalCascade(
+            const std::uintptr_t accumulator) noexcept
+        {
+            auto& replay = threadAttribution.sharedCascadeReplay;
+            if (!replay.ready || replay.replayed || replay.overflow ||
+                replay.eventCount == 0 || !replay.cachedTlsSlot ||
+                !accumulationEnabledGetter || !accumulationGuard ||
+                !originalCaptureBegin || !originalDispatch ||
+                !originalAccumulatorVirtual || !originalAccumulatorPreamble ||
+                accumulationEnabledGetter() == 0) {
+                return false;
+            }
+
+            AccumulatorReplayIdentity firstIdentity{};
+            AccumulatorReplayIdentity secondIdentity{};
+            if (!readAccumulatorReplayIdentity(
+                    replay.firstAccumulator,
+                    firstIdentity) ||
+                !readAccumulatorReplayIdentity(accumulator, secondIdentity) ||
+                replay.firstAccumulator == accumulator ||
+                firstIdentity.owner != replay.directionalOwner ||
+                secondIdentity.owner != replay.directionalOwner ||
+                firstIdentity.splitIndex != 0 ||
+                secondIdentity.splitIndex != 1 ||
+                firstIdentity.mode != 1 || secondIdentity.mode != 1) {
+                return false;
+            }
+
+            replay.replaying = true;
+            originalCaptureBegin(accumulator);
+            accumulationGuard(1);
+            for (std::size_t index = 0; index < replay.eventCount; ++index) {
+                const auto& event = replay.events[index];
+                if (event.resetTlsBefore) {
+                    *replay.cachedTlsSlot = 0;
+                }
+                if (event.kind == DirectionalEventKind::accumulatorVirtual) {
+                    (void)hookAccumulatorVirtual(
+                        accumulator,
+                        event.value,
+                        event.lane);
+                } else {
+                    hookAccumulatorPreamble(accumulator, event.value);
+                }
+            }
+            *replay.cachedTlsSlot = 0;
+            accumulationGuard(0);
+            originalDispatch();
+            replay.replaying = false;
+            replay.replayed = true;
+            replay.ready = false;
+            return true;
+        }
+
+        void executeTraversalWithSharedReplay(
+            const std::uintptr_t owner,
+            const std::uintptr_t accumulator,
+            const ShadowTraversalFamily family,
+            const std::size_t callsite,
+            CounterShard* counters) noexcept
+        {
+            const auto featureEnabled =
+                sharedCascadeReplayEnabled.load(std::memory_order_acquire) &&
+                stageHooksInstalled.load(std::memory_order_acquire) &&
+                eventHooksInstalled.load(std::memory_order_acquire);
+            if (!featureEnabled ||
+                family != ShadowTraversalFamily::directional ||
+                callsite != 2) {
+                originalTraversal(owner, accumulator);
+                return;
+            }
+
+            auto& replay = threadAttribution.sharedCascadeReplay;
+            if (!replay.ready && !replay.replayed && !replay.overflow &&
+                replay.eventCount == 0) {
+                AccumulatorReplayIdentity identity{};
+                replay.cachedTlsSlot = resolveEngineTlsCacheSlot();
+                if (!replay.cachedTlsSlot || !accumulationEnabledGetter ||
+                    accumulationEnabledGetter() == 0 ||
+                    !readAccumulatorReplayIdentity(accumulator, identity) ||
+                    identity.splitIndex != 0 || identity.mode != 1) {
+                    if (counters) {
+                        counters->sharedCascadeFallbacks.fetch_add(
+                            1,
+                            std::memory_order_relaxed);
+                    }
+                    originalTraversal(owner, accumulator);
+                    return;
+                }
+                replay.firstAccumulator = accumulator;
+                replay.directionalOwner = identity.owner;
+                replay.capturing = true;
+                originalTraversal(owner, accumulator);
+                replay.capturing = false;
+                replay.ready = !replay.overflow && replay.eventCount != 0;
+                if (counters) {
+                    if (replay.overflow) {
+                        counters->sharedCascadeOverflows.fetch_add(
+                            1,
+                            std::memory_order_relaxed);
+                    } else if (replay.ready) {
+                        counters->sharedCascadeCaptures.fetch_add(
+                            1,
+                            std::memory_order_relaxed);
+                    }
+                }
+                return;
+            }
+
+            if (replaySharedDirectionalCascade(accumulator)) {
+                if (counters) {
+                    counters->sharedCascadeReplays.fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                }
+                return;
+            }
+
+            if (counters) {
+                counters->sharedCascadeFallbacks.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            originalTraversal(owner, accumulator);
+        }
+
         void __fastcall hookTraversal(
             const std::uintptr_t owner,
             const std::uintptr_t accumulator) noexcept
@@ -889,24 +1217,39 @@ namespace gpfix::diagnostics
             const auto returnAddress = reinterpret_cast<std::uintptr_t>(
                 _ReturnAddress());
             const auto family = classifyTraversal(returnAddress);
-            if (!enabled() || family == ShadowTraversalFamily::unknown ||
+            const auto callsite =
+                family == ShadowTraversalFamily::directional ?
+                directionalCallsiteIndex(
+                    returnAddress - profilerModuleBase) :
+                SIZE_MAX;
+            auto* counters = shard();
+            if (!enabled()) {
+                executeTraversalWithSharedReplay(
+                    owner,
+                    accumulator,
+                    family,
+                    callsite,
+                    counters);
+                return;
+            }
+            if (family == ShadowTraversalFamily::unknown ||
                 threadAttribution.traversalDepth >= kAttributionCapacity) {
                 originalTraversal(owner, accumulator);
                 return;
             }
-            auto* counters = shard();
             auto& scope = threadAttribution.traversals[
                 threadAttribution.traversalDepth++];
             scope = {
                 .family = family,
                 .startTicks = __rdtsc(),
-                .directionalCallsite =
-                    family == ShadowTraversalFamily::directional ?
-                    directionalCallsiteIndex(
-                        returnAddress - profilerModuleBase) :
-                    SIZE_MAX,
+                .directionalCallsite = callsite,
             };
-            originalTraversal(owner, accumulator);
+            executeTraversalWithSharedReplay(
+                owner,
+                accumulator,
+                family,
+                callsite,
+                counters);
             const auto end = __rdtsc();
             --threadAttribution.traversalDepth;
             if (family == ShadowTraversalFamily::directional &&
@@ -1450,6 +1793,22 @@ namespace gpfix::diagnostics
                 eventTargets[1],
                 kAccumulatorPreambleEntry),
         };
+        const auto replayDependenciesMatch =
+            verifyEntry(
+                "accumulation-enabled-getter",
+                kAccumulationEnabledGetterRva,
+                reinterpret_cast<void*>(
+                    module + kAccumulationEnabledGetterRva),
+                kAccumulationEnabledGetterEntry) &&
+            verifyEntry(
+                "accumulation-guard",
+                kAccumulationGuardRva,
+                reinterpret_cast<void*>(module + kAccumulationGuardRva),
+                kAccumulationGuardEntry) &&
+            accessibleRange(
+                reinterpret_cast<const void*>(module + kTlsIndexRva),
+                sizeof(DWORD),
+                false);
         if (std::any_of(
                 eventMatches.begin(),
                 eventMatches.end(),
@@ -1510,6 +1869,19 @@ namespace gpfix::diagnostics
             return true;
         }
         eventHooksInstalled.store(true, std::memory_order_release);
+        if (replayDependenciesMatch) {
+            accumulationEnabledGetter =
+                reinterpret_cast<BooleanGetterFunction>(
+                    module + kAccumulationEnabledGetterRva);
+            accumulationGuard = reinterpret_cast<BooleanSetterFunction>(
+                module + kAccumulationGuardRva);
+            tlsIndex = reinterpret_cast<const DWORD*>(module + kTlsIndexRva);
+            logging::info(
+                "Directional shared-cascade replay dependencies passed their exact runtime identity gate.");
+        } else {
+            logging::warn(
+                "Directional shared-cascade replay dependencies failed their runtime identity gate; the experiment remains stock-pass-through.");
+        }
         logging::info(
             "Installed exact directional accumulator virtual and preamble event profiler boundaries.");
         return true;
@@ -1518,6 +1890,11 @@ namespace gpfix::diagnostics
     void setShadowProfilerLevel(const std::uint32_t level) noexcept
     {
         profilerLevel.store(level == 0 ? 0U : 1U, std::memory_order_release);
+    }
+
+    void setSharedCascadeReplayEnabled(const bool enabled) noexcept
+    {
+        sharedCascadeReplayEnabled.store(enabled, std::memory_order_release);
     }
 
     void observeShadowQueue() noexcept
@@ -1728,6 +2105,16 @@ namespace gpfix::diagnostics
                 &CounterShard::directionalVirtualEvents),
             .directionalEventDrops = sum(
                 &CounterShard::directionalEventDrops),
+            .sharedCascadeReplayEnabled =
+                sharedCascadeReplayEnabled.load(std::memory_order_acquire),
+            .sharedCascadeCaptures = sum(
+                &CounterShard::sharedCascadeCaptures),
+            .sharedCascadeReplays = sum(
+                &CounterShard::sharedCascadeReplays),
+            .sharedCascadeFallbacks = sum(
+                &CounterShard::sharedCascadeFallbacks),
+            .sharedCascadeOverflows = sum(
+                &CounterShard::sharedCascadeOverflows),
         };
     }
 }

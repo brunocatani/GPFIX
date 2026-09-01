@@ -38,6 +38,7 @@ namespace
         require(parsed.policy->focusShadowResourceFix);
         require(parsed.policy->waterReflectionStereoFix);
         require(!parsed.policy->waterReflectionRayDiagnostic);
+        require(!parsed.policy->sharedCascadeReplay);
     }
 
     void testTemplateRoundTrips()
@@ -59,6 +60,7 @@ namespace
         require(parsed.policy->focusShadowResourceFix);
         require(parsed.policy->waterReflectionStereoFix);
         require(!parsed.policy->waterReflectionRayDiagnostic);
+        require(!parsed.policy->sharedCascadeReplay);
     }
 
     void testManagedValuesAreCaseInsensitiveAndLiveSwitchable()
@@ -90,6 +92,8 @@ bEnableResourceFix=0
 [Water]
 bEnableStereoFix=false
 bShowRayDirection=true
+[ShadowPerformance]
+bSharedCascadeReplay=true
 )ini";
         const auto parsed = gpfix::config::parseVisualFeaturePolicy(source);
         require(parsed.policy.has_value());
@@ -111,6 +115,7 @@ bShowRayDirection=true
         require(!parsed.policy->focusShadowResourceFix);
         require(!parsed.policy->waterReflectionStereoFix);
         require(parsed.policy->waterReflectionRayDiagnostic);
+        require(parsed.policy->sharedCascadeReplay);
     }
 
     void testInvalidOrAmbiguousSaveIsRejectedTransactionally()
@@ -166,6 +171,11 @@ bShowRayDirection=true
         const auto unknownWater = gpfix::config::parseVisualFeaturePolicy(
             "[Water]\nbReplaceNativeReflection=1\n");
         require(!unknownWater.policy.has_value());
+
+        const auto unknownShadowPerformance =
+            gpfix::config::parseVisualFeaturePolicy(
+                "[ShadowPerformance]\nbUnknownFix=1\n");
+        require(!unknownShadowPerformance.policy.has_value());
     }
 
     void testAoModesParseIndependently()

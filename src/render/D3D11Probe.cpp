@@ -2837,6 +2837,21 @@ namespace gpfix::render
                                     .directionalCallsiteRejectedEvents[2],
                                 previousShadowProfile
                                     .directionalCallsiteRejectedEvents[2]));
+                        logging::info(
+                            "Directional shared-cascade replay / 5s: enabled={}, captures={}, replays={}, fallbacks={}, overflows={}.",
+                            shadowProfile.sharedCascadeReplayEnabled,
+                            delta(
+                                shadowProfile.sharedCascadeCaptures,
+                                previousShadowProfile.sharedCascadeCaptures),
+                            delta(
+                                shadowProfile.sharedCascadeReplays,
+                                previousShadowProfile.sharedCascadeReplays),
+                            delta(
+                                shadowProfile.sharedCascadeFallbacks,
+                                previousShadowProfile.sharedCascadeFallbacks),
+                            delta(
+                                shadowProfile.sharedCascadeOverflows,
+                                previousShadowProfile.sharedCascadeOverflows));
                     }
                     previousShadowProfile = shadowProfile;
                     const auto focusCapture =
