@@ -2553,6 +2553,40 @@ namespace gpfix::render
                             delta(
                                 shadowProfile.dynamicJoinTicks,
                                 previousShadowProfile.dynamicJoinTicks));
+                        logging::info(
+                            "Dynamic shadow worker lanes / 5s: lane0=[calls={},ticks={}], lane1=[calls={},ticks={}], lane2=[calls={},ticks={}], lane3=[calls={},ticks={}].",
+                            delta(
+                                shadowProfile.dynamicWorkerLaneCalls[0],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneCalls[0]),
+                            delta(
+                                shadowProfile.dynamicWorkerLaneTicks[0],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneTicks[0]),
+                            delta(
+                                shadowProfile.dynamicWorkerLaneCalls[1],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneCalls[1]),
+                            delta(
+                                shadowProfile.dynamicWorkerLaneTicks[1],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneTicks[1]),
+                            delta(
+                                shadowProfile.dynamicWorkerLaneCalls[2],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneCalls[2]),
+                            delta(
+                                shadowProfile.dynamicWorkerLaneTicks[2],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneTicks[2]),
+                            delta(
+                                shadowProfile.dynamicWorkerLaneCalls[3],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneCalls[3]),
+                            delta(
+                                shadowProfile.dynamicWorkerLaneTicks[3],
+                                previousShadowProfile
+                                    .dynamicWorkerLaneTicks[3]));
                         constexpr std::array traversalBinNames{
                             "0",
                             "1-15",

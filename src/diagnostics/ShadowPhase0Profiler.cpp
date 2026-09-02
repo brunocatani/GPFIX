@@ -161,6 +161,12 @@ namespace gpfix::diagnostics
             std::atomic<std::uint64_t> dynamicKickoffs{};
             std::atomic<std::uint64_t> dynamicWorkerCalls{};
             std::atomic<std::uint64_t> dynamicWorkerTicks{};
+            std::array<std::atomic<std::uint64_t>,
+                kDynamicShadowWorkerLaneCount>
+                dynamicWorkerLaneCalls{};
+            std::array<std::atomic<std::uint64_t>,
+                kDynamicShadowWorkerLaneCount>
+                dynamicWorkerLaneTicks{};
             std::atomic<std::uint64_t> dynamicJoins{};
             std::atomic<std::uint64_t> dynamicLatencyTicks{};
             std::atomic<std::uint64_t> dynamicJoinTicks{};
@@ -1542,12 +1548,21 @@ namespace gpfix::diagnostics
             const auto start = __rdtsc();
             originalDynamicWorker(ordinal);
             if (counters) {
+                const auto ticks = __rdtsc() - start;
                 counters->dynamicWorkerCalls.fetch_add(
                     1,
                     std::memory_order_relaxed);
                 counters->dynamicWorkerTicks.fetch_add(
-                    __rdtsc() - start,
+                    ticks,
                     std::memory_order_relaxed);
+                if (ordinal < kDynamicShadowWorkerLaneCount) {
+                    counters->dynamicWorkerLaneCalls[ordinal].fetch_add(
+                        1,
+                        std::memory_order_relaxed);
+                    counters->dynamicWorkerLaneTicks[ordinal].fetch_add(
+                        ticks,
+                        std::memory_order_relaxed);
+                }
             }
         }
 
@@ -2105,6 +2120,12 @@ namespace gpfix::diagnostics
             .dynamicKickoffs = sum(&CounterShard::dynamicKickoffs),
             .dynamicWorkerCalls = sum(&CounterShard::dynamicWorkerCalls),
             .dynamicWorkerTicks = sum(&CounterShard::dynamicWorkerTicks),
+            .dynamicWorkerLaneCalls = sumArray<
+                kDynamicShadowWorkerLaneCount>(
+                &CounterShard::dynamicWorkerLaneCalls),
+            .dynamicWorkerLaneTicks = sumArray<
+                kDynamicShadowWorkerLaneCount>(
+                &CounterShard::dynamicWorkerLaneTicks),
             .dynamicJoins = sum(&CounterShard::dynamicJoins),
             .dynamicLatencyTicks = sum(&CounterShard::dynamicLatencyTicks),
             .dynamicJoinTicks = sum(&CounterShard::dynamicJoinTicks),

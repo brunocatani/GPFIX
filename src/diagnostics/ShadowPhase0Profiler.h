@@ -9,6 +9,7 @@ namespace gpfix::diagnostics
     inline constexpr std::size_t kShadowTraversalHistogramBinCount = 9;
     inline constexpr std::size_t kShadowTraversalFamilyCount = 3;
     inline constexpr std::size_t kDirectionalTraversalCallsiteCount = 4;
+    inline constexpr std::size_t kDynamicShadowWorkerLaneCount = 4;
 
     enum class ShadowDrawKind : std::uint8_t
     {
@@ -53,6 +54,10 @@ namespace gpfix::diagnostics
         std::uint64_t dynamicKickoffs{};
         std::uint64_t dynamicWorkerCalls{};
         std::uint64_t dynamicWorkerTicks{};
+        std::array<std::uint64_t, kDynamicShadowWorkerLaneCount>
+            dynamicWorkerLaneCalls{};
+        std::array<std::uint64_t, kDynamicShadowWorkerLaneCount>
+            dynamicWorkerLaneTicks{};
         std::uint64_t dynamicJoins{};
         std::uint64_t dynamicLatencyTicks{};
         std::uint64_t dynamicJoinTicks{};
