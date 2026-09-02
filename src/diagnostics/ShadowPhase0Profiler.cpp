@@ -1151,9 +1151,8 @@ namespace gpfix::diagnostics
             if (!replay.ready || replay.replayed || replay.overflow ||
                 replay.eventCount == 0 || !replay.cachedTlsSlot ||
                 !accumulationEnabledGetter || !accumulationGuard ||
-                !originalCaptureBegin || !originalDispatch ||
                 !originalAccumulatorVirtual || !originalAccumulatorPreamble ||
-                accumulationEnabledGetter() == 0) {
+                !originalCaptureBegin || !originalDispatch) {
                 return false;
             }
 
@@ -1173,7 +1172,10 @@ namespace gpfix::diagnostics
             }
 
             replay.replaying = true;
-            originalCaptureBegin(accumulator);
+            const auto useStockWorkers = accumulationEnabledGetter() != 0;
+            if (useStockWorkers) {
+                originalCaptureBegin(accumulator);
+            }
             accumulationGuard(1);
             for (std::size_t index = 0; index < replay.eventCount; ++index) {
                 const auto& event = replay.events[index];
@@ -1191,7 +1193,9 @@ namespace gpfix::diagnostics
             }
             *replay.cachedTlsSlot = 0;
             accumulationGuard(0);
-            originalDispatch();
+            if (useStockWorkers) {
+                originalDispatch();
+            }
             replay.replaying = false;
             replay.replayed = true;
             replay.ready = false;
@@ -1222,7 +1226,6 @@ namespace gpfix::diagnostics
                 AccumulatorReplayIdentity identity{};
                 replay.cachedTlsSlot = resolveEngineTlsCacheSlot();
                 if (!replay.cachedTlsSlot || !accumulationEnabledGetter ||
-                    accumulationEnabledGetter() == 0 ||
                     !readAccumulatorReplayIdentity(accumulator, identity) ||
                     identity.splitIndex != 0 || identity.mode != 1) {
                     if (counters) {
