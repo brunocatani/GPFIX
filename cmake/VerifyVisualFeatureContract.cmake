@@ -28,7 +28,7 @@ function(gpfix_verify_visual_feature_contract controller_source loader_source)
       "writableRange"
       "InterlockedExchange8"
       "FOLDERID_Documents"
-      "L\"My Games\" / L\"Fallout4VR\" / L\"GPFIX.ini\""
+      "L\"My Games\" / L\"Fallout4VR\" / L\"Mods_Config\" / L\"GPFIX\" / L\"GPFIX.ini\""
       "preserveStartupCapability"
       "reloadIfChanged(false)"
       "std::atomic<SaoMode> saoModeValue{ SaoMode::corrected }"

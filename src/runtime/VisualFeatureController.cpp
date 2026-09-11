@@ -271,7 +271,7 @@ namespace gpfix::runtime
                     const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)>
                         documents{ documentsPath, &CoTaskMemFree };
                     return std::filesystem::path(documents.get()) /
-                        L"My Games" / L"Fallout4VR" / L"GPFIX.ini";
+                        L"My Games" / L"Fallout4VR" / L"Mods_Config" / L"GPFIX" / L"GPFIX.ini";
                 } catch (...) {
                     return {};
                 }
