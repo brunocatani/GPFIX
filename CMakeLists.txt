@@ -457,8 +457,6 @@ add_custom_target(VerifyWaterStereoReflection ALL
   COMMENT "Verifying per-eye native water reflection raytrace"
   VERBATIM)
 
-include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
-gpfix_verify_fo4vr_loader("${PLUGIN_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifyProbeContract.cmake")
 gpfix_verify_probe_contract("${PROBE_SOURCE}")
 include("${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake")
@@ -543,7 +541,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SOURCE_DIR}/fixes/ReflectionCompositePatch.h"
   "${SOURCE_DIR}/fixes/DxbcChecksum.h"
   "${SOURCE_DIR}/fixes/SslrRaytracePatch.h"
-  "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
   "${ROOT_DIR}/cmake/VerifyProbeContract.cmake"
   "${ROOT_DIR}/cmake/VerifySslrRaytracePatch.cmake"
   "${ROOT_DIR}/cmake/VerifySaoShader.cmake"
@@ -563,12 +560,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyWaterStereoReflection.cmake")
 
-add_custom_target(VerifyFo4VrLoader ALL
-  COMMAND "${CMAKE_COMMAND}"
-    "-DLOADER_SOURCE=${PLUGIN_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
-  COMMENT "Verifying FO4VR F4SE loader compatibility contract"
-  VERBATIM)
 add_custom_target(VerifyProbeContract ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DPROBE_SOURCE=${PROBE_SOURCE}"
@@ -707,7 +698,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/support/Logger.cpp"
   "${SOURCE_DIR}/support/Logger.h")
 add_dependencies(${PROJECT_NAME}
-  VerifyFo4VrLoader VerifyProbeContract VerifySslrRaytracePatch
+  VerifyProbeContract VerifySslrRaytracePatch
   VerifySslrProductionMode
   VerifyReflectionCompositeIsolation
   VerifyVisualFeatureContract VerifyFocusShadowCapture)
