@@ -6,3 +6,4 @@
 *.suo
 *.VC.db
 *.VC.opendb
+/CMakeUserPresets.json
